@@ -32,6 +32,12 @@ public final class ToolRegistry {
 
     public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled) {
+        return invoke(profile, turn, version, call, cancelled, new Tool.Attempt());
+    }
+
+    public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
+                              BooleanSupplier cancelled, Tool.Attempt attempt) {
+        Objects.requireNonNull(attempt);
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
         Tool tool = catalog.resolve(call.name(), profile).orElse(null);
@@ -45,6 +51,7 @@ public final class ToolRegistry {
         try {
             if (!tool.authorize().test(invocation)) return denied(turn, version, call);
             checkCancellation(cancelled);
+            attempt.markStarted();
             String text = tool.handler().execute(invocation);
             return new Observation(turn, version, call, Status.SUCCESS, text);
         } catch (InterruptedException interrupted) {

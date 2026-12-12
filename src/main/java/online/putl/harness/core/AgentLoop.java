@@ -6,16 +6,22 @@ import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.InputTrace;
+import online.putl.harness.observability.RunEvent;
+import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.tool.Tool;
 
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static online.putl.harness.core.RunResult.Status.*;
 
@@ -23,22 +29,29 @@ import static online.putl.harness.core.RunResult.Status.*;
 public final class AgentLoop {
     private final TurnRuntime runtime;
     private final ModelClient client;
-
     private final BiPredicate<ModelRequest, Decision.Finish> acceptance;
+    private final Consumer<? super RunEvent> observer;
 
     public AgentLoop(TurnRuntime runtime, ModelClient client) {
-        this(runtime, client, (request, proposal) -> true);
+        this(runtime, client, (request, proposal) -> true, null);
     }
 
-    private AgentLoop(TurnRuntime runtime, ModelClient client, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
+    private AgentLoop(TurnRuntime runtime, ModelClient client, BiPredicate<ModelRequest, Decision.Finish> acceptance,
+                      Consumer<? super RunEvent> observer) {
         this.acceptance = acceptance;
+        this.observer = observer;
         this.runtime = Objects.requireNonNull(runtime);
         this.client = Objects.requireNonNull(client);
     }
 
     /** Add a host-side completion check before any workspace writes. */
     public AgentLoop requiring(BiPredicate<ModelRequest, Decision.Finish> check) {
-        return new AgentLoop(runtime, client, acceptance.and(check));
+        return new AgentLoop(runtime, client, acceptance.and(check), observer);
+    }
+
+    /** Return a loop with a synchronous diagnostic listener. Replaces any prior listener. */
+    public AgentLoop observing(Consumer<? super RunEvent> listener) {
+        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener));
     }
 
     public RunResult run(String task, int maxTurns) {
@@ -49,7 +62,13 @@ public final class AgentLoop {
     public RunResult run(String task, int maxTurns, BooleanSupplier cancelled) {
         if (task.isBlank() || maxTurns < 1) throw new IllegalArgumentException("Invalid task or turn limit");
         Objects.requireNonNull(cancelled);
-        var run = new Execution();
+        var run = new Execution(observer);
+        var result = runChecked(run, task, maxTurns, cancelled);
+        run.finish(result.status());
+        return result;
+    }
+
+    private RunResult runChecked(Execution run, String task, int maxTurns, BooleanSupplier cancelled) {
         BooleanSupplier stop = () -> Thread.currentThread().isInterrupted() || cancelled.getAsBoolean();
         try {
             return ActionLoop.run(maxTurns, run.history,
@@ -64,7 +83,7 @@ public final class AgentLoop {
         } catch (ContextAssembler.BudgetExceeded limit) {
             return run.stop(CONTEXT_LIMIT, limit.getMessage());
         } catch (ConcurrentModificationException conflict) {
-            return run.stop(CONFLICT, "Workspace changed during the run");
+            return run.stop(CONFLICT, "Workspace or required input changed");
         } catch (SecurityException denied) {
             return run.stop(DENIED, "Action denied");
         } catch (CancellationException cancelledRun) {
@@ -95,7 +114,7 @@ public final class AgentLoop {
         checkCancellation(stop);
         runtime.checkVersion(version);
         if (decision instanceof Decision.Use use) {
-            return ActionLoop.invoke(use.call().id(), () -> runtime.execute(request, use.call()));
+            return ActionLoop.invoke(use.call().id(), () -> run.execute(runtime, request, use.call()));
         }
         if (decision instanceof Decision.Ask ask) {
             return ActionLoop.finish(run.stop(NEEDS_INPUT, ask.question()));
@@ -117,6 +136,45 @@ public final class AgentLoop {
     private static final class Execution {
         final List<Observation> history = new ArrayList<>();
         final List<InputTrace> trace = new ArrayList<>();
+        private final Consumer<? super RunEvent> observer;
+        private final UUID id;
+        private final long started;
+
+        Execution(Consumer<? super RunEvent> observer) {
+            this.observer = observer;
+            id = observer == null ? null : UUID.randomUUID();
+            started = observer == null ? 0 : System.nanoTime();
+            if (observer != null) emit(new RunEvent.Started(id));
+        }
+
+        Observation execute(TurnRuntime runtime, ModelRequest request, Tool.Call call) {
+            if (observer == null) return runtime.execute(request, call);
+            var attempt = new Tool.Attempt();
+            long before = System.nanoTime();
+            Observation result = null;
+            try {
+                result = runtime.execute(request, call, attempt);
+                return result;
+            } finally {
+                var status = result == null ? null : result.status();
+                var outcome = attempt.started() ? ToolOutcome.UNCERTAIN : ToolOutcome.NOT_STARTED;
+                if (status == Observation.Status.SUCCESS) outcome = ToolOutcome.RETURNED;
+                emit(new RunEvent.ToolFinished(id, request.turn(), outcome,
+                        Optional.ofNullable(status), System.nanoTime() - before));
+            }
+        }
+
+        void finish(RunResult.Status status) {
+            if (observer != null) emit(new RunEvent.Finished(id, status, trace.size(), System.nanoTime() - started));
+        }
+
+        private void emit(RunEvent event) {
+            try {
+                observer.accept(event);
+            } catch (RuntimeException ignored) {
+                // Diagnostics cannot veto actions or replace a completed result.
+            }
+        }
 
         RunResult stop(RunResult.Status status, String message) {
             return new RunResult(status, message, OptionalLong.empty(), trace, history);

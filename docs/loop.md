@@ -79,3 +79,24 @@ sequenceDiagram
 RunResult.trace() 记录实际尝试的模型请求。准备输入失败的轮次不会增加轨迹。多轮运行失败时保留已完成的工具交换，无自动重放。外部 I/O 与工作区提交无法组成原子事务，操作可能已生效但没有返回结果。写工具需单独设计幂等和状态核对。
 
 取消通过 BooleanSupplier 和线程中断协作实现。长耗时 ModelClient 和 Tool.Handler 需要主动检查 cancelled 并配置网络超时。工作区版本只覆盖此内存实例，不能检测外部文件、数据库或远程资源的版本变化。
+
+## 核对工具是否已经执行
+
+工具可能在外部操作生效后抛出取消异常。此时 `RunResult` 没有这次观察，宿主可以通过 [RunEvent](../src/main/java/online/putl/harness/observability/RunEvent.java) 判断是否需要核对外部状态。
+
+```java
+var events = new ArrayList<RunEvent>();
+var result = agent.observing(events::add).run("核验输入", 4);
+```
+
+每次有效的 `run` 先发出 `Started`，返回结果时发出一次 `Finished`。后者记录最终状态、模型调用次数和运行耗时。通过调用 ID 去重并进入执行端口的每次尝试都会产生一个 `ToolFinished`，即使被拒绝或取消也会记录。重复 ID 在派发前被拦截，不产生第二条工具事件。
+
+| ToolFinished.outcome() | 内置运行时的含义 |
+| --- | --- |
+| NOT_STARTED | 未进入工具处理器，例如授权被拒绝或执行前已取消 |
+| RETURNED | 工具正常返回。之后的取消或冲突仍会阻止工作区提交，外部业务结果由宿主核对 |
+| UNCERTAIN | 处理器已开始但没有可用的返回值。先检查操作回执，避免重复执行 |
+
+`observationStatus()` 单独表示工具交换的状态，取消导致没有观察时为空。授权回调和处理器抛异常都可能得到 `FAILED`，可通过上表区分。自定义 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java) 若只实现旧版 `execute`，非成功结果保守记为 `UNCERTAIN`。需要精确区分时，覆盖带 `Tool.Attempt` 的重载，在处理器入口调用 `markStarted()`。
+
+事件用运行 UUID 与轮次关联，不含工具名、调用 ID、参数、输出或异常正文。耗时单位为纳秒。监听器同步运行，重复调用 `observing` 会替换上一监听器。监听器抛出的 `RuntimeException` 不改变运行结果。多个运行共享监听器时由宿主保证线程安全。事件用于诊断，持久化审计和幂等仍需由宿主实现。

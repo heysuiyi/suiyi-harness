@@ -40,6 +40,14 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
 
     public record Invocation(Role role, Call call, BooleanSupplier cancelled) {}
 
+    /** One synchronous dispatch. Mark immediately before the handler may produce side effects. */
+    public static final class Attempt {
+        private boolean started;
+
+        public void markStarted() { started = true; }
+        public boolean started() { return started; }
+    }
+
     @FunctionalInterface
     public interface Handler {
         String execute(Invocation invocation) throws Exception;

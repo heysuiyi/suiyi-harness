@@ -16,5 +16,14 @@ public interface TurnRuntime {
 
     Observation execute(ModelRequest request, Tool.Call call);
 
+    /**
+     * Override to mark the actual handler boundary. An older runtime cannot prove that an
+     * interrupted or failed dispatch had no effects, so assume work may start on entry.
+     */
+    default Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
+        attempt.markStarted();
+        return execute(request, call);
+    }
+
     long commit(long version, Map<String, String> changes);
 }
