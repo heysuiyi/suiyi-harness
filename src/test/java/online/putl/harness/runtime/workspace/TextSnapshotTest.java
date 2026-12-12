@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TextSnapshotTest {
     @Test void pagedAndFullReadsUseTheSameUtf8DigestAcrossChunkBoundaries() throws NoSuchAlgorithmException {
-        String text = "a".repeat(8191) + "🌍" + "字".repeat(8192) + "\uD800";
+        String text = "a".repeat(8191) + "🌍" + "字".repeat(8192);
         String version = "sha256:" + HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
         var snapshot = new TextSnapshot(Map.of("input", text), List.of());
@@ -23,6 +23,19 @@ class TextSnapshotTest {
         assertEquals(PARTIAL, page.status());
         assertEquals(version, page.version());
         assertEquals(FOUND, snapshot.read("input", version, null, null, text.length()).status());
+    }
+
+    @Test void malformedTextCannotContinueAPageWithTheVersionOfALiteralQuestionMark() {
+        for (String padding : List.of("", "x".repeat(8192))) {
+            var valid = new TextSnapshot(Map.of("input", "ab?c" + padding), List.of());
+            String version = valid.readPage("input", null, 0, 2).version();
+            for (String invalid : List.of("ab\uD800c" + padding, "ab\uDC00c" + padding, padding + "ab\uD800")) {
+                var malformed = new TextSnapshot(Map.of("input", invalid), List.of());
+                assertThrows(IllegalArgumentException.class, () -> malformed.readPage("input", null, 0, 2));
+                assertThrows(IllegalArgumentException.class, () -> malformed.readPage("input", version, 2, 2));
+                assertThrows(IllegalArgumentException.class, () -> malformed.read("input", null, null, null, 4));
+            }
+        }
     }
 
     @Test void frozenVirtualPathsNeverFallBackToLocalFilesAndChangesHideEvidence() {
