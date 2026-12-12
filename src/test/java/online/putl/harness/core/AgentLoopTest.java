@@ -111,4 +111,43 @@ class AgentLoopTest {
         assertEquals(DENIED, agent.run("inspect", 1).status());
         assertEquals(0, space.snapshot().version());
     }
+
+    @Test void concurrentChangeDuringToolInvalidatesTheEntireRun() {
+        var editingTool = new Tool(new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> {
+            runtime(20).run(writer, "external revision", ctx -> Map.of("result", "newer"));
+            return "old evidence";
+        });
+        var agent = runtime(50).agent(profile, Environment.empty(), new ToolRegistry(List.of(editingTool)), r -> {
+            assertEquals(1, r.turn(), "Stale evidence must not reach another model decision");
+            return use;
+        });
+        var result = agent.run("inspect", 2);
+        assertEquals(CONFLICT, result.status());
+        assertEquals(1, result.observations().size());
+        assertEquals("newer", space.snapshot().artifacts().get("result"));
+    }
+
+    @Test void preservesHistoryOnClientOrEnvironmentFailureWithoutExposingExceptionMessages() {
+        var failed = loop(request -> {
+            if (request.turn() == 1) {
+                assertTrue(request.messages().stream().anyMatch(block -> block.text().contains("turn=1/3")
+                        && block.text().contains("writable=[result]")));
+                return use;
+            }
+            throw new IllegalStateException("private-token");
+        }).run("inspect", 3);
+        assertEquals(MODEL_FAILED, failed.status());
+        assertFalse(failed.message().contains("private-token"));
+        assertEquals(1, failed.observations().size());
+        assertEquals(2, failed.trace().size());
+
+        var inspected = new AtomicBoolean();
+        var broken = runtime(50).agent(profile, () -> {
+            if (inspected.getAndSet(true)) throw new IllegalStateException("private-token");
+            return Environment.empty().inspect();
+        }, tools, request -> use).run("inspect", 2);
+        assertEquals(RUNTIME_FAILED, broken.status());
+        assertEquals(1, broken.observations().size());
+        assertEquals(1, broken.trace().size());
+    }
 }

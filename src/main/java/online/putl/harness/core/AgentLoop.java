@@ -12,7 +12,6 @@ import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -57,43 +56,52 @@ public final class AgentLoop {
         try {
             while (run.trace.size() < maxTurns) {
                 checkCancellation(stop);
-                ModelRequest request;
-                try {
-                    request = runtime.prepare(task, run.trace.size() + 1, List.copyOf(run.history), stop);
-                } catch (ContextAssembler.BudgetExceeded limit) {
-                    return run.stop(CONTEXT_LIMIT, limit.getMessage());
-                }
+                var request = runtime.prepare(task, run.trace.size() + 1, maxTurns, List.copyOf(run.history), stop);
+                long version = request.context().version();
+                runtime.checkVersion(version);
                 checkCancellation(stop);
                 run.trace.add(InputTrace.from(request));
-                var decision = Objects.requireNonNull(client.decide(request), "Missing model decision");
-                checkCancellation(stop);
+                Decision decision;
                 try {
-                    if (decision instanceof Decision.Use use) {
-                        if (!run.ids.add(use.call().id())) {
-                            return run.stop(DUPLICATE_CALL, "Call id already used");
-                        }
-                        run.history.add(runtime.execute(request, use.call()));
-                        checkCancellation(stop);
-                    } else if (decision instanceof Decision.Ask ask) {
-                        runtime.commit(request.context().version(), Map.of());
-                        return run.stop(NEEDS_INPUT, ask.question());
-                    } else if (decision instanceof Decision.Finish finish) {
-                        if (!acceptance.test(request, finish)) {
-                            return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
-                        }
-                        checkCancellation(stop);
-                        long version = runtime.commit(request.context().version(), finish.changes());
-                        return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(version), run.trace, run.history);
+                    decision = Objects.requireNonNull(client.decide(request));
+                } catch (CancellationException cancelledCall) {
+                    throw cancelledCall;
+                } catch (RuntimeException clientError) {
+                    checkCancellation(stop);
+                    return run.stop(MODEL_FAILED, "Model request failed");
+                }
+                checkCancellation(stop);
+                runtime.checkVersion(version);
+                if (decision instanceof Decision.Use use) {
+                    if (!run.ids.add(use.call().id())) {
+                        return run.stop(DUPLICATE_CALL, "Call id already used");
                     }
-                } catch (ConcurrentModificationException conflict) {
-                    return run.stop(CONFLICT, "Workspace changed during the turn");
-                } catch (SecurityException denied) {
-                    return run.stop(DENIED, "Action denied");
+                    run.history.add(runtime.execute(request, use.call()));
+                    checkCancellation(stop);
+                    runtime.checkVersion(version);
+                } else if (decision instanceof Decision.Ask ask) {
+                    return run.stop(NEEDS_INPUT, ask.question());
+                } else if (decision instanceof Decision.Finish finish) {
+                    if (!acceptance.test(request, finish)) {
+                        return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
+                    }
+                    checkCancellation(stop);
+                    long committed = runtime.commit(version, finish.changes());
+                    return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), run.trace, run.history);
                 }
             }
             return run.stop(TURN_LIMIT, "Turn limit reached");
+        } catch (ContextAssembler.BudgetExceeded limit) {
+            return run.stop(CONTEXT_LIMIT, limit.getMessage());
+        } catch (ConcurrentModificationException conflict) {
+            return run.stop(CONFLICT, "Workspace changed during the run");
+        } catch (SecurityException denied) {
+            return run.stop(DENIED, "Action denied");
         } catch (CancellationException cancelledRun) {
             return run.stop(CANCELLED, "Run cancelled");
+        } catch (RuntimeException failure) {
+            // Preserve completed exchanges even if a later environment refresh or host callback fails.
+            return run.stop(RUNTIME_FAILED, "Runtime operation failed");
         }
     }
 

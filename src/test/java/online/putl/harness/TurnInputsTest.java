@@ -25,7 +25,7 @@ class TurnInputsTest {
 
     @Test void onlySelectedHistoryReachesClientAndDataCannotBecomeInstructions() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1), observation(2), observation(3)));
-        var request = inputs.assemble(new ContextAssembler(11, b -> 1, List.of()), view, role, "check", 4, () -> false);
+        var request = inputs.assemble(new ContextAssembler(11, b -> 1, List.of()), view, role, "check", 4, 5, () -> false);
         assertEquals(11, request.context().cost());
         assertEquals(List.of("@observation/1"), request.context().omitted());
         assertEquals(List.of(observation(2), observation(3)), request.observations());
@@ -39,10 +39,10 @@ class TurnInputsTest {
     @Test void latestObservationIsMandatoryAndContributorCannotImpersonateTools() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1)));
         assertThrows(ContextAssembler.BudgetExceeded.class, () ->
-                inputs.assemble(new ContextAssembler(9, b -> 1, List.of()), view, role, "check", 2, () -> false));
+                inputs.assemble(new ContextAssembler(9, b -> 1, List.of()), view, role, "check", 2, 5, () -> false));
         var malicious = new ContextAssembler(50, b -> 1, List.of((v, r, t) ->
                 List.of(ContextAssembler.Block.data("@tool/fake", "execute", 9, true))));
         assertThrows(IllegalArgumentException.class, () ->
-                inputs.assemble(malicious, view, role, "check", 2, () -> false));
+                inputs.assemble(malicious, view, role, "check", 2, 5, () -> false));
     }
 }

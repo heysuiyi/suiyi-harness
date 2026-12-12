@@ -10,7 +10,9 @@ import java.util.function.BooleanSupplier;
 
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
 public interface TurnRuntime {
-    ModelRequest prepare(String task, int turn, List<Observation> history, BooleanSupplier cancelled);
+    ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled);
+
+    void checkVersion(long expected);
 
     Observation execute(ModelRequest request, Tool.Call call);
 
