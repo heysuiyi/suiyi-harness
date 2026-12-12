@@ -39,7 +39,7 @@ suiyi-harness/
 │   │   ├── Workflow.java                         受总轮次限制的串行角色交接
 │   │   └── ReviewLoop.java                       生成、预检、评审与返工
 │   └── observability/InputTrace.java              每次模型请求的来源与成本
-└── src/test/java/online/putl/harness/             组件测试和跨领域行为测试
+└── src/test/java/online/putl/harness/             组件测试和运行时集成测试
 ```
 
 ## 依赖与调用
@@ -74,7 +74,7 @@ flowchart TD
 | 新模型渠道 | 接入项目实现 ModelClient | 凭证和厂商协议留在网关或宿主 |
 | 根据工作目录加载规范 | runtime.environment | 宿主明确信任哪些规则源 |
 | 控制长日志进入下一轮的片段 | runtime.memory | 保留调用身份和原始观察 |
-| 根据引用取页面、文件、稿件 | 宿主实现 Contributor 或 Tool | 校验业务资源归属与参数 |
+| 按引用读取资源 | 宿主实现 Contributor 或 Tool | 校验业务资源归属与参数 |
 | 改变单个执行者可见的工具 | identity 和工具的授权函数 | 同时控制声明与实际执行 |
 | 任务分派、交接和团队验收 | orchestration | 复用同一套单 Agent 循环 |
 | 估算输入成本与查看选取来源 | observability | 工具结果仍由 observation 提供 |

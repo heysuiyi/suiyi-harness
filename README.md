@@ -30,7 +30,7 @@ try {
 }
 ```
 
-第一轮读取 [工序样本](examples/inspection/sample/steps.csv)，第二轮计算总时长。提交前由宿主按 [项目规则](examples/inspection/sample/CHECK.md) 验收。默认输出为 `Batch duration: 90 seconds (2 turns)`，数值不符时以 REJECTED 结束。
+第一轮调用只读工具，第二轮根据观察返回结果。宿主按独立示例的[验收规则](examples/inspection/sample/CHECK.md) 检查答复。成功时输出结果和轮数，未通过验收时返回 `REJECTED`。
 
 ## 选择入口
 
@@ -52,14 +52,15 @@ import java.util.*;
 
 class Demo {
     public static void main(String[] args) {
-        var space = new Workspace("介绍缓存", "保留出处", Map.of("outline", "过期策略"));
-        var writer = new Role("writer", "按大纲写作", Set.of("outline", "draft"), Set.of("draft"));
+        var space = new Workspace("处理输入", "按权限提交", Map.of("input", "value"));
+        var processor = new Role("processor", "生成结果", Set.of("input", "result"), Set.of("result"));
         var assembler = new ContextAssembler(4000, b -> b.text().length(),
-                List.of(ContextAssembler.artifact("outline", 10, true)));
+                List.of(ContextAssembler.artifact("input", 10, true)));
         var runtime = new AgentRuntime(space, assembler);
-        var turn = runtime.run(writer, "生成初稿", context -> {
-            // 替换为现有渠道调用，解析并校验输出。此处使用固定示例。
-            return Map.of("draft", "设置过期时间可以限制旧数据的存活时间。");
+        var turn = runtime.run(processor, "将输入复制到结果", context -> {
+            var input = context.blocks().stream().filter(b -> b.source().equals("input"))
+                    .findFirst().orElseThrow();
+            return Map.of("result", input.text());
         });
         System.out.println(turn.committedVersion());
     }

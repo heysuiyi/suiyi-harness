@@ -17,17 +17,17 @@ class ProjectEnvironmentTest {
     @TempDir Path root;
 
     @Test void readsOnlyApplicableRulesAndRefreshesEachTurn() throws IOException {
-        Path chapter = Files.createDirectories(root.resolve("docs/chapter"));
+        Path child = Files.createDirectories(root.resolve("parent/child"));
         Files.writeString(root.resolve("RULES"), "global");
-        Files.writeString(root.resolve("docs/RULES"), "local");
-        Files.writeString(root.resolve("docs/ignore.txt"), "irrelevant");
+        Files.writeString(root.resolve("parent/RULES"), "local");
+        Files.writeString(root.resolve("parent/ignore.txt"), "irrelevant");
         Files.writeString(Files.createDirectory(root.resolve("other")).resolve("RULES"), "unrelated");
-        var env = new ProjectEnvironment(root, chapter, "RULES", 20);
+        var env = new ProjectEnvironment(root, child, "RULES", 20);
         var first = env.inspect();
-        assertEquals("docs/chapter", first.location());
+        assertEquals("parent/child", first.location());
         assertEquals(List.of(new Environment.Instruction("RULES", "global"),
-                new Environment.Instruction("docs/RULES", "local")), first.instructions());
-        Files.writeString(root.resolve("docs/RULES"), "updated");
+                new Environment.Instruction("parent/RULES", "local")), first.instructions());
+        Files.writeString(root.resolve("parent/RULES"), "updated");
         assertEquals("updated", env.inspect().instructions().get(1).text());
         assertEquals("local", first.instructions().get(1).text());
         assertThrows(UnsupportedOperationException.class, first.instructions()::clear);

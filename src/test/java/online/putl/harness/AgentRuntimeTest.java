@@ -10,10 +10,10 @@ import static online.putl.harness.ContextAssembler.artifact;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AgentRuntimeTest {
-    final Workspace space = new Workspace("写一篇缓存指南", "保留出处", Map.of("private", "内部笔记"));
-    final Role editor = new Role("editor", "规划章节", Set.of("outline"), Set.of("outline"));
-    final Role writer = new Role("writer", "按大纲写作", Set.of("outline", "draft", "review"), Set.of("draft"));
-    final Role reviewer = new Role("reviewer", "检查准确性", Set.of("draft", "review"), Set.of("review"));
+    final Workspace space = new Workspace("处理输入", "按权限提交", Map.of("private", "不可见数据"));
+    final Role source = new Role("source", "提供输入", Set.of("input"), Set.of("input"));
+    final Role processor = new Role("processor", "更新结果", Set.of("input", "result", "feedback"), Set.of("result"));
+    final Role validator = new Role("validator", "返回反馈", Set.of("result", "feedback"), Set.of("feedback"));
 
     AgentRuntime runtime(Workspace workspace, String input) {
         return new AgentRuntime(workspace, new ContextAssembler(1000, b -> b.text().length(),
@@ -21,43 +21,46 @@ class AgentRuntimeTest {
     }
 
     @Test void handoffAcrossRolesAndRestore() {
-        var planning = new AgentRuntime(space, new ContextAssembler(1000, b -> b.text().length(), List.of()));
-        planning.run(editor, "列大纲", ctx -> Map.of("outline", "缓存失效"));
-        runtime(space, "outline").run(writer, "写初稿", ctx -> {
-            assertEquals("缓存失效", ctx.blocks().get(4).text());
-            return Map.of("draft", "设置过期时间");
+        var initial = new AgentRuntime(space, new ContextAssembler(1000, b -> b.text().length(), List.of()));
+        initial.run(source, "发布输入", ctx -> Map.of("input", "value"));
+        runtime(space, "input").run(processor, "生成结果", ctx -> {
+            assertEquals("value", ctx.blocks().get(4).text());
+            return Map.of("result", "v1");
         });
+
         var restored = new Workspace(space.snapshot());
-        runtime(restored, "draft").run(reviewer, "审稿", ctx -> {
-            assertEquals("设置过期时间", ctx.blocks().get(4).text());
+        runtime(restored, "result").run(validator, "校验结果", ctx -> {
+            assertEquals("v1", ctx.blocks().get(4).text());
             assertEquals(5, ctx.blocks().size());
-            return Map.of("review", "补充随机抖动");
+            return Map.of("feedback", "retry");
         });
-        var revision = new AgentRuntime(restored, new ContextAssembler(1000, b -> b.text().length(),
-                List.of(artifact("draft", 1, true), artifact("review", 2, true))));
-        var result = revision.run(writer, "修订", ctx -> {
-            assertEquals("补充随机抖动", ctx.blocks().get(4).text());
-            return Map.of("draft", ctx.blocks().get(5).text() + "并引入随机抖动");
+        var retry = new AgentRuntime(restored, new ContextAssembler(1000, b -> b.text().length(),
+                List.of(artifact("result", 1, true), artifact("feedback", 2, true))));
+        var turn = retry.run(processor, "根据反馈更新结果", ctx -> {
+            assertEquals("retry", ctx.blocks().get(4).text());
+            assertEquals("v1", ctx.blocks().get(5).text());
+            return Map.of("result", "v2");
         });
-        assertEquals(4, result.committedVersion());
-        assertEquals("设置过期时间并引入随机抖动", restored.snapshot().artifacts().get("draft"));
+        assertEquals(4, turn.committedVersion());
+        assertEquals("v2", restored.snapshot().artifacts().get("result"));
+        assertEquals("v1", space.snapshot().artifacts().get("result"));
     }
 
     @Test void deniedWriteIsAtomic() {
         var rt = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of()));
-        assertThrows(SecurityException.class, () -> rt.run(reviewer, "检查",
-                ctx -> Map.of("draft", "覆盖", "review", "通过")));
-        assertEquals(0, space.snapshot().version());
-        assertFalse(space.snapshot().artifacts().containsKey("review"));
+        var before = space.snapshot();
+        assertThrows(SecurityException.class, () -> rt.run(validator, "校验结果",
+                ctx -> Map.of("result", "override", "feedback", "ok")));
+        assertEquals(before, space.snapshot());
     }
 
     @Test void staleTurnCannotOverwriteNewerWork() {
         var rt = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of()));
-        assertThrows(ConcurrentModificationException.class, () -> rt.run(writer, "更新", ctx -> {
-            rt.run(writer, "插入修改", other -> Map.of("draft", "新版"));
-            return Map.of("draft", "旧版");
+        assertThrows(ConcurrentModificationException.class, () -> rt.run(processor, "更新", ctx -> {
+            rt.run(processor, "插入修改", other -> Map.of("result", "新版"));
+            return Map.of("result", "旧版");
         }));
-        assertEquals("新版", space.snapshot().artifacts().get("draft"));
+        assertEquals("新版", space.snapshot().artifacts().get("result"));
     }
 
     @Test void visibilityAndBudget() {
@@ -67,15 +70,15 @@ class AgentRuntimeTest {
                     ContextAssembler.Block.data("high", "最近反馈", 9, false),
                     ContextAssembler.Block.data("required", "当前版本", -1, true));
         })));
-        var ctx = rt.prepare(writer, "写作");
+        var ctx = rt.prepare(processor, "处理输入");
         assertEquals(List.of("low"), ctx.omitted());
         assertEquals("required", ctx.blocks().get(4).source());
         assertEquals("high", ctx.blocks().get(5).source());
     }
 
     @Test void missingOrOversizedInputsStopBeforeInvocation() {
-        assertThrows(IllegalStateException.class, () -> runtime(space, "private").run(writer, "写作", ctx -> fail()));
+        assertThrows(IllegalStateException.class, () -> runtime(space, "private").run(processor, "处理输入", ctx -> fail()));
         var rt = new AgentRuntime(space, new ContextAssembler(3, b -> 1, List.of()));
-        assertThrows(IllegalStateException.class, () -> rt.run(writer, "写作", ctx -> fail()));
+        assertThrows(IllegalStateException.class, () -> rt.run(processor, "处理输入", ctx -> fail()));
     }
 }

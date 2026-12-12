@@ -24,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AgentLoopTest {
     final Workspace space = new Workspace("goal", "rules", Map.of());
-    final Role writer = new Role("writer", "role", Set.of("result"), Set.of("result"));
-    final AgentProfile profile = new AgentProfile(writer, Set.of("check"));
+    final Role producer = new Role("producer", "role", Set.of("result"), Set.of("result"));
+    final AgentProfile profile = new AgentProfile(producer, Set.of("check"));
     final AtomicInteger calls = new AtomicInteger();
     final ToolRegistry tools = new ToolRegistry(List.of(new Tool(
             new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> {
@@ -97,7 +97,7 @@ class AgentLoopTest {
     @Test void rejectsStaleActionsBeforeWritingOrCallingTools() {
         for (Decision decision : List.of(use, new Decision.Finish("stale", Map.of("result", "stale")))) {
             var agent = loop(r -> {
-                runtime(20).run(writer, "intervening edit", ctx -> Map.of("result", "newer"));
+                runtime(20).run(producer, "intervening edit", ctx -> Map.of("result", "newer"));
                 return decision;
             });
             assertEquals(CONFLICT, agent.run("inspect", 2).status());
@@ -114,7 +114,7 @@ class AgentLoopTest {
 
     @Test void concurrentChangeDuringToolInvalidatesTheEntireRun() {
         var editingTool = new Tool(new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> {
-            runtime(20).run(writer, "external revision", ctx -> Map.of("result", "newer"));
+            runtime(20).run(producer, "external revision", ctx -> Map.of("result", "newer"));
             return "old evidence";
         });
         var agent = runtime(50).agent(profile, Environment.empty(), new ToolRegistry(List.of(editingTool)), r -> {

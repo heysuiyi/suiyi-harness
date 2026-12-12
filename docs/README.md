@@ -5,27 +5,28 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 | 阅读目的 | 文档 | 状态 |
 | --- | --- | --- |
 | 理解模块边界和源码演进 | [目录结构与依赖方向](structure.md) | 当前布局与演进条件 |
-| 了解环境如何转化为下一轮输入 | [Runtime 设计与跨场景推演](runtime-design.md) | 设计方案 |
+| 了解环境如何转化为下一轮输入 | [Runtime 的状态与执行边界](runtime-design.md) | 设计方案 |
 | 保留已有渠道和结构化任务 | [类型化动作、候选复验和资料快照](typed-runtime.md) | 已实现 |
 | 接入模型并运行工具循环 | [多轮运行与返回状态](loop.md) | 已实现 |
 | 使用当前 Java 库 | [安装与示例](../README.md)、[单轮执行](runtime.md) | 已实现 |
-| 验证角色之间的成果交接 | [多角色写作示例](collaboration.md) | 串行工作流已实现 |
+| 验证角色之间的成果交接 | [角色交接与阶段验收](collaboration.md) | 串行工作流已实现 |
 
-## 从一次任务看分层
+## 框架与宿主的分工
 
-用户要求“找出为什么测试失败，先不要改代码”。这个任务可以只读取环境、运行允许的检查并返回结论。它不要求写入任何成果，也不要求多个角色参与。
+宿主定义资源含义、角色职责、可用工具和验收条件。框架在执行中落实这些约束。具体任务和数据放在宿主应用或独立示例中，框架测试验证各组件的行为契约。
 
-1. **Identity** 确定本轮是只读调查，收窄可见资源和工具。宿主授权始终是权限上限。
-2. **Runtime** 确认当前项目、适用规则、变更版本、可运行的检查，以及此前已有的证据。
-3. **Core** 驱动 Loop，通过 **Client** 请求模型决定下一步。模型可以提出读取文件、执行检查、请求澄清或结束。
-4. **Runtime** 在执行前再次检查权限，把真实执行结果、失败原因和来源整理为观察记录。下一轮根据新证据重新组装上下文。
-5. **Core** 按验收结果、停止条件和预算决定结束状态。**Observability** 记录决策所依据的材料、执行结果和成本。
-
-任务复杂时，**Orchestration** 可以把调查拆给多个独立运行的 Agent。每个子任务仍然遵循相同的单 Agent 循环。
+| 组件 | 职责 |
+| --- | --- |
+| Identity | 用角色的读写集合和工具许可限定访问范围 |
+| Runtime | 刷新环境，按权限和预算组装输入，执行前复核授权，记录工具结果并按版本提交变更 |
+| Client | 将一次模型请求映射为工具调用、澄清请求或完成提案 |
+| Core | 推进决策循环，检查轮次、取消信号和验收条件，返回结束状态 |
+| Observability | 记录每轮请求的版本、输入成本、选入和省略的来源 |
+| Orchestration | 按宿主指定的顺序交接任务，或对候选执行预检、评审和有限次数的返工 |
 
 ## 三个关键取舍
 
-- **工作区和运行实例分开。** 同一个工作区可能被多人使用。每次运行独立保存任务进度、待验证假设、工具调用和预算。共享资源不意味着共享所有对话。
+- **工作区和运行实例分开。** 同一个工作区可能被多人使用。每次运行独立保存工具观察、调用 ID 和输入轨迹。共享资源不意味着共享所有对话。
 - **上下文是按需生成的视图。** 模型只接收当前角色有权查看且本轮需要的内容。历史摘要需要标明依据和有效范围，环境变化后重新核验。
 - **模型通信保持轻量。** Client 表达请求、响应、工具调用和能力需求。渠道配置、账号轮换、厂商适配及故障转移可交给已有网关。工具是否允许执行由 Runtime 判定。
 
@@ -35,7 +36,7 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 
 | 行为验证 | 入口 |
 | --- | --- |
-| 根据环境变化重建上下文、审阅已发布页面 | [只读调查与幻灯片测试](../src/test/java/online/putl/harness/workflow/CrossDomainTest.java) |
-| 独立项目读取规则、执行工具、核验计算结果 | [工序检查示例](../examples/inspection/src/main/java/online/putl/example/Inspection.java) |
+| 刷新环境事实、隔离角色的工具历史 | [运行时集成测试](../src/test/java/online/putl/harness/workflow/RuntimeIntegrationTest.java) |
+| 恢复快照、校验版本与写权限 | [单轮测试](../src/test/java/online/putl/harness/AgentRuntimeTest.java) |
 | 限制工具和资源权限 | [工具注册表测试](../src/test/java/online/putl/harness/runtime/tool/ToolRegistryTest.java) |
-| 写作交接、验收和中止 | [工作流测试](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) |
+| 阶段交接、验收和中止 | [工作流测试](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) |
