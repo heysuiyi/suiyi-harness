@@ -4,6 +4,7 @@ import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
@@ -15,7 +16,7 @@ import java.util.function.BooleanSupplier;
 
 /** Holds host capabilities outside the client request. No mutable conversation state. */
 record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProfile profile,
-                      Environment environment, ToolRegistry tools) implements TurnRuntime {
+                      Environment environment, ToolRegistry tools, ObservationRenderer renderer) implements TurnRuntime {
     RuntimeBinding {
         Objects.requireNonNull(profile);
         Objects.requireNonNull(environment);
@@ -26,7 +27,9 @@ record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProf
     public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
         var view = workspace.view(profile.role());
         if (!history.isEmpty()) checkVersion(history.get(0).version());
-        var inputs = new TurnInputs(environment.inspect(), tools.visible(profile), history);
+        var projected = history.stream().map(o -> new Observation(o.turn(), o.version(), o.call(), o.status(),
+                renderer.render(o, turn - o.turn()))).toList();
+        var inputs = new TurnInputs(environment.inspect(), tools.visible(profile), projected);
         return inputs.assemble(assembler, view, profile.role(), task, turn, maxTurns, cancelled);
     }
 
