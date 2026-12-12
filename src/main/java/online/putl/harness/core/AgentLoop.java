@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 
 import static online.putl.harness.core.RunResult.Status.*;
@@ -26,9 +27,21 @@ public final class AgentLoop {
     private final TurnRuntime runtime;
     private final ModelClient client;
 
+    private final BiPredicate<ModelRequest, Decision.Finish> acceptance;
+
     public AgentLoop(TurnRuntime runtime, ModelClient client) {
+        this(runtime, client, (request, proposal) -> true);
+    }
+
+    private AgentLoop(TurnRuntime runtime, ModelClient client, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
+        this.acceptance = acceptance;
         this.runtime = Objects.requireNonNull(runtime);
         this.client = Objects.requireNonNull(client);
+    }
+
+    /** Add a host-side completion check before any workspace writes. */
+    public AgentLoop requiring(BiPredicate<ModelRequest, Decision.Finish> check) {
+        return new AgentLoop(runtime, client, acceptance.and(check));
     }
 
     public RunResult run(String task, int maxTurns) {
@@ -65,6 +78,10 @@ public final class AgentLoop {
                         runtime.commit(request.context().version(), Map.of());
                         return run.stop(NEEDS_INPUT, ask.question());
                     } else if (decision instanceof Decision.Finish finish) {
+                        if (!acceptance.test(request, finish)) {
+                            return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
+                        }
+                        checkCancellation(stop);
                         long version = runtime.commit(request.context().version(), finish.changes());
                         return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(version), run.trace, run.history);
                     }

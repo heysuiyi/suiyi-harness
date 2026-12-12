@@ -10,7 +10,7 @@ import java.util.OptionalLong;
 public record RunResult(Status status, String message, OptionalLong committedVersion,
                         List<InputTrace> trace, List<Observation> observations) {
     public enum Status {
-        COMPLETED, NEEDS_INPUT, TURN_LIMIT, CANCELLED, CONFLICT, CONTEXT_LIMIT, DENIED, DUPLICATE_CALL
+        COMPLETED, NEEDS_INPUT, TURN_LIMIT, CANCELLED, CONFLICT, CONTEXT_LIMIT, DENIED, DUPLICATE_CALL, REJECTED
     }
 
     public RunResult {
