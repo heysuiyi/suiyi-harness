@@ -10,11 +10,9 @@ import online.putl.harness.runtime.observation.Observation;
 
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
@@ -54,43 +52,15 @@ public final class AgentLoop {
         var run = new Execution();
         BooleanSupplier stop = () -> Thread.currentThread().isInterrupted() || cancelled.getAsBoolean();
         try {
-            while (run.trace.size() < maxTurns) {
-                checkCancellation(stop);
-                var request = runtime.prepare(task, run.trace.size() + 1, maxTurns, List.copyOf(run.history), stop);
-                long version = request.context().version();
-                runtime.checkVersion(version);
-                checkCancellation(stop);
-                run.trace.add(InputTrace.from(request));
-                Decision decision;
-                try {
-                    decision = Objects.requireNonNull(client.decide(request));
-                } catch (CancellationException cancelledCall) {
-                    throw cancelledCall;
-                } catch (RuntimeException clientError) {
-                    checkCancellation(stop);
-                    return run.stop(MODEL_FAILED, "Model request failed");
-                }
-                checkCancellation(stop);
-                runtime.checkVersion(version);
-                if (decision instanceof Decision.Use use) {
-                    if (!run.ids.add(use.call().id())) {
-                        return run.stop(DUPLICATE_CALL, "Call id already used");
-                    }
-                    run.history.add(runtime.execute(request, use.call()));
-                    checkCancellation(stop);
-                    runtime.checkVersion(version);
-                } else if (decision instanceof Decision.Ask ask) {
-                    return run.stop(NEEDS_INPUT, ask.question());
-                } else if (decision instanceof Decision.Finish finish) {
-                    if (!acceptance.test(request, finish)) {
-                        return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
-                    }
-                    checkCancellation(stop);
-                    long committed = runtime.commit(version, finish.changes());
-                    return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), run.trace, run.history);
-                }
-            }
-            return run.stop(TURN_LIMIT, "Turn limit reached");
+            return ActionLoop.run(maxTurns, run.history,
+                    turn -> decide(run, task, maxTurns, stop, turn),
+                    observation -> {
+                        checkCancellation(stop);
+                        runtime.checkVersion(observation.version());
+                    },
+                    (reason, history) -> reason == ActionLoop.Stop.REPEATED_ACTION
+                            ? run.stop(DUPLICATE_CALL, "Call id already used")
+                            : run.stop(TURN_LIMIT, "Turn limit reached"));
         } catch (ContextAssembler.BudgetExceeded limit) {
             return run.stop(CONTEXT_LIMIT, limit.getMessage());
         } catch (ConcurrentModificationException conflict) {
@@ -105,13 +75,47 @@ public final class AgentLoop {
         }
     }
 
+    private ActionLoop.Step<Observation, RunResult> decide(Execution run, String task, int maxTurns,
+                                                            BooleanSupplier stop, ActionLoop.Turn<Observation> turn) {
+        checkCancellation(stop);
+        var request = runtime.prepare(task, turn.number(), maxTurns, turn.observations(), stop);
+        long version = request.context().version();
+        runtime.checkVersion(version);
+        checkCancellation(stop);
+        run.trace.add(InputTrace.from(request));
+        Decision decision;
+        try {
+            decision = Objects.requireNonNull(client.decide(request));
+        } catch (CancellationException cancelledCall) {
+            throw cancelledCall;
+        } catch (RuntimeException clientError) {
+            checkCancellation(stop);
+            return ActionLoop.finish(run.stop(MODEL_FAILED, "Model request failed"));
+        }
+        checkCancellation(stop);
+        runtime.checkVersion(version);
+        if (decision instanceof Decision.Use use) {
+            return ActionLoop.invoke(use.call().id(), () -> runtime.execute(request, use.call()));
+        }
+        if (decision instanceof Decision.Ask ask) {
+            return ActionLoop.finish(run.stop(NEEDS_INPUT, ask.question()));
+        }
+        var finish = (Decision.Finish) decision;
+        if (!acceptance.test(request, finish)) {
+            return ActionLoop.finish(run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria"));
+        }
+        checkCancellation(stop);
+        long committed = runtime.commit(version, finish.changes());
+        return ActionLoop.finish(new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed),
+                run.trace, run.history));
+    }
+
     private static void checkCancellation(BooleanSupplier stop) {
         if (stop.getAsBoolean()) throw new CancellationException();
     }
 
     private static final class Execution {
         final List<Observation> history = new ArrayList<>();
-        final Set<String> ids = new HashSet<>();
         final List<InputTrace> trace = new ArrayList<>();
 
         RunResult stop(RunResult.Status status, String message) {
