@@ -94,6 +94,21 @@ class AgentLoopTest {
         assertEquals(0, space.snapshot().version());
     }
 
+    @Test void requestChecksComposeAndCannotSendStaleInputs() {
+        var guarded = loop(r -> fail()).authorizingRequests(r -> false)
+                .authorizingRequests(r -> fail()).requiring((r, f) -> true).observing(event -> {});
+        var denied = guarded.run("inspect", 1);
+        assertEquals(DENIED, denied.status());
+        assertTrue(denied.trace().isEmpty());
+
+        var conflict = loop(r -> fail()).authorizingRequests(r -> {
+            runtime(20).run(producer, "update", ctx -> Map.of("result", "newer"));
+            return true;
+        }).run("inspect", 1);
+        assertEquals(CONFLICT, conflict.status());
+        assertTrue(conflict.trace().isEmpty());
+    }
+
     @Test void rejectsStaleActionsBeforeWritingOrCallingTools() {
         for (Decision decision : List.of(use, new Decision.Finish("stale", Map.of("result", "stale")))) {
             var agent = loop(r -> {

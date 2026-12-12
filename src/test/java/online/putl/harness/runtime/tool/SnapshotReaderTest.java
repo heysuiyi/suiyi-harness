@@ -7,6 +7,7 @@ import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.identity.AgentProfile;
+import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.workspace.TextSnapshot;
@@ -73,6 +74,33 @@ class SnapshotReaderTest {
         assertEquals("CHANGED", tools.invoke(profile, 3, 0, next, () -> false).text());
         current.set(new TextSnapshot(Map.of(), List.of()));
         assertEquals("MISSING", tools.invoke(profile, 4, 0, next, () -> false).text());
+    }
+
+    @Test void revocationAfterReadingCanStopTheFirstDisclosureWithoutLosingTheHostRecord() {
+        var granted = new AtomicBoolean(true);
+        var snapshot = new TextSnapshot(Map.of("input", "private"), List.of());
+        var reader = SnapshotReader.tool("read", () -> snapshot, i -> granted.get(), 16);
+        var tools = new ToolRegistry(List.of(reader), (s, p) -> granted.get());
+        var runtime = new AgentRuntime(new Workspace("Inspect", "", Map.of()),
+                new ContextAssembler(20, b -> 1, List.of()));
+        var loop = runtime.agent(profile, Environment.empty(), tools, request -> {
+            assertEquals(1, request.turn(), "Revoked output must not reach the client");
+            return new Decision.Use(call("", 0));
+        }).observing(event -> {
+            if (event instanceof RunEvent.ToolFinished) granted.set(false);
+        });
+
+        var denied = loop.authorizingRequests(r -> r.observations().isEmpty() || granted.get()).run("read", 2);
+        assertEquals(RunResult.Status.DENIED, denied.status());
+        assertEquals(1, denied.trace().size());
+        assertTrue(denied.observations().get(0).text().endsWith("\nprivate"));
+        assertFalse(denied.message().contains("private"));
+
+        granted.set(true);
+        var cancelled = loop.run("read", 2, () -> !granted.get());
+        assertEquals(RunResult.Status.CANCELLED, cancelled.status());
+        assertEquals(denied.trace(), cancelled.trace());
+        assertEquals(denied.observations(), cancelled.observations());
     }
 
     @Test void invalidOffsetsAndUnpinnedContinuationsCannotReturnTextOrLoopAtOneOffset() {

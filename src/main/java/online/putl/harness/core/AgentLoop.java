@@ -22,6 +22,7 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import static online.putl.harness.core.RunResult.Status.*;
 
@@ -31,27 +32,34 @@ public final class AgentLoop {
     private final ModelClient client;
     private final BiPredicate<ModelRequest, Decision.Finish> acceptance;
     private final Consumer<? super RunEvent> observer;
+    private final Predicate<ModelRequest> authorized;
 
     public AgentLoop(TurnRuntime runtime, ModelClient client) {
-        this(runtime, client, (request, proposal) -> true, null);
+        this(runtime, client, (request, proposal) -> true, null, request -> true);
     }
 
     private AgentLoop(TurnRuntime runtime, ModelClient client, BiPredicate<ModelRequest, Decision.Finish> acceptance,
-                      Consumer<? super RunEvent> observer) {
+                      Consumer<? super RunEvent> observer, Predicate<ModelRequest> authorized) {
         this.acceptance = acceptance;
         this.observer = observer;
+        this.authorized = authorized;
         this.runtime = Objects.requireNonNull(runtime);
         this.client = Objects.requireNonNull(client);
     }
 
     /** Add a host-side completion check before any workspace writes. */
     public AgentLoop requiring(BiPredicate<ModelRequest, Decision.Finish> check) {
-        return new AgentLoop(runtime, client, acceptance.and(check), observer);
+        return new AgentLoop(runtime, client, acceptance.and(check), observer, authorized);
+    }
+
+    /** Require permission to send the assembled request, including any selected tool history. */
+    public AgentLoop authorizingRequests(Predicate<ModelRequest> check) {
+        return new AgentLoop(runtime, client, acceptance, observer, authorized.and(check));
     }
 
     /** Return a loop with a synchronous diagnostic listener. Replaces any prior listener. */
     public AgentLoop observing(Consumer<? super RunEvent> listener) {
-        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener));
+        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), authorized);
     }
 
     public RunResult run(String task, int maxTurns) {
@@ -99,6 +107,10 @@ public final class AgentLoop {
         checkCancellation(stop);
         var request = runtime.prepare(task, turn.number(), maxTurns, turn.observations(), stop);
         long version = request.context().version();
+        checkCancellation(stop);
+        if (!authorized.test(request)) {
+            return ActionLoop.finish(run.stop(DENIED, "Model request denied"));
+        }
         runtime.checkVersion(version);
         checkCancellation(stop);
         run.trace.add(InputTrace.from(request));

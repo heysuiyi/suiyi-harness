@@ -42,6 +42,12 @@ sequenceDiagram
 4. 加入轮次和可写键、位置、环境事实、可见工具以及最新观察。这些块必须放得下。历史观察和其他可选资料竞争剩余预算，历史观察的优先级为产生它的轮次。Contributor 不能使用以 @ 开头的内部来源名。
 5. 选择完成后，结构化观察按时间顺序返回。InputTrace 只记录输入版本、来源、成本和省略项，不复制正文。来源名仍可能包含敏感路径，记录日志前要检查。
 
+### 撤权后的历史
+
+工具目录和 `Tool.authorize` 只限制新调用。工具不可用时，先前获准的观察默认仍可进入下一次请求。若授权覆盖整次运行，可传入 `agent.run(task, maxTurns, () -> !granted.get())`，撤权后停止运行并返回 `CANCELLED`。
+
+若需逐项判断能否发送，在 `agent.authorizingRequests(request -> request.observations().stream().allMatch(this::mayDisclose))` 中按当前身份、资源和版本核验本轮选入的观察。宿主提供 `mayDisclose`，也可同时检查其他输入。所有检查依次通过才调用模型。拒绝时返回 `DENIED`，本轮不增加轨迹，已完成的原始观察仍交给宿主。检查无法收回先前已发送的内容，适配器还应在实际传输前核实权限。
+
 ### 长输出与记忆
 
 默认完整保留工具结果。对于长日志，可以在构造 AgentRuntime 时传入第三个参数 `ObservationRenderer.excerpt(4000, 800)`。最近一次成功输出保留首尾合计 4000 个 Unicode 码点，更早的每条最多保留 800 个，并在中间标明省略数量。标记和其他元数据仍需通过最终预算检查。结构化内容建议用自定义 ObservationRenderer 提取关键字段，避免截断 JSON。
