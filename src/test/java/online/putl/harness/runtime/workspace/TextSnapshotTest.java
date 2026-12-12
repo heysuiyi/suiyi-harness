@@ -2,7 +2,11 @@ package online.putl.harness.runtime.workspace;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -10,6 +14,17 @@ import static online.putl.harness.runtime.workspace.TextSnapshot.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TextSnapshotTest {
+    @Test void pagedAndFullReadsUseTheSameUtf8DigestAcrossChunkBoundaries() throws NoSuchAlgorithmException {
+        String text = "a".repeat(8191) + "🌍" + "字".repeat(8192) + "\uD800";
+        String version = "sha256:" + HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        var snapshot = new TextSnapshot(Map.of("input", text), List.of());
+        var page = snapshot.readPage("input", version, 0, 2);
+        assertEquals(PARTIAL, page.status());
+        assertEquals(version, page.version());
+        assertEquals(FOUND, snapshot.read("input", version, null, null, text.length()).status());
+    }
+
     @Test void frozenVirtualPathsNeverFallBackToLocalFilesAndChangesHideEvidence() {
         var files = new HashMap<>(Map.of("notes", "abc", "RULES", "rules"));
         var snapshot = new TextSnapshot(files, List.of("RULES"));

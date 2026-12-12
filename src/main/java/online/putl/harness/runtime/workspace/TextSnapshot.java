@@ -1,6 +1,12 @@
 package online.putl.harness.runtime.workspace;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.StringReader;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -22,6 +28,7 @@ public final class TextSnapshot {
             rules = List.copyOf(rules);
         }
     }
+
     /** One page of a resource, without references to other paths. A final page may still be PARTIAL. */
     public record Page(Status status, String version, Excerpt excerpt, boolean hasMore) {}
 
@@ -125,11 +132,24 @@ public final class TextSnapshot {
     private String version(String path) {
         return versions.computeIfAbsent(path, key -> {
             try {
-                byte[] bytes = files.get(key).getBytes(StandardCharsets.UTF_8);
-                return "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+                var digest = MessageDigest.getInstance("SHA-256");
+                return "sha256:" + HexFormat.of().formatHex(hashText(files.get(key), digest));
             } catch (NoSuchAlgorithmException impossible) {
                 throw new IllegalStateException(impossible);
             }
         });
+    }
+
+    /** Hash the full resource without allocating a second full-size copy for the first page. */
+    private static byte[] hashText(String text, MessageDigest digest) {
+        if (text.length() <= 8192) return digest.digest(text.getBytes(StandardCharsets.UTF_8));
+        // One encoder retains a trailing high surrogate between chunks and flushes it on close.
+        var sink = new DigestOutputStream(OutputStream.nullOutputStream(), digest);
+        try (var writer = new OutputStreamWriter(sink, StandardCharsets.UTF_8)) {
+            new StringReader(text).transferTo(writer);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        return digest.digest();
     }
 }
