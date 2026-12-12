@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiPredicate;
@@ -33,33 +34,41 @@ public final class AgentLoop {
     private final BiPredicate<ModelRequest, Decision.Finish> acceptance;
     private final Consumer<? super RunEvent> observer;
     private final Predicate<ModelRequest> authorized;
+    private final RepetitionGuard repetitions;
 
     public AgentLoop(TurnRuntime runtime, ModelClient client) {
-        this(runtime, client, (request, proposal) -> true, null, request -> true);
+        this(runtime, client, (request, proposal) -> true, null, request -> true, null);
     }
 
     private AgentLoop(TurnRuntime runtime, ModelClient client, BiPredicate<ModelRequest, Decision.Finish> acceptance,
-                      Consumer<? super RunEvent> observer, Predicate<ModelRequest> authorized) {
+                      Consumer<? super RunEvent> observer, Predicate<ModelRequest> authorized,
+                      RepetitionGuard repetitions) {
         this.acceptance = acceptance;
         this.observer = observer;
         this.authorized = authorized;
+        this.repetitions = repetitions;
         this.runtime = Objects.requireNonNull(runtime);
         this.client = Objects.requireNonNull(client);
     }
 
     /** Add a host-side completion check before any workspace writes. */
     public AgentLoop requiring(BiPredicate<ModelRequest, Decision.Finish> check) {
-        return new AgentLoop(runtime, client, acceptance.and(check), observer, authorized);
+        return new AgentLoop(runtime, client, acceptance.and(check), observer, authorized, repetitions);
     }
 
     /** Require permission to send the assembled request, including any selected tool history. */
     public AgentLoop authorizingRequests(Predicate<ModelRequest> check) {
-        return new AgentLoop(runtime, client, acceptance, observer, authorized.and(check));
+        return new AgentLoop(runtime, client, acceptance, observer, authorized.and(check), repetitions);
+    }
+
+    /** Stop before repeating a deterministic read after consecutive identical successes. */
+    public AgentLoop stoppingOnRepetition(int sameResults, Set<String> tools) {
+        return new AgentLoop(runtime, client, acceptance, observer, authorized, new RepetitionGuard(sameResults, tools));
     }
 
     /** Return a loop with a synchronous diagnostic listener. Replaces any prior listener. */
     public AgentLoop observing(Consumer<? super RunEvent> listener) {
-        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), authorized);
+        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), authorized, repetitions);
     }
 
     public RunResult run(String task, int maxTurns) {
@@ -88,6 +97,8 @@ public final class AgentLoop {
                     (reason, history) -> reason == ActionLoop.Stop.REPEATED_ACTION
                             ? run.stop(DUPLICATE_CALL, "Call id already used")
                             : run.stop(TURN_LIMIT, "Turn limit reached"));
+        } catch (NoProgress repeated) {
+            return run.stop(NO_PROGRESS, "Repeated tool call without progress");
         } catch (ContextAssembler.BudgetExceeded limit) {
             return run.stop(CONTEXT_LIMIT, limit.getMessage());
         } catch (ConcurrentModificationException conflict) {
@@ -126,7 +137,13 @@ public final class AgentLoop {
         checkCancellation(stop);
         runtime.checkVersion(version);
         if (decision instanceof Decision.Use use) {
-            return ActionLoop.invoke(use.call().id(), () -> run.execute(runtime, request, use.call()));
+            return ActionLoop.invoke(use.call().id(), () -> {
+                // The kernel checks call IDs first. A stopped call never reaches the dispatch observer.
+                if (repetitions != null && repetitions.matches(request, use.call(), run.history)) {
+                    throw new NoProgress();
+                }
+                return run.execute(runtime, request, use.call());
+            });
         }
         if (decision instanceof Decision.Ask ask) {
             return ActionLoop.finish(run.stop(NEEDS_INPUT, ask.question()));
@@ -143,6 +160,10 @@ public final class AgentLoop {
 
     private static void checkCancellation(BooleanSupplier stop) {
         if (stop.getAsBoolean()) throw new CancellationException();
+    }
+
+    private static final class NoProgress extends RuntimeException {
+        private static final long serialVersionUID = 1L;
     }
 
     private static final class Execution {

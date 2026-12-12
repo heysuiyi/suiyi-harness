@@ -11,7 +11,7 @@ public record RunResult(Status status, String message, OptionalLong committedVer
                         List<InputTrace> trace, List<Observation> observations) {
     public enum Status {
         COMPLETED, NEEDS_INPUT, TURN_LIMIT, CANCELLED, CONFLICT, CONTEXT_LIMIT, DENIED, DUPLICATE_CALL, REJECTED,
-        MODEL_FAILED, RUNTIME_FAILED
+        MODEL_FAILED, RUNTIME_FAILED, NO_PROGRESS
     }
 
     public RunResult {
