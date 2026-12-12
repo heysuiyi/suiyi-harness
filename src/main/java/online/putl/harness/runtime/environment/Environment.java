@@ -1,5 +1,7 @@
 package online.putl.harness.runtime.environment;
 
+import online.putl.harness.Role;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -8,6 +10,11 @@ import java.util.Objects;
 @FunctionalInterface
 public interface Environment {
     Snapshot inspect();
+
+    /** Runtime-bound identity for environments with role-specific inputs. */
+    default Snapshot inspect(Role role) {
+        return inspect();
+    }
 
     /** Only trusted host rules belong here. Keep resource contents in facts or tool results. */
     record Instruction(String source, String text) {

@@ -27,7 +27,7 @@ record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProf
     public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
         var view = workspace.view(profile.role());
         if (!history.isEmpty()) checkVersion(history.get(0).version());
-        var inputs = new TurnInputs(environment.inspect(), tools.visible(profile), history, renderer);
+        var inputs = new TurnInputs(environment.inspect(profile.role()), tools.visible(profile), history, renderer);
         return inputs.assemble(assembler, view, profile.role(), task, turn, maxTurns, cancelled);
     }
 

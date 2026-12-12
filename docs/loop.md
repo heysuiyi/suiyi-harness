@@ -42,6 +42,17 @@ sequenceDiagram
 4. 加入轮次和可写键、位置、环境事实、可见工具以及最新观察。这些块必须放得下。历史观察和其他可选资料竞争剩余预算，历史观察的优先级为产生它的轮次。Contributor 不能使用以 @ 开头的内部来源名。
 5. 选择完成后，结构化观察按时间顺序返回。InputTrace 只记录输入版本、来源、成本和省略项，不复制正文。来源名仍可能包含敏感路径，记录日志前要检查。
 
+### 按角色加载项目规则
+
+```java
+var environment = new ProjectEnvironment(root, directory, "RULES", 16_384)
+        .withRoleRules("REVIEW_RULES", role -> role.id().equals("reviewer"));
+```
+
+运行时把绑定的角色传给 `Environment.inspect(role)`。每轮先筛选规则文件名，再按根目录到工作目录的顺序读取。每层先读公共文件，再按注册顺序读适用的附加文件。未匹配的文件不会被打开。所有匹配文件共享字节上限，缺失的文件仍可跳过，读到的非空规则均为必需指令。配置附加规则后手动预览也需传入角色。
+
+只注册宿主信任的文件。可选参考资料可用 [SnapshotReader](typed-runtime.md#按版本分段读取) 授权读取，作为普通数据。规则内容不能修改工具许可或工作区读写权限。
+
 ### 撤权后的历史
 
 工具目录和 `Tool.authorize` 只限制新调用。工具不可用时，先前获准的观察默认仍可进入下一次请求。若授权覆盖整次运行，可传入 `agent.run(task, maxTurns, () -> !granted.get())`，撤权后停止运行并返回 `CANCELLED`。
