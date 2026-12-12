@@ -51,7 +51,7 @@ record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProf
         if (request.tools().stream().noneMatch(spec -> spec.name().equals(call.name()))) {
             return new Observation(request.turn(), version, call, Observation.Status.DENIED, "Tool call denied");
         }
-        return tools.invoke(profile, request.turn(), version, call, request.cancelled(), attempt);
+        return tools.invoke(profile, request.turn(), version, call, request.cancelled(), attempt, workspace::checkVersion);
     }
 
     @Override

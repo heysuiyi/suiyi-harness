@@ -80,6 +80,24 @@ class RunEventTest {
         assertEquals(1, calls.get());
     }
 
+    @Test void workspaceChangeDuringAuthorizationStopsTheDispatchBeforeTheHandler() {
+        var calls = new AtomicInteger();
+        var result = agent(i -> {
+            var writer = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of()));
+            writer.run(profile.role(), "update", ctx -> Map.of("result", "new"));
+            return true;
+        }, i -> Integer.toString(calls.incrementAndGet()), r -> use).observing(events::add).run("inspect", 2);
+
+        assertEquals(CONFLICT, result.status());
+        assertEquals(1, result.trace().size());
+        assertTrue(result.observations().isEmpty());
+        var skipped = attempt(result);
+        assertEquals(NOT_STARTED, skipped.outcome());
+        assertTrue(skipped.observationStatus().isEmpty());
+        assertEquals(0, calls.get());
+        assertEquals("new", space.snapshot().artifacts().get("result"));
+    }
+
     @Test void toolFailureAloneDoesNotTellWhetherTheHandlerRan() {
         var rejected = agent(i -> { throw new IllegalStateException(); }, i -> fail(), r -> use)
                 .observing(events::add).run("inspect", 1);

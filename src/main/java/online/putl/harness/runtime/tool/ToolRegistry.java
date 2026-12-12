@@ -7,8 +7,9 @@ import online.putl.harness.runtime.observation.Observation.Status;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
-import java.util.function.BooleanSupplier;
 import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
@@ -37,7 +38,14 @@ public final class ToolRegistry {
 
     public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled, Tool.Attempt attempt) {
+        return invoke(profile, turn, version, call, cancelled, attempt, ignored -> {});
+    }
+
+    /** Recheck the originating version after host authorization, before the handler can run. */
+    public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
+                              BooleanSupplier cancelled, Tool.Attempt attempt, LongConsumer checkVersion) {
         Objects.requireNonNull(attempt);
+        Objects.requireNonNull(checkVersion);
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
         Tool tool = catalog.resolve(call.name(), profile).orElse(null);
@@ -50,7 +58,15 @@ public final class ToolRegistry {
         var invocation = new Tool.Invocation(profile.role(), call, cancelled);
         try {
             if (!tool.authorize().test(invocation)) return denied(turn, version, call);
-            checkCancellation(cancelled);
+        } catch (CancellationException cancelledCall) {
+            throw cancelledCall;
+        } catch (RuntimeException failure) {
+            return failed(turn, version, call);
+        }
+        checkCancellation(cancelled);
+        // A stale dispatch is a run conflict, not an observation of a failed tool.
+        checkVersion.accept(version);
+        try {
             attempt.markStarted();
             String text = tool.handler().execute(invocation);
             return new Observation(turn, version, call, Status.SUCCESS, text);
@@ -60,9 +76,13 @@ public final class ToolRegistry {
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (Exception failure) {
-            // Tool exceptions can contain paths, credentials or other private data.
-            return new Observation(turn, version, call, Status.FAILED, "Tool failed");
+            return failed(turn, version, call);
         }
+    }
+
+    private static Observation failed(int turn, long version, Tool.Call call) {
+        // Tool exceptions can contain paths, credentials or other private data.
+        return new Observation(turn, version, call, Status.FAILED, "Tool failed");
     }
 
     private static void checkCancellation(BooleanSupplier cancelled) {
