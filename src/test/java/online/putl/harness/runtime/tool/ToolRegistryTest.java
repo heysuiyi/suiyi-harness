@@ -1,0 +1,56 @@
+package online.putl.harness.runtime.tool;
+
+import online.putl.harness.Role;
+import online.putl.harness.identity.AgentProfile;
+import online.putl.harness.runtime.observation.Observation.Status;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ToolRegistryTest {
+    final AgentProfile reader = new AgentProfile(new Role("reader", "Read", Set.of(), Set.of()), Set.of("read"));
+    final Tool.Spec spec = new Tool.Spec("read", "Read an item", Map.of("key", "Item ID"));
+    final Tool.Call call = new Tool.Call("1", "read", Map.of("key", "public"));
+
+    @Test void checksVisibilityArgumentShapeAndResourcePolicyBeforeExecuting() {
+        var runs = new AtomicInteger();
+        Tool read = new Tool(spec, i -> "public".equals(i.call().arguments().get("key")),
+                i -> Integer.toString(runs.incrementAndGet()));
+        Tool write = new Tool(new Tool.Spec("write", "Write", Map.of()), i -> true, i -> fail());
+        var tools = new ToolRegistry(List.of(write, read));
+        assertEquals(List.of(spec), tools.visible(reader));
+        for (String name : List.of("write", "absent")) {
+            var forged = new Tool.Call("2", name, Map.of());
+            assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, forged, () -> false).status());
+        }
+        var privateRead = new Tool.Call("3", "read", Map.of("key", "private"));
+        assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, privateRead, () -> false).status());
+        assertEquals(Status.INVALID_ARGUMENTS, tools.invoke(reader, 1, 0,
+                new Tool.Call("4", "read", Map.of()), () -> false).status());
+        assertEquals(0, runs.get());
+        assertEquals("1", tools.invoke(reader, 2, 3, call, () -> false).text());
+        assertThrows(IllegalStateException.class, () -> new ToolRegistry(List.of(read, read)));
+    }
+
+    @Test void checksCancellationAgainAfterAuthorization() {
+        var stop = new AtomicBoolean();
+        var tools = new ToolRegistry(List.of(new Tool(spec, i -> { stop.set(true); return true; }, i -> fail())));
+        assertThrows(CancellationException.class, () -> tools.invoke(reader, 1, 0, call, stop::get));
+    }
+
+    @Test void exceptionDetailsStayOutOfObservation() {
+        var tools = new ToolRegistry(List.of(new Tool(spec, i -> true, i -> {
+            throw new IllegalStateException("private-token");
+        })));
+        var observation = tools.invoke(reader, 1, 0, call, () -> false);
+        assertEquals(Status.FAILED, observation.status());
+        assertFalse(observation.describe().contains("private-token"));
+    }
+}
