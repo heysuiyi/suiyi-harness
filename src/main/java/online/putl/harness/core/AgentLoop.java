@@ -24,28 +24,33 @@ import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.ToLongFunction;
 
 import static online.putl.harness.core.RunResult.Status.*;
 
 /** A synchronous loop. Every run owns its history, call ids and input trace. */
 public final class AgentLoop {
+    private record RequestChecks(Predicate<ModelRequest> authorized, Predicate<ModelRequest> fits) {
+        static final RequestChecks NONE = new RequestChecks(r -> true, r -> true);
+    }
+
     private final TurnRuntime runtime;
     private final ModelClient client;
     private final BiPredicate<ModelRequest, Decision.Finish> acceptance;
     private final Consumer<? super RunEvent> observer;
-    private final Predicate<ModelRequest> authorized;
+    private final RequestChecks requests;
     private final RepetitionGuard repetitions;
 
     public AgentLoop(TurnRuntime runtime, ModelClient client) {
-        this(runtime, client, (request, proposal) -> true, null, request -> true, null);
+        this(runtime, client, (request, proposal) -> true, null, RequestChecks.NONE, null);
     }
 
     private AgentLoop(TurnRuntime runtime, ModelClient client, BiPredicate<ModelRequest, Decision.Finish> acceptance,
-                      Consumer<? super RunEvent> observer, Predicate<ModelRequest> authorized,
+                      Consumer<? super RunEvent> observer, RequestChecks requests,
                       RepetitionGuard repetitions) {
         this.acceptance = acceptance;
         this.observer = observer;
-        this.authorized = authorized;
+        this.requests = requests;
         this.repetitions = repetitions;
         this.runtime = Objects.requireNonNull(runtime);
         this.client = Objects.requireNonNull(client);
@@ -53,22 +58,38 @@ public final class AgentLoop {
 
     /** Add a host-side completion check before any workspace writes. */
     public AgentLoop requiring(BiPredicate<ModelRequest, Decision.Finish> check) {
-        return new AgentLoop(runtime, client, acceptance.and(check), observer, authorized, repetitions);
+        return new AgentLoop(runtime, client, acceptance.and(check), observer, requests, repetitions);
     }
 
     /** Require permission to send the assembled request, including any selected tool history. */
     public AgentLoop authorizingRequests(Predicate<ModelRequest> check) {
-        return new AgentLoop(runtime, client, acceptance, observer, authorized.and(check), repetitions);
+        var checks = new RequestChecks(requests.authorized().and(check), requests.fits());
+        return new AgentLoop(runtime, client, acceptance, observer, checks, repetitions);
+    }
+
+    /** Estimate the whole protocol input once per check. The output reservation uses the same units. */
+    public AgentLoop withRequestBudget(long window, long reservedOutput, ToLongFunction<ModelRequest> estimate) {
+        if (window <= 0 || reservedOutput < 0 || reservedOutput > window) {
+            throw new IllegalArgumentException("Invalid model window or output reservation");
+        }
+        Objects.requireNonNull(estimate);
+        var fits = requests.fits().and(request -> {
+            long input = estimate.applyAsLong(request);
+            if (input < 0) throw new IllegalArgumentException("Negative request cost");
+            return input <= window - reservedOutput;
+        });
+        var checks = new RequestChecks(requests.authorized(), fits);
+        return new AgentLoop(runtime, client, acceptance, observer, checks, repetitions);
     }
 
     /** Stop before repeating a deterministic read after consecutive identical successes. */
     public AgentLoop stoppingOnRepetition(int sameResults, Set<String> tools) {
-        return new AgentLoop(runtime, client, acceptance, observer, authorized, new RepetitionGuard(sameResults, tools));
+        return new AgentLoop(runtime, client, acceptance, observer, requests, new RepetitionGuard(sameResults, tools));
     }
 
     /** Return a loop with a synchronous diagnostic listener. Replaces any prior listener. */
     public AgentLoop observing(Consumer<? super RunEvent> listener) {
-        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), authorized, repetitions);
+        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), requests, repetitions);
     }
 
     public RunResult run(String task, int maxTurns) {
@@ -118,12 +139,18 @@ public final class AgentLoop {
         checkCancellation(stop);
         var request = runtime.prepare(task, turn.number(), maxTurns, turn.observations(), stop);
         long version = request.context().version();
-        checkCancellation(stop);
-        if (!authorized.test(request)) {
-            return ActionLoop.finish(run.stop(DENIED, "Model request denied"));
-        }
         runtime.checkVersion(version);
         checkCancellation(stop);
+        if (requests != RequestChecks.NONE) {
+            if (!requests.authorized().test(request)) {
+                return ActionLoop.finish(run.stop(DENIED, "Model request denied"));
+            }
+            checkCancellation(stop);
+            boolean fits = requests.fits().test(request);
+            runtime.checkVersion(version);
+            checkCancellation(stop);
+            if (!fits) return ActionLoop.finish(run.stop(CONTEXT_LIMIT, "Model request exceeds the available window"));
+        }
         run.trace.add(InputTrace.from(request));
         Decision decision;
         try {
