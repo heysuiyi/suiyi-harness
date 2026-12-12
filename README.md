@@ -53,7 +53,7 @@ $jar = "target/suiyi-harness-0.1.0-SNAPSHOT.jar"
 | 已有结构化模型任务，需要轮次与动作去重 | ActionLoop.run |
 | 生成候选并按预检或评审意见返工 | ReviewLoop.run |
 | 在工具反馈驱动下多次请求模型 | AgentRuntime.agent(...).run(task, maxTurns) |
-| 实时接收模型文本和工具进度 | [StreamingModelClient](src/main/java/online/putl/harness/client/StreamingModelClient.java)、AgentLoop.runStreaming、Workflow.runStreaming |
+| 实时接收模型文本和工具进度 | [StreamingModelClient、AgentLoop.runStreaming 与 Workflow.runStreaming](docs/streaming.md) |
 | 在调用模型前核验必需输入 | [ContextAssembler.checkedArtifact](docs/collaboration.md#判断反馈是否仍然有效) |
 | 在成果写入前验证业务条件或必交键 | [AgentLoop.requiring 与 CompletionChecks.publishes](docs/collaboration.md) |
 | 按版本分段读取宿主提供的文本 | [TextSnapshot.readPage 与 SnapshotReader.tool](docs/typed-runtime.md#按版本分段读取) |

@@ -4,7 +4,7 @@
 
 **优先让宿主能核对一项成果依据了哪个版本、模型实际收到了哪些材料、哪些动作已经执行。** 这三件事直接影响单 Agent 的正确性，也决定多个角色能否可靠地交接。
 
-评估基线为 2026-12-12 的 suiyi-harness `0eabc74` 和 [oh-my-pi `d1666eedaa`](https://github.com/can1357/oh-my-pi/tree/d1666eedaad53f4ef7c332a536ae989bdd70c93b)。下文用 OMP 指代 oh-my-pi。对照源码固定在该提交。下表同步至第二阶段 `3fa1cc4`，列出已实现的策略和剩余边界，公开接口见[目录与依赖](structure.md)。
+评估基线为 2026-12-12 的 suiyi-harness `0eabc74` 和 [oh-my-pi `d1666eedaa`](https://github.com/can1357/oh-my-pi/tree/d1666eedaad53f4ef7c332a536ae989bdd70c93b)。下文用 OMP 指代 oh-my-pi。对照源码固定在该提交。下表包含第二阶段及后续流式接入，列出已实现的策略和剩余边界，公开接口见[目录与依赖](structure.md)。
 
 ## 接入进度
 
@@ -18,6 +18,7 @@
 | 可选 | 更换调用 ID 反复读取 | [stoppingOnRepetition](loop.md#停止连续重复读取) | 仅比较连续的成功结果，轮询工具可不加入 |
 | 可选 | 请求超窗、阶段耗时失控 | [withRequestBudget](loop.md#发出请求前预留输出空间)、[Deadline](collaboration.md#在多个阶段共享截止时间) | 宿主计量协议并配合取消 |
 | 可选 | 角色适用的规则不同 | [withRoleRules](loop.md#按角色加载项目规则) | 附加可信文件按角色筛选，公共规范始终适用 |
+| 已实现 | 等待完整答复期间无法查看进度 | [模型增量和工具进度](streaming.md) | 按运行显式接收，只有完整决策能触发工具派发或提案验收 |
 | 并行前验证 | 多个角色校验同一资源 | `orchestration` | 先预检，再并行只读，统一验收与提交 |
 
 OMP 的 [agent 循环](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663) 提供请求与动作的执行时机，[coding-agent 会话](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/agent-session.ts#L3089-L3104) 接入具体策略。Harness 可沿用这个分工。`ActionLoop` 保持只管轮次、延迟执行、动作键和停止条件，模型协议留在 `ModelClient`，资源规则由宿主提供。已有类型化任务无需转成字符串工具调用。
@@ -91,7 +92,7 @@ OMP 对三个问题分别建模。[输出采集](https://github.com/can1357/oh-m
 
 ## 3. 区分动作是否执行和运行如何结束
 
-OMP 区分[尚未执行和已经进入处理器的中断](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L4305-L4344)，[重试判定](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/turn-recovery.ts#L1809-L1879) 要求有明确证据证明相关调用没有运行。Harness 的同步客户端每轮只有一个决策，可以保留这个区分，省去流式协议的占位消息。
+OMP 区分[尚未执行和已经进入处理器的中断](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L4305-L4344)，[重试判定](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/turn-recovery.ts#L1809-L1879) 要求有明确证据证明相关调用没有运行。Harness 每轮只消费一个完整决策。流式传输中未完成的调用不会进入历史或触发派发。
 
 内置运行时在 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 实际调用处理器的边界记录事实，在 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 汇总结束原因。宿主通过 [observing](loop.md#核对工具是否已经执行) 监听[生命周期事件](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/types.ts#L1300-L1332)。
 
@@ -112,6 +113,14 @@ OMP 区分[尚未执行和已经进入处理器的中断](https://github.com/can
 | 模型换调用 ID 重复同一读取 | [连续重复检测与轮询豁免](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/ai/src/utils/tool-call-loop-guard.ts#L132-L208) | 保留调用 ID 硬去重。阈值设为 2 时，指定工具连续两次成功返回同一结果后，第三次同参数调用在派发前停止。[重复检测测试](../src/test/java/online/putl/harness/core/RepetitionGuardTest.java) 覆盖翻页、换版本、原始输出发生变化和轮询豁免 |
 | 组装成功但实际请求超窗，或阶段耗时失控 | [请求发出前检查](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663)、[预留输出空间](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/output-budget.ts#L78-L102)、[固定内容超限时停止压缩](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/session-maintenance.ts#L5461-L5489) | [请求预算测试](../src/test/java/online/putl/harness/core/RequestBudgetTest.java) 验证预留输出后仍放得下才增加轨迹。固定必需块超限直接停止。[截止时间测试](../src/test/java/online/putl/harness/core/DeadlineTest.java) 验证阶段共用时限且先前提交保留 |
 | 项目规范很多，不同角色适用范围不同 | [角色过滤与规则分类](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/capability/rule-buckets.ts#L54-L91) | [项目规则测试](../src/test/java/online/putl/harness/runtime/environment/ProjectEnvironmentTest.java) 验证按角色筛选后才读文件，根目录到工作目录共用字节上限。非空指令必选，可选资料经工具授权读取 |
+
+## 5. 将流式预览和最终结果分开
+
+OMP 的[模型事件](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/ai/src/types.ts#L2176-L2199)区分文本片段、工具参数片段和终态，循环在[最终消息可执行性检查](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L2704-L2724)后才准备派发工具。[工具进度](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L4039-L4064)独立于最终结果。Harness 沿用这个顺序，把协议解码、终止原因和参数拼接留给宿主适配器。
+
+[StreamingModelClient](../src/main/java/online/putl/harness/client/StreamingModelClient.java) 只输出可展示的文本，正常结束时返回一个完整决策。`Tool.StreamingHandler` 单独报告进度，返回的正式观察进入后续上下文。两类增量均发给 [runStreaming](streaming.md) 的接收器。运行库不保留预览副本，不推测执行工具。
+
+[中断回归用例](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/test/agent-loop.test.ts#L3462-L3484)表明即使收到完整调用也要在派发前核对截止时间。本库在片段交付前后及最终决策后检查取消，网关负责[释放上游资源](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L2613-L2659)。[离线示例](../examples/streaming/Streaming.java) 演示了逐段交付和提前断流。
 
 ## 后续设计
 

@@ -24,6 +24,8 @@ var result = workflow.run(6);
 
 对应测试见 [WorkflowTest](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) 和 [StageContractTest](../src/test/java/online/putl/harness/workflow/StageContractTest.java)。
 
+使用 [Workflow.runStreaming](streaming.md#按阶段接收) 时，宿主可在每个阶段结束前收到带阶段名的模型文本和工具进度。预览不会自动转交给其他角色。
+
 ## 在多个阶段共享截止时间
 
 [Deadline](../src/main/java/online/putl/harness/core/Deadline.java) 从创建时开始按单调时钟计时，直接用作现有取消信号。每次运行创建一个实例，所有阶段共用它。以下示例把宿主取消与超时合并。

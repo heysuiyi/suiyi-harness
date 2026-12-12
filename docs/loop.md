@@ -75,7 +75,7 @@ var environment = new ProjectEnvironment(root, directory, "RULES", 16_384)
 
 ## 接入渠道
 
-[ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java) 是同步函数。请求是自包含的，适配器无需自行累积历史。选择其中一种映射方式即可。
+[ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java) 每轮同步返回一个完整决策。需要提前展示模型文本或工具进度时，可用 [StreamingModelClient 与 runStreaming](streaming.md)。两种入口的请求都是自包含的，适配器无需自行累积历史。选择其中一种映射方式即可。
 
 | 渠道能力 | 传输内容 |
 | --- | --- |

@@ -25,10 +25,13 @@ suiyi-harness/
 │   │   ├── CompletionChecks.java                 本次提案的必交键与证据范围检查
 │   │   ├── Deadline.java                         可跨阶段共享的协作式截止时间
 │   │   ├── RepetitionGuard.java                  连续相同读取的停止条件
+│   │   ├── RunOutput.java                        本次运行的增量交付与取消
+│   │   ├── StreamDelta.java                      带轮次和来源的私有预览
 │   │   ├── RunResult.java                        结果、轨迹和已执行工具记录
 │   │   └── port/TurnRuntime.java                 准备输入、检查版本、执行与提交
 │   ├── client/
 │   │   ├── ModelClient.java                      单次决策接口
+│   │   ├── StreamingModelClient.java             模型文本增量与最终决策
 │   │   ├── ModelRequest.java                     受预算限制的模型输入
 │   │   └── Decision.java                         Use、Ask、Finish
 │   ├── runtime/
@@ -58,6 +61,8 @@ flowchart TD
     Loop --> Kernel[ActionLoop]
     Loop --> Port[TurnRuntime]
     Loop --> Client[ModelClient]
+    Loop --> Output[StreamDelta]
+    Output --> Host
     Loop --> Trace[InputTrace]
     Loop --> Events[RunEvent]
     Binding[RuntimeBinding] -.实现.-> Port
@@ -78,6 +83,7 @@ flowchart TD
 | 需求 | 位置 | 边界 |
 | --- | --- | --- |
 | 新模型渠道 | 接入项目实现 ModelClient | 凭证和厂商协议留在网关或宿主 |
+| 展示生成过程和工具进度 | [StreamingModelClient 与 Tool.StreamingHandler](streaming.md) | 私有内容仅发给本次运行的接收器，诊断事件保持脱敏 |
 | 根据工作目录加载规范 | runtime.environment | 宿主明确信任哪些规则源 |
 | 控制长日志进入下一轮的片段 | runtime.memory | 保留调用身份和原始观察 |
 | 按引用读取资源 | 宿主实现 Contributor 或 Tool，内存文本可用 SnapshotReader | 宿主校验业务资源归属与参数 |
