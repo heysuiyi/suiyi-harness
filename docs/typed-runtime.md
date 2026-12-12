@@ -46,10 +46,26 @@ ReviewLoop.run 的生成器首次收到两个 null。预检返回问题时，下
 
 读取可能返回 FOUND、PARTIAL、MISSING 或 CHANGED。后两种情况不带正文。Excerpt.slice 使用 UTF-16 半开区间，拒绝切开代理对的显式边界，自动截断时将右边界向前移。续读使用实际 end 和同一 version。若单次限额小到无法容纳一个字符，宿主应增加预算或停止，避免在原位置反复请求。
 
+### 按版本分段读取
+
+已有类型化任务可调用 `snapshot.readPage(path, null, 0, 1024)`。后续读取传入首次返回的 `version()` 和上一段的 `excerpt().end()`。每页至少允许两个 UTF-16 单元，保证能容纳完整的 Unicode 码点。`hasMore()` 表示是否仍有正文可读。最后一页只要没有覆盖整份资源，状态仍为 `PARTIAL`。分页结果不携带其他路径的规则引用。
+
+使用模型循环时，宿主可以显式注册 [SnapshotReader](../src/main/java/online/putl/harness/runtime/tool/SnapshotReader.java)。下例假设 `current` 是一个 `AtomicReference<TextSnapshot>`，逻辑路径与角色可读键一致。
+
+```java
+var reader = SnapshotReader.tool("read", current::get,
+        invocation -> invocation.role().readable().contains(invocation.call().arguments().get("path")), 1024);
+var tools = new ToolRegistry(List.of(reader));
+```
+
+身份还需允许使用 `read`。每次调用都要提供 `path`、`version`、`start` 三个字符串。首次可用空版本和 `"0"`。工具返回首行元数据和换行后的正文，形如 `PARTIAL version=sha256:… start=0 end=1023 next=1023`。用首行中的版本和 `next` 继续，遇到 `next=EOF` 时停止。按实际页大小、元数据和其他必需块预留输入预算，避免再次裁剪分页结果。
+
+每次请求都由注册表重新授权，通过后才取得当前快照。若结果仅为 `CHANGED` 或 `MISSING`，停止拼接旧片段。这两项表示读取操作正常返回但未取得正文。负偏移、越界、切开代理对或续读未带版本会得到 `FAILED` 观察。单页上限只约束工具返回的正文量，原文保存、快照更新与过期仍由宿主管理。
+
 ## 工具可用性
 
 [ToolCatalog](../src/main/java/online/putl/harness/runtime/tool/ToolCatalog.java) 以宿主状态和注册项的同一谓词计算 visible 和 resolve。lookup 只查询元数据，不能授权执行。使用内置 ToolRegistry 时，动态谓词只能收窄 AgentProfile 的静态许可。运行中途撤销的工具会在实际调用前被拒绝，中途新增的工具到下一轮才能被选择。业务层仍需在写入时核对身份、资源版本与批准记录。
 
 ## 可运行的契约
 
-[有界动作](../src/test/java/online/putl/harness/core/ActionLoopTest.java) · [候选复验](../src/test/java/online/putl/harness/orchestration/ReviewLoopTest.java) · [文本快照](../src/test/java/online/putl/harness/runtime/workspace/TextSnapshotTest.java) · [动态授权](../src/test/java/online/putl/harness/runtime/tool/ToolRegistryTest.java)
+[有界动作](../src/test/java/online/putl/harness/core/ActionLoopTest.java) · [候选复验](../src/test/java/online/putl/harness/orchestration/ReviewLoopTest.java) · [文本快照](../src/test/java/online/putl/harness/runtime/workspace/TextSnapshotTest.java) · [分页与续读授权](../src/test/java/online/putl/harness/runtime/tool/SnapshotReaderTest.java) · [动态授权](../src/test/java/online/putl/harness/runtime/tool/ToolRegistryTest.java)

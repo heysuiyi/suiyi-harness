@@ -22,6 +22,8 @@ public final class TextSnapshot {
             rules = List.copyOf(rules);
         }
     }
+    /** One page of a resource, without references to other paths. A final page may still be PARTIAL. */
+    public record Page(Status status, String version, Excerpt excerpt, boolean hasMore) {}
 
     /** Half-open offsets in UTF-16 code units. */
     public record Excerpt(int start, int end, String text) {
@@ -65,15 +67,30 @@ public final class TextSnapshot {
 
     /** A stale version never returns text or applicable references. */
     public Read read(String path, String expectedVersion, Integer from, Integer to, int limit) {
+        var page = select(path, expectedVersion, from, to, limit);
+        return new Read(page.status(), path, page.version(), page.excerpt(),
+                page.excerpt() == null ? List.of() : scopedRules(path));
+    }
+
+    /** Start at zero or pin a version. Two UTF-16 units guarantee room for a full code point. */
+    public Page readPage(String path, String expectedVersion, int start, int limit) {
+        if (start < 0 || limit < 2) throw new IllegalArgumentException("Invalid page offset or limit");
+        if (start > 0 && (expectedVersion == null || expectedVersion.isBlank())) {
+            throw new IllegalArgumentException("Continuation requires a version");
+        }
+        return select(path, expectedVersion, start, null, limit);
+    }
+
+    private Page select(String path, String expectedVersion, Integer from, Integer to, int limit) {
         String text = files.get(requirePath(path));
-        if (text == null) return new Read(Status.MISSING, path, null, null, List.of());
+        if (text == null) return new Page(Status.MISSING, null, null, false);
         String version = version(path);
         if (expectedVersion != null && !version.equals(expectedVersion)) {
-            return new Read(Status.CHANGED, path, version, null, List.of());
+            return new Page(Status.CHANGED, version, null, false);
         }
         var excerpt = Excerpt.slice(text, from, to, limit);
         var status = excerpt.start() == 0 && excerpt.end() == text.length() ? Status.FOUND : Status.PARTIAL;
-        return new Read(status, path, version, excerpt, scopedRules(path));
+        return new Page(status, version, excerpt, excerpt.end() < text.length());
     }
 
     public static String requirePath(String path) {
