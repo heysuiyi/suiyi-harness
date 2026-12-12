@@ -71,7 +71,7 @@ sequenceDiagram
 | NEEDS_INPUT | 向用户展示问题，补齐信息 |
 | REJECTED、DENIED | 检查验收规则或操作权限，不发布未通过的成果 |
 | TURN_LIMIT、CONTEXT_LIMIT | 检查轮数或必要资料成本。最后一轮若为工具调用，该工具可能已执行 |
-| CONFLICT | 本次运行依据的工作区版本已变化，重新读取并核实已有副作用 |
+| CONFLICT | 工作区版本已变化，或 [checkedArtifact](collaboration.md#判断反馈是否仍然有效) 的输入条件已失效。重新读取并核实已有副作用 |
 | DUPLICATE_CALL | 客户端复用了调用 ID，重复动作已阻止 |
 | CANCELLED | 调用方取消、线程中断或回调报告取消 |
 | MODEL_FAILED、RUNTIME_FAILED | 检查网关或宿主回调，使用脱敏的宿主诊断日志定位原因 |

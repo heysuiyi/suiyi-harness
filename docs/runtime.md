@@ -56,6 +56,8 @@ Contributor 只能追加 DATA。先处理必需数据，再处理可选数据，
 
 最终 cost 为 95，omitted 只有 history。超额的可选块整块跳过，后面较小的块仍有机会进入。若任务明确要求使用反馈，应把 feedback 也标记为必需。内置 artifact 对缺失或不可见的必需项会抛出异常，可选项缺失则不生成块，也不会进入 omitted。
 
+对必须与已知内容或版本匹配的输入，使用 [checkedArtifact](collaboration.md#判断反馈是否仍然有效)。它先检查可见的值，条件不满足时抛出 `ConcurrentModificationException`，不调用 Actor。匹配的原文作为必需块参与预算。
+
 预算单位由 measure 函数决定。字符数只能用于估算。生产接入需为模型输出、工具定义和消息包装预留空间。当前没有自动摘要和截断。
 
 ## 提交与失败处理

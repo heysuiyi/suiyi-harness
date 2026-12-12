@@ -2,9 +2,12 @@ package online.putl.harness;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
-import java.util.Set;
+import java.util.ConcurrentModificationException;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 /** Rebuilds a bounded model view from a role-filtered snapshot every turn. */
@@ -41,18 +44,32 @@ public final class ContextAssembler {
     public ContextAssembler(int budget, ToIntFunction<Block> measure, List<Contributor> contributors) {
         if (budget <= 0) throw new IllegalArgumentException("Invalid budget");
         this.budget = budget;
-        this.measure = java.util.Objects.requireNonNull(measure);
+        this.measure = Objects.requireNonNull(measure);
         this.contributors = List.copyOf(contributors);
     }
 
     /** Include one artifact if readable. Missing required input stops the turn. */
     public static Contributor artifact(String key, int priority, boolean required) {
+        return artifact(key, priority, required, value -> true);
+    }
+
+    /**
+     * Require the full visible value on every turn. A mismatch stops preparation with
+     * ConcurrentModificationException before any model request for that turn.
+     */
+    public static Contributor checkedArtifact(String key, Predicate<String> matches) {
+        if (key.isBlank()) throw new IllegalArgumentException("Empty artifact key");
+        return artifact(key, 0, true, Objects.requireNonNull(matches));
+    }
+
+    private static Contributor artifact(String key, int priority, boolean required, Predicate<String> matches) {
         return (view, role, task) -> {
             String value = view.artifacts().get(key);
             if (value == null) {
                 if (required) throw new IllegalStateException("Required artifact unavailable: " + key);
                 return List.of();
             }
+            if (!matches.test(value)) throw new ConcurrentModificationException("Artifact no longer matches");
             return List.of(Block.data(key, value, priority, required));
         };
     }

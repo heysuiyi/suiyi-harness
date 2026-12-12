@@ -10,19 +10,19 @@
 
 ```java
 var workflow = new Workflow(List.of(
-        new Workflow.Stage("publish", producer.requiring((request, completion) ->
-                !completion.changes().getOrDefault("result", "").isBlank()), "发布结果", 4),
+        new Workflow.Stage("publish", producer.requiring(CompletionChecks.publishes("result")), "发布结果", 4),
         new Workflow.Stage("consume", consumer, "读取已发布的结果", 3)));
 var result = workflow.run(6);
 ```
 
 [Workflow](../src/main/java/online/putl/harness/orchestration/Workflow.java) 给每个阶段分配自身上限和剩余总轮数中的较小值。若第一阶段使用了 4 轮，第二阶段最多还能使用 2 轮。
 
-- 第一阶段提交的 `result` 缺失或为空白时，验收返回 `REJECTED`，工作区不变，第二阶段不会启动。
+- [CompletionChecks.publishes](../src/main/java/online/putl/harness/core/CompletionChecks.java) 要求本次提案包含每个指定键，值均非空白。即使工作区已有 `result`，本次遗漏该键也会返回 `REJECTED`，工作区不变，第二阶段不会启动。
+- 提交与旧值相同的非空文本可以通过该检查。若还需校验内容差异，可叠加 `requiring`。只读阶段无需声明必交键。
 - 只有当前阶段返回 `COMPLETED` 才继续。总轮数耗尽、取消或等待补充输入都会停止交接。`nextStage` 标明首个未完成的阶段，全部完成时为空字符串。
 - 宿主可从 `outcomes` 查看已执行阶段的结果。后续阶段失败时，先前的提交仍然保留。再次调用 `run` 会从第一阶段开始。
 
-对应测试见 [WorkflowTest](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java)。
+对应测试见 [WorkflowTest](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) 和 [StageContractTest](../src/test/java/online/putl/harness/workflow/StageContractTest.java)。
 
 ## 同一个角色如何按阶段选取输入
 
@@ -52,6 +52,16 @@ var context = new AgentRuntime(restored, retry).prepare(processor, "根据反馈
 
 提交 `feedback` 会增加工作区版本，即使 `result` 没有变化。反过来，若 `result` 在本轮读取前已被替换，工作区的并发检查也无法判断已有反馈对应哪个结果。
 
-需要这种校验时，宿主可以让反馈携带目标资源的修订号或内容摘要，在选入反馈前核对。若标识不匹配，应重新获取反馈。并行处理同一版本时，宿主可以先收集多份提案，再核对目标版本并统一提交，避免多个运行直接提交产生版本冲突。
+若需要限定反馈的适用版本，可用 [ContextAssembler.checkedArtifact](../src/main/java/online/putl/harness/ContextAssembler.java) 代替上面的两个 `artifact`。假设宿主从同一条可信校验记录取得原始结果 `checkedResult` 和对应的反馈 `expectedFeedback`。
+
+```java
+var checked = new ContextAssembler(4000, b -> b.text().length(), List.of(
+        ContextAssembler.checkedArtifact("result", checkedResult::equals),
+        ContextAssembler.checkedArtifact("feedback", expectedFeedback::equals)));
+```
+
+每轮准备输入时，只有可读且存在的值才会传给谓词。匹配后，完整原文作为必需的 `DATA` 块参与预算检查。若条件不匹配，单轮准备抛出 `ConcurrentModificationException`，多轮返回 `CONFLICT`，该轮不会调用模型。缺失或不可见时沿用必需成果的失败行为，多轮返回 `RUNTIME_FAILED`。
+
+按原文比较无法区分内容相同的两个修订号。需要识别这种变化时，宿主可校验值中携带的修订号，并在外部存储写入时再次检查版本。并行处理同一版本时，宿主可以先收集多份提案，再核对目标版本并统一提交，避免多个运行直接提交产生版本冲突。
 
 若需要在发布前反复生成、预检和评审候选，可独立使用 [ReviewLoop](typed-runtime.md)。它只返回通过检查的候选，发布时机由宿主决定。
