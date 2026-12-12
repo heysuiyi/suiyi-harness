@@ -53,4 +53,15 @@ class ToolRegistryTest {
         assertEquals(Status.FAILED, observation.status());
         assertFalse(observation.describe().contains("private-token"));
     }
+
+    @Test void resourceAvailabilityCanNarrowButNeverExpandRoleGrants() {
+        var available = new AtomicBoolean(true);
+        Tool read = new Tool(spec, i -> true, i -> fail());
+        Tool write = new Tool(new Tool.Spec("write", "write", Map.of()), i -> true, i -> fail());
+        var tools = new ToolRegistry(List.of(read, write), (s, p) -> available.get());
+        assertEquals(List.of(spec), tools.visible(reader));
+        available.set(false);
+        assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, call, () -> false).status());
+        assertTrue(tools.visible(reader).isEmpty());
+    }
 }

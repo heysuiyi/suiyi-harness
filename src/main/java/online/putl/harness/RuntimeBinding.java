@@ -42,6 +42,10 @@ record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProf
     public Observation execute(ModelRequest request, Tool.Call call) {
         long version = request.context().version();
         workspace.checkVersion(version);
+        // A grant added after preparation only becomes visible on the next decision.
+        if (request.tools().stream().noneMatch(spec -> spec.name().equals(call.name()))) {
+            return new Observation(request.turn(), version, call, Observation.Status.DENIED, "Tool call denied");
+        }
         return tools.invoke(profile, request.turn(), version, call, request.cancelled());
     }
 

@@ -1,0 +1,42 @@
+package online.putl.harness.runtime.tool;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
+
+/** One availability rule for both discovery and execution against current host state. */
+public final class ToolCatalog<T, S> {
+    private final Map<String, T> entries;
+    private final BiPredicate<T, S> available;
+
+    public ToolCatalog(List<T> registrations, Function<T, String> name, BiPredicate<T, S> available) {
+        this.available = Objects.requireNonNull(available);
+        var index = new TreeMap<String, T>();
+        for (T entry : registrations) {
+            String key = name.apply(Objects.requireNonNull(entry));
+            if (key.isBlank()) throw new IllegalArgumentException("Empty tool name");
+            if (index.putIfAbsent(key, entry) != null) throw new IllegalStateException("Duplicate tool: " + key);
+        }
+        entries = Collections.unmodifiableMap(index);
+    }
+
+    /** Metadata lookup for the host only. Does not authorize use. */
+    public Optional<T> lookup(String name) {
+        return name == null ? Optional.empty() : Optional.ofNullable(entries.get(name));
+    }
+
+    public List<T> visible(S state) {
+        if (state == null) return List.of();
+        return entries.values().stream().filter(tool -> available.test(tool, state)).toList();
+    }
+
+    public Optional<T> resolve(String name, S state) {
+        if (state == null) return Optional.empty();
+        return lookup(name).filter(tool -> available.test(tool, state));
+    }
+}

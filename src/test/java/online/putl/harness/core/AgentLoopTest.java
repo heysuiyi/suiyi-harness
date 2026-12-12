@@ -150,4 +150,21 @@ class AgentLoopTest {
         assertEquals(1, broken.observations().size());
         assertEquals(1, broken.trace().size());
     }
+
+    @Test void aResourceGrantedMidDecisionCannotEnableAnUnlistedCall() {
+        var available = new AtomicBoolean(false);
+        var tool = new Tool(new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> fail());
+        var registry = new ToolRegistry(List.of(tool), (s, p) -> available.get());
+        var agent = runtime(50).agent(profile, Environment.empty(), registry, r -> {
+            if (r.turn() == 1) {
+                assertTrue(r.tools().isEmpty());
+                available.set(true);
+                return use;
+            }
+            assertEquals(List.of(tool.spec()), r.tools());
+            assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
+            return new Decision.Finish("done");
+        });
+        assertEquals(COMPLETED, agent.run("inspect", 2).status());
+    }
 }

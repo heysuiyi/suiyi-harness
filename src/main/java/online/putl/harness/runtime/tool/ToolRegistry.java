@@ -5,32 +5,37 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.Observation.Status;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
-import java.util.function.Function;
-import java.util.stream.Collectors;
+import java.util.function.BiPredicate;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
-    private final Map<String, Tool> tools;
+    private final ToolCatalog<Tool, AgentProfile> catalog;
 
     public ToolRegistry(List<Tool> tools) {
-        this.tools = tools.stream().collect(Collectors.toUnmodifiableMap(t -> t.spec().name(), Function.identity()));
+        this(tools, (spec, profile) -> true);
+    }
+
+    /** Availability may narrow the static grant when the host resource state changes. */
+    public ToolRegistry(List<Tool> tools, BiPredicate<Tool.Spec, AgentProfile> available) {
+        Objects.requireNonNull(available);
+        catalog = new ToolCatalog<>(tools, t -> t.spec().name(),
+                (tool, profile) -> profile.allowedTools().contains(tool.spec().name())
+                        && available.test(tool.spec(), profile));
     }
 
     public List<Tool.Spec> visible(AgentProfile profile) {
-        return profile.allowedTools().stream().sorted().map(tools::get).filter(Objects::nonNull)
-                .map(Tool::spec).toList();
+        return catalog.visible(profile).stream().map(Tool::spec).toList();
     }
 
     public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled) {
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
-        Tool tool = tools.get(call.name());
-        if (tool == null || !profile.allowedTools().contains(call.name())) {
+        Tool tool = catalog.resolve(call.name(), profile).orElse(null);
+        if (tool == null) {
             return denied(turn, version, call);
         }
         if (!tool.spec().parameters().keySet().equals(call.arguments().keySet())) {
