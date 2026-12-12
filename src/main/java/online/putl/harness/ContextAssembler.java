@@ -57,17 +57,32 @@ public final class ContextAssembler {
         };
     }
 
+    public static final class BudgetExceeded extends IllegalStateException {
+        public BudgetExceeded(String source) {
+            super("Budget exceeded at " + source);
+        }
+    }
+
     Context assemble(Workspace.Snapshot view, Role role, String task) {
+        return assemble(view, role, task, List.of(), List.of());
+    }
+
+    Context assemble(Workspace.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs) {
         if (task.isBlank()) throw new IllegalArgumentException("Empty task");
-        var candidates = new ArrayList<>(List.of(
-                new Block(Kind.INSTRUCTION, "project", view.rules(), 0, true),
+        var candidates = new ArrayList<Block>();
+        candidates.add(new Block(Kind.INSTRUCTION, "project", view.rules(), 0, true));
+        candidates.addAll(rules);
+        candidates.addAll(List.of(
                 new Block(Kind.INSTRUCTION, "role", role.instructions(), 0, true),
                 new Block(Kind.TASK, "goal", view.goal(), 0, true),
                 new Block(Kind.TASK, "task", task, 0, true)));
-        var data = new ArrayList<Block>();
+        var data = new ArrayList<>(inputs);
         for (var contributor : contributors) {
             for (var block : contributor.contribute(view, role, task)) {
                 if (block.kind() != Kind.DATA) throw new IllegalArgumentException("Expected data");
+                if ((!inputs.isEmpty() || !rules.isEmpty()) && block.source().startsWith("@")) {
+                    throw new IllegalArgumentException("Reserved runtime source: " + block.source());
+                }
                 data.add(block);
             }
         }
@@ -83,7 +98,7 @@ public final class ContextAssembler {
             int cost = measure.applyAsInt(block);
             if (cost < 0) throw new IllegalArgumentException("Negative block cost");
             if (cost > budget - used) {
-                if (block.required()) throw new IllegalStateException("Budget exceeded at " + block.source());
+                if (block.required()) throw new BudgetExceeded(block.source());
                 omitted.add(block.source());
             } else {
                 included.add(block);
