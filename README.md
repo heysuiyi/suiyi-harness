@@ -2,28 +2,29 @@
 
 面向 Java 17 的通用 Agent 运行库，运行时无第三方依赖。每轮依据角色、环境、项目规范和工具反馈重建输入，支持只读调查、成果更新与按顺序交接任务。模型渠道由宿主接入。
 
-[设计与边界](docs/README.md) · [目录结构](docs/structure.md) · [多轮运行](docs/loop.md) · [已有任务接入](docs/typed-runtime.md) · [单轮接口](docs/runtime.md) · [多角色协作](docs/collaboration.md)
+[0.1.0 版本说明](docs/release-0.1.0.md) · [设计与边界](docs/README.md) · [目录结构](docs/structure.md) · [多轮运行](docs/loop.md) · [已有任务接入](docs/typed-runtime.md) · [单轮接口](docs/runtime.md) · [多角色协作](docs/collaboration.md)
 
 ## Maven 依赖
+
+使用 JDK 17+ 和 Maven 3.9。下游项目通过 Maven settings 配置有读取权限的 Nexus 聚合仓库 `maven-public`，启用 releases 即可。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 ```
 
 ## 先跑一次只读检查
 
-[独立示例](examples/inspection/src/main/java/online/putl/example/Inspection.java) 按上面的坐标依赖本库。模型决策用本地函数实现，无需密钥。使用默认 Maven 本地仓库时，在项目根目录执行以下 PowerShell 命令。
+[独立示例](examples/inspection/src/main/java/online/putl/example/Inspection.java) 按上面的坐标依赖本库。模型决策用本地函数实现，无需模型密钥。已配置私服且使用默认 Maven 本地仓库时，在项目根目录执行以下 PowerShell 命令。从源码试用时可先在根目录执行 `mvn clean install`。
 
 ```powershell
-mvn clean install
 Push-Location examples/inspection
 try {
-    mvn clean compile
-    $jar = "$HOME/.m2/repository/online/putl/suiyi-harness/0.1.0-SNAPSHOT/suiyi-harness-0.1.0-SNAPSHOT.jar"
+    mvn -U clean compile
+    $jar = "$HOME/.m2/repository/online/putl/suiyi-harness/0.1.0/suiyi-harness-0.1.0.jar"
     java -cp "target/classes;$jar" online.putl.example.Inspection
 } finally {
     Pop-Location
@@ -38,7 +39,7 @@ try {
 
 ```powershell
 mvn verify
-$jar = "target/suiyi-harness-0.1.0-SNAPSHOT.jar"
+$jar = "target/suiyi-harness-0.1.0.jar"
 @("data: Hello", "", "data:  world", "", "data: [DONE]", "") | java -cp $jar examples/streaming/Streaming.java
 ```
 
@@ -90,12 +91,12 @@ class Demo {
 
 ## 构建与 Nexus
 
-使用 JDK 17+ 和 Maven 3.9。执行 `mvn clean verify` 构建，`mvn install` 供本机项目使用。
+在项目根目录执行 `mvn clean verify` 构建和测试。发布前同步库版本、示例依赖及文档中的坐标和 JAR 路径。
 
-发布时在本机 settings.xml 配置对应 server 凭证，把 NEXUS_SNAPSHOT_URL 设为可写的 snapshots 仓库地址。下面的 putl-nexus 为 server ID，按实际部署权限调整。
+发布新的正式版时，在本机 `settings.xml` 配置 `putl-nexus` 的凭证，将 `NEXUS_RELEASE_URL` 设为 `maven-releases` 的写入地址。先确认版本未被占用，已发布的正式版不再覆盖。
 
 ```powershell
-mvn clean deploy "-DaltDeploymentRepository=putl-nexus::$env:NEXUS_SNAPSHOT_URL"
+mvn clean deploy "-DaltReleaseDeploymentRepository=putl-nexus::$env:NEXUS_RELEASE_URL"
 ```
 
-下游项目需在 Maven settings 或 POM 启用包含该快照库的仓库并允许 snapshots，执行 `mvn -U verify`。正式版先去掉版本的 -SNAPSHOT 后缀，改用 releases 写入地址并同步更新依赖版本。
+发布后在独立的本地缓存中通过 `maven-public` 拉取 POM 和 JAR，核对 JAR 的 SHA-256 并运行两个示例。开发快照使用带 `-SNAPSHOT` 后缀的新版本和 `maven-snapshots` 写入地址，下游需显式启用 snapshots。

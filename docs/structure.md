@@ -2,7 +2,7 @@
 
 [设计首页](README.md) · [多轮运行](loop.md) · [单轮接口](runtime.md)
 
-## 0.1.0-SNAPSHOT 实际布局
+## 0.1.0 实际布局
 
 一个 Maven 坐标发布一个 Java 17 JAR。下游示例有独立 POM，不参与库的发布。
 
@@ -12,6 +12,7 @@ suiyi-harness/
 ├── README.md
 ├── docs/
 ├── examples/inspection/                         独立消费者与只读样本
+├── examples/streaming/Streaming.java             流式输出与终止标记示例
 ├── src/main/java/online/putl/harness/
 │   ├── AgentRuntime.java                         单轮 API 和 agent 工厂
 │   ├── Role.java                                 职责与资源读写集合
