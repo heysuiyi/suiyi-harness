@@ -32,6 +32,18 @@ try {
 
 第一轮调用只读工具，第二轮根据观察返回结果。宿主按独立示例的[验收规则](examples/inspection/sample/CHECK.md) 检查答复。成功时输出结果和轮数，未通过验收时返回 `REJECTED`。
 
+## 试用流式输出
+
+[流式示例](examples/streaming/Streaming.java) 从标准输入逐条读取 UTF-8 文本事件，无需密钥或网络。先在项目根目录构建，再运行以下 PowerShell 命令。
+
+```powershell
+mvn verify
+$jar = "target/suiyi-harness-0.1.0-SNAPSHOT.jar"
+@("data: Hello", "", "data:  world", "", "data: [DONE]", "") | java -cp $jar examples/streaming/Streaming.java
+```
+
+每个事件由一行 `data: ` 和一个空行组成。示例先打印两条 `MODEL` 增量，收到结束标记并通过验收后打印 `COMPLETED Hello world`。省略结束标记时返回 `MODEL_FAILED`。也可以只执行 `java -cp $jar examples/streaming/Streaming.java`，逐条输入并观察输出。
+
 ## 选择入口
 
 | 场景 | API |
@@ -41,6 +53,7 @@ try {
 | 已有结构化模型任务，需要轮次与动作去重 | ActionLoop.run |
 | 生成候选并按预检或评审意见返工 | ReviewLoop.run |
 | 在工具反馈驱动下多次请求模型 | AgentRuntime.agent(...).run(task, maxTurns) |
+| 实时接收模型文本和工具进度 | [StreamingModelClient](src/main/java/online/putl/harness/client/StreamingModelClient.java)、AgentLoop.runStreaming、Workflow.runStreaming |
 | 在调用模型前核验必需输入 | [ContextAssembler.checkedArtifact](docs/collaboration.md#判断反馈是否仍然有效) |
 | 在成果写入前验证业务条件或必交键 | [AgentLoop.requiring 与 CompletionChecks.publishes](docs/collaboration.md) |
 | 按版本分段读取宿主提供的文本 | [TextSnapshot.readPage 与 SnapshotReader.tool](docs/typed-runtime.md#按版本分段读取) |
