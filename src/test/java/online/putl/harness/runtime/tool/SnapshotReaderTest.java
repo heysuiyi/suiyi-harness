@@ -64,6 +64,25 @@ class SnapshotReaderTest {
         assertEquals(2, result.observations().size());
     }
 
+    @Test void repeatedPageIsOmittedFromBothModelViewsButRemainsInTheRun() {
+        var snapshot = new TextSnapshot(Map.of("input", "abcdefgh"), List.of());
+        var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 4);
+        var assembler = new ContextAssembler(20, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
+        var runtime = new AgentRuntime(new Workspace("Inspect", "", Map.of()), assembler);
+        var result = runtime.agent(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
+            if (request.turn() < 3) {
+                return new Decision.Use(new Tool.Call("page-" + request.turn(), "read", call("", 0).arguments()));
+            }
+            assertEquals(1, request.observations().size());
+            assertEquals("page-2", request.observations().get(0).call().id());
+            assertFalse(request.context().blocks().stream().anyMatch(b -> b.text().contains("page-1")));
+            return new Decision.Finish("ok");
+        }).run("inspect", 3);
+        assertEquals(RunResult.Status.COMPLETED, result.status());
+        assertEquals(List.of("@observation/1"), result.trace().get(2).omitted());
+        assertEquals(List.of(1, 2), result.observations().stream().map(Observation::turn).toList());
+    }
+
     @Test void shortPreviewShowsOnlyThePartOfTheBodyThatSurvivedTheHeader() {
         var snapshot = new TextSnapshot(Map.of("input", "012345678🌍"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 16);

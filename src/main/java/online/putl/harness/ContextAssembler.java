@@ -39,13 +39,29 @@ public final class ContextAssembler {
     private final int budget;
     private final ToIntFunction<Block> measure;
     private final List<Contributor> contributors;
+    private final Set<String> replaceableReads;
 
     /** Contributors select and render data. Only the host supplies instructions. */
     public ContextAssembler(int budget, ToIntFunction<Block> measure, List<Contributor> contributors) {
+        this(budget, measure, contributors, Set.of());
+    }
+
+    private ContextAssembler(int budget, ToIntFunction<Block> measure, List<Contributor> contributors,
+                             Set<String> replaceableReads) {
         if (budget <= 0) throw new IllegalArgumentException("Invalid budget");
         this.budget = budget;
         this.measure = Objects.requireNonNull(measure);
         this.contributors = List.copyOf(contributors);
+        this.replaceableReads = Set.copyOf(replaceableReads);
+    }
+
+    /** Opt in only for readers whose older exchanges can be replaced by a covering read. */
+    public ContextAssembler omittingCoveredReads(Set<String> tools) {
+        return new ContextAssembler(budget, measure, contributors, tools);
+    }
+
+    boolean canReplaceRead(String tool) {
+        return replaceableReads.contains(tool);
     }
 
     /** Include one artifact if readable. Missing required input stops the turn. */
@@ -81,10 +97,11 @@ public final class ContextAssembler {
     }
 
     Context assemble(Workspace.Snapshot view, Role role, String task) {
-        return assemble(view, role, task, List.of(), List.of());
+        return assemble(view, role, task, List.of(), List.of(), block -> true);
     }
 
-    Context assemble(Workspace.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs) {
+    Context assemble(Workspace.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs,
+                     Predicate<Block> selectIfFits) {
         if (task.isBlank()) throw new IllegalArgumentException("Empty task");
         var candidates = new ArrayList<Block>();
         candidates.add(new Block(Kind.INSTRUCTION, "project", view.rules(), 0, true));
@@ -117,9 +134,11 @@ public final class ContextAssembler {
             if (cost > budget - used) {
                 if (block.required()) throw new BudgetExceeded(block.source());
                 omitted.add(block.source());
-            } else {
+            } else if (selectIfFits.test(block) || block.required()) {
                 included.add(block);
                 used += cost;
+            } else {
+                omitted.add(block.source());
             }
         }
         return new Context(view.version(), role.id(), included, omitted, used);

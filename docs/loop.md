@@ -54,6 +54,12 @@ sequenceDiagram
 
 模型只能看到投影且通过预算的观察。RunResult.observations() 包含本次运行的原始记录和调用参数，供宿主核查。摘录不会限制宿主内存占用，工具本身应限制读取量。没有跨运行自动记忆，长期资料由宿主通过 Contributor 按需加载。
 
+### 省略被覆盖的读取
+
+在创建运行时前，使用 `var compact = assembler.omittingCoveredReads(Set.of("read"))` 取得新的组装器。只指定返回值可被同版正文替代的只读工具。若还需保留每次调用的其他信息或副作用回执，应沿用默认组装器。
+
+同一工具的两次成功读取都须包含单段[正文证据](typed-runtime.md#核对本轮可见的正文)，并且本轮投影未改写。较新的读取已选入预算，资源、版本、表示形式相同，且单个新区间包含旧区间时，才会连同旧调用一起省略。多页不拼接推断，失败、摘录和预算超限的读取不能替代旧页。最新观察仍是必需项。省略项记入 `InputTrace.omitted()`，释放的预算继续分给后续候选。
+
 ## 接入渠道
 
 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java) 是同步函数。请求是自包含的，适配器无需自行累积历史。选择其中一种映射方式即可。
