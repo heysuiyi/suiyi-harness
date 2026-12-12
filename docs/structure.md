@@ -20,6 +20,7 @@ suiyi-harness/
 │   ├── TurnInputs.java                           环境与反馈投影
 │   ├── RuntimeBinding.java                       绑定宿主能力与身份
 │   ├── core/
+│   │   ├── ActionLoop.java                       类型化动作、反馈与语义键去重
 │   │   ├── AgentLoop.java                        推进单次运行、检查停止条件
 │   │   ├── RunResult.java                        结果、轨迹和已执行工具记录
 │   │   └── port/TurnRuntime.java                 准备输入、检查版本、执行与提交
@@ -30,10 +31,13 @@ suiyi-harness/
 │   ├── runtime/
 │   │   ├── environment/                          Environment、ProjectEnvironment
 │   │   ├── memory/ObservationRenderer.java        原文、分层摘录或自定义转换
-│   │   ├── tool/                                 Tool、ToolRegistry
+│   │   ├── tool/                                 Tool、ToolRegistry、ToolCatalog
+│   │   ├── workspace/TextSnapshot.java           版本化虚拟资料和区间摘录
 │   │   └── observation/Observation.java           关联调用、状态和来源版本
 │   ├── identity/AgentProfile.java                 组合角色和工具许可
-│   ├── orchestration/Workflow.java                受总轮次限制的串行角色交接
+│   ├── orchestration/
+│   │   ├── Workflow.java                         受总轮次限制的串行角色交接
+│   │   └── ReviewLoop.java                       生成、预检、评审与返工
 │   └── observability/InputTrace.java              每次模型请求的来源与成本
 └── src/test/java/online/putl/harness/             组件测试和跨领域行为测试
 ```
@@ -46,6 +50,7 @@ flowchart TD
     Host --> Workflow
     Workflow --> Loop[AgentLoop]
     Facade --> Loop
+    Loop --> Kernel[ActionLoop]
     Loop --> Port[TurnRuntime]
     Loop --> Client[ModelClient]
     Loop --> Trace[InputTrace]
@@ -77,7 +82,7 @@ flowchart TD
 ## 后续拆分条件
 
 - 多种环境都需要统一规则作用域时，提取 runtime.instruction。当前项目规则由 ProjectEnvironment 按路径加载。
-- 当持久化、恢复或多进程并发成为需求时，再分离 runtime.workspace 和 runtime.state。当前 snapshot 只保存工作区，不能恢复正在执行的循环。
+- 当持久化、恢复或多进程并发成为需求时，再将可变工作区和运行进度分离到 runtime.workspace 和 runtime.state。当前 snapshot 只保存工作区，不能恢复正在执行的循环。
 - 当上下文选择策略需要独立复用时，将具体策略放入 runtime.context。当前 Contributor 已能按角色和任务选材。
 - 主子委派、团队调度和结果回收可以按需拆入 orchestration 的子包。当前 Workflow 只执行宿主预定义的顺序。
 - 协议适配、追踪后端等引入独立依赖时，再评估拆 Maven 模块。

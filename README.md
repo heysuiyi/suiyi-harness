@@ -2,7 +2,7 @@
 
 面向 Java 17 的通用 Agent 运行库，运行时无第三方依赖。每轮依据角色、环境、项目规范和工具反馈重建输入，支持只读调查、成果更新与按顺序交接任务。模型渠道由宿主接入。
 
-[设计与边界](docs/README.md) · [目录结构](docs/structure.md) · [多轮运行](docs/loop.md) · [单轮接口](docs/runtime.md) · [多角色协作](docs/collaboration.md)
+[设计与边界](docs/README.md) · [目录结构](docs/structure.md) · [多轮运行](docs/loop.md) · [已有任务接入](docs/typed-runtime.md) · [单轮接口](docs/runtime.md) · [多角色协作](docs/collaboration.md)
 
 ## Maven 依赖
 
@@ -38,6 +38,8 @@ try {
 | --- | --- |
 | 查看角色能读到哪些基础材料 | AgentRuntime.prepare |
 | 已有业务循环，只需组装上下文并提交一次变更 | AgentRuntime.run |
+| 已有结构化模型任务，需要轮次与动作去重 | ActionLoop.run |
+| 生成候选并按预检或评审意见返工 | ReviewLoop.run |
 | 在工具反馈驱动下多次请求模型 | AgentRuntime.agent(...).run(task, maxTurns) |
 | 在成果写入前验证业务条件 | AgentLoop.requiring |
 | 让不同角色按顺序协作 | Workflow.run(totalTurns) |
