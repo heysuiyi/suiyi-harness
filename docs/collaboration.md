@@ -24,6 +24,17 @@ var result = workflow.run(6);
 
 对应测试见 [WorkflowTest](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) 和 [StageContractTest](../src/test/java/online/putl/harness/workflow/StageContractTest.java)。
 
+## 在多个阶段共享截止时间
+
+[Deadline](../src/main/java/online/putl/harness/core/Deadline.java) 从创建时开始按单调时钟计时，直接用作现有取消信号。每次运行创建一个实例，所有阶段共用它。以下示例把宿主取消与超时合并。
+
+```java
+var deadline = Deadline.after(Duration.ofSeconds(30));
+var result = workflow.run(6, () -> cancelled.get() || deadline.getAsBoolean());
+```
+
+仅限制时间时可直接调用 `workflow.run(6, deadline)` 或 `agent.run(task, 4, deadline)`。时间耗尽后按取消处理，保留已提交的成果和已经返回的观察。运行库不会强行中断阻塞中的回调。模型和工具应检查自己的 `cancelled()`，也可按 `deadline.remaining()` 设置 I/O 超时。剩余时间为零时直接停止，避免传给将零解释为无限等待的接口。
+
 ## 同一个角色如何按阶段选取输入
 
 [AgentRuntimeTest](../src/test/java/online/putl/harness/AgentRuntimeTest.java) 中的 `handoffAcrossRolesAndRestore` 使用四次单轮调用验证角色权限、输入选择与快照恢复。下表只列出本轮选入的成果，省略固定的指令和任务块。
