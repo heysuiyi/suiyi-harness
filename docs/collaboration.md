@@ -2,6 +2,22 @@
 
 [返回设计目录](README.md) · [Runtime 单轮执行](runtime.md)
 
+## 第一版的串行工作流
+
+[Workflow](../src/main/java/online/putl/harness/orchestration/Workflow.java) 将多个已绑定身份的 AgentLoop 组成阶段。以下示例假设 author 与 reviewer 已由宿主绑定到同一个 Workspace，各自的 Contributor 只读取职责所需的成果。
+
+```java
+var workflow = new Workflow(List.of(
+        new Workflow.Stage("write", author.requiring((request, completion) ->
+                !completion.changes().getOrDefault("draft", "").isBlank()), "写入初稿", 4),
+        new Workflow.Stage("review", reviewer, "审阅已发布初稿", 3)));
+var result = workflow.run(6);
+```
+
+每个阶段最多使用自身限制和剩余总轮数中的较小值。上例作者若用了 4 轮，审稿人只剩 2 轮。工作流只在前一阶段 COMPLETED 后继续。nextStage 标明第一个未完成的阶段，成功时为空字符串。outcomes 只供宿主查看，阶段之间不会自动传递答复、工具记录或权限。
+
+整个流程没有跨阶段事务，前面已提交的成果会保留。重新调用 run 会从头开始。需要人工跟进时，宿主可以检查已完成的阶段，再组织剩余工作。可运行示例见 [WorkflowTest](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java)。
+
 ## 一份稿件如何经过三个角色
 
 [AgentRuntimeTest](../src/test/java/online/putl/harness/AgentRuntimeTest.java) 中的 handoffAcrossRolesAndRestore 使用固定回调模拟四轮协作。测试验证数据交接和权限，不评价模型的写作质量。

@@ -2,6 +2,8 @@
 
 [返回设计目录](README.md) · [多角色示例](collaboration.md)
 
+本文针对兼容入口 AgentRuntime.run。需要环境加载、工具执行和自动推进时使用[多轮接口](loop.md)。
+
 ## 从工作区到模型输入
 
 ```mermaid

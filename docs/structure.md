@@ -1,80 +1,83 @@
 # 目录结构与依赖方向
 
-[设计首页](README.md) · [Runtime 设计](runtime-design.md) · [原型执行细节](runtime.md)
+[设计首页](README.md) · [多轮运行](loop.md) · [单轮接口](runtime.md)
 
-## 目标目录
+## 0.1.0-SNAPSHOT 实际布局
 
-以下按职责划分 Java 包，仍可使用一个 Maven 坐标。类名用于说明边界。先实现可验证的行为，再按需要创建目录。
+一个 Maven 坐标发布一个 Java 17 JAR。下游示例有独立 POM，不参与库的发布。
 
 ```text
 suiyi-harness/
 ├── pom.xml
 ├── README.md
 ├── docs/
+├── examples/inspection/                         独立消费者与只读样本
 ├── src/main/java/online/putl/harness/
-│   ├── core/                         单个 Agent 的运行生命周期
-│   │   ├── Agent、AgentLoop、AgentRun、AgentEvent
-│   │   └── port/                     循环所需的运行环境、模型和事件接口
-│   ├── client/                       轻量模型通信
-│   │   ├── ModelClient、ModelRequest、ModelEvent、ModelCapabilities
-│   │   └── protocol/                 按需适配网关协议
-│   ├── runtime/                      环境感知、上下文和执行反馈
-│   │   ├── environment/              运行位置、环境能力、可用资源
-│   │   ├── workspace/                共享资源、引用、版本与变更
-│   │   ├── instruction/              规则来源、作用域、优先级和信任边界
-│   │   ├── context/                  选择、排序、预算、压缩和输入快照
-│   │   ├── memory/                   历史检索、摘要、来源和有效期
-│   │   ├── state/                    单次运行的目标、计划、进度与检查点
-│   │   ├── tool/                     工具描述、授权、调用和取消
-│   │   └── observation/              执行结果、证据、错误和验证反馈
-│   ├── identity/                     角色定义、指令、可见范围和工具权限
-│   ├── orchestration/                多个运行实例之间的协作
-│   │   ├── delegation/               主子任务委派、取消和结果回收
-│   │   ├── team/                     团队成员、职责和共享任务
-│   │   └── coordination/             调度、交接、冲突处理与验收
-│   └── observability/                追踪、脱敏快照、回放与评估
-├── src/test/java/online/putl/harness/ 单元测试与跨包契约测试
-└── examples/                         独立接入示例，按需要增加
+│   ├── AgentRuntime.java                         单轮 API 和 agent 工厂
+│   ├── Role.java                                 职责与资源读写集合
+│   ├── Workspace.java                            共享目标、规则、成果和版本
+│   ├── ContextAssembler.java                     分块、预算、排序与省略记录
+│   ├── TurnInputs.java                           环境与反馈投影
+│   ├── RuntimeBinding.java                       绑定宿主能力与身份
+│   ├── core/
+│   │   ├── AgentLoop.java                        推进单次运行、检查停止条件
+│   │   ├── RunResult.java                        结果、轨迹和已执行工具记录
+│   │   └── port/TurnRuntime.java                 准备输入、检查版本、执行与提交
+│   ├── client/
+│   │   ├── ModelClient.java                      单次决策接口
+│   │   ├── ModelRequest.java                     受预算限制的模型输入
+│   │   └── Decision.java                         Use、Ask、Finish
+│   ├── runtime/
+│   │   ├── environment/                          Environment、ProjectEnvironment
+│   │   ├── memory/ObservationRenderer.java        原文、分层摘录或自定义转换
+│   │   ├── tool/                                 Tool、ToolRegistry
+│   │   └── observation/Observation.java           关联调用、状态和来源版本
+│   ├── identity/AgentProfile.java                 组合角色和工具许可
+│   ├── orchestration/Workflow.java                受总轮次限制的串行角色交接
+│   └── observability/InputTrace.java              每次模型请求的来源与成本
+└── src/test/java/online/putl/harness/             组件测试和跨领域行为测试
 ```
 
-## 谁依赖谁
-
-箭头表示目标代码依赖。宿主负责创建对象和绑定接口。运行时的调用顺序可见[单轮推演](runtime-design.md)。
+## 依赖与调用
 
 ```mermaid
 flowchart TD
-    Host[宿主] --> Core[core / AgentLoop]
-    Host --> Org[orchestration]
-    Org --> Core
-    Org --> Identity[identity]
-    Core --> Port[core.port]
-    Runtime[runtime] --> Port
-    Runtime --> Identity
-    Client[client] --> Port
-    Trace[observability] --> Port
-    Host --> Runtime
-    Host --> Client
-    Host --> Trace
+    Host[宿主] --> Facade[AgentRuntime]
+    Host --> Workflow
+    Workflow --> Loop[AgentLoop]
+    Facade --> Loop
+    Loop --> Port[TurnRuntime]
+    Loop --> Client[ModelClient]
+    Loop --> Trace[InputTrace]
+    Binding[RuntimeBinding] -.实现.-> Port
+    Facade --> Binding
+    Binding --> Profile[AgentProfile]
+    Binding --> Workspace
+    Binding --> Env[Environment]
+    Binding --> Inputs[TurnInputs / ContextAssembler]
+    Binding --> Tools[ToolRegistry]
 ```
 
-- **Core 与 Client**。循环通过模型接口获得动作或答复。Client 负责把协议事件转换为循环理解的结果。模型提出工具调用时，Client 只传递请求。
-- **Core 与 Runtime**。循环决定何时继续和停止，Runtime 提供本轮输入、执行被允许的动作并记录观察。核心接口使用最小的请求、动作和结果类型，避免依赖具体客户端或业务对象。
-- **Identity 与 Orchestration**。身份策略只描述单个执行者。主子模式或团队模式管理多个 AgentRun。调度器不能扩大宿主授予的权限。
-- **Observation 与 Observability**。测试失败的断言是下一轮决策所需的 observation。该次运行耗时、输入成本和被省略的数据来源供 observability 分析。关闭追踪不应导致模型丢失执行结果。
+[AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 只决定下一步调用模型、执行工具、提问或结束。每次 run 在局部 Execution 中独立维护工具记录、调用 ID 和轨迹。[RuntimeBinding](../src/main/java/online/putl/harness/RuntimeBinding.java) 从宿主获取环境、角色和工具，负责受控地访问共享工作区。实际的单轮与多轮接口共用同一套读写校验。
 
-## 现有源码和迁移路径
+**为什么仍有几个根包类？** 已发布给本地消费者的 Role、Workspace、ContextAssembler 和 AgentRuntime 保留原有导入路径。组装与变更方法保持包级可见，TurnInputs 和 RuntimeBinding 作为内部实现可以复用它们。以后按需提取子包时应保留兼容入口。
 
-当前生产代码都在 `src/main/java/online/putl/harness/`，测试入口为 [AgentRuntimeTest](../src/test/java/online/putl/harness/AgentRuntimeTest.java)。
+## 新能力放在哪里
 
-| 当前实现 | 验证过的能力 | 目标归属与缺口 |
+| 需求 | 位置 | 边界 |
 | --- | --- | --- |
-| [AgentRuntime](../src/main/java/online/putl/harness/AgentRuntime.java) | 单轮准备、Actor 回调、提交 | 保留单轮入口。将决定下一步的逻辑移入 core，环境执行归 runtime。Actor 返回变更映射，无法表达完整工具循环 |
-| [Workspace](../src/main/java/online/putl/harness/Workspace.java) | 内存快照、键级可见性、工作区版本检查 | 共享资源归 runtime.workspace，单次进度归 runtime.state。外部资源需要独立版本和授权 |
-| [ContextAssembler](../src/main/java/online/putl/harness/ContextAssembler.java) | 数据块选择、排序和预算 | 归 runtime.context。逐步补充来源、时效、分层指令和工具反馈 |
-| [Role](../src/main/java/online/putl/harness/Role.java) | 职责和读写集合 | 归 identity。补充工具策略和信息范围，实际授权在执行处落实 |
+| 新模型渠道 | 接入项目实现 ModelClient | 凭证和厂商协议留在网关或宿主 |
+| 根据工作目录加载规范 | runtime.environment | 宿主明确信任哪些规则源 |
+| 控制长日志进入下一轮的片段 | runtime.memory | 保留调用身份和原始观察 |
+| 根据引用取页面、文件、稿件 | 宿主实现 Contributor 或 Tool | 校验业务资源归属与参数 |
+| 改变单个执行者可见的工具 | identity 和工具的授权函数 | 同时控制声明与实际执行 |
+| 任务分派、交接和团队验收 | orchestration | 复用同一套单 Agent 循环 |
+| 估算输入成本与查看选取来源 | observability | 工具结果仍由 observation 提供 |
 
-建议先用现有入口验证跨场景上下文，再引入只读工具和观察反馈，之后实现有停止条件的循环。单 Agent 能独立完成任务后再抽取委派和团队调度。现有包级方法跨包后不可直接访问，迁移时保留公开入口作为兼容门面，并用下游编译测试检查兼容性。
+## 后续拆分条件
 
-## 放置新代码的判断方法
-
-文件系统访问、幻灯片渲染和文章草稿读取各自依赖宿主资源，具体实现留在接入项目。它们共同需要的资源引用、版本校验、能力描述和观察记录可以进入 Runtime。多个项目都要用的模型协议适配放在 Client。只有新增独立依赖或需要单独发布时，再考虑拆 Maven 模块。
+- 多种环境都需要统一规则作用域时，提取 runtime.instruction。当前项目规则由 ProjectEnvironment 按路径加载。
+- 当持久化、恢复或多进程并发成为需求时，再分离 runtime.workspace 和 runtime.state。当前 snapshot 只保存工作区，不能恢复正在执行的循环。
+- 当上下文选择策略需要独立复用时，将具体策略放入 runtime.context。当前 Contributor 已能按角色和任务选材。
+- 主子委派、团队调度和结果回收可以按需拆入 orchestration 的子包。当前 Workflow 只执行宿主预定义的顺序。
+- 协议适配、追踪后端等引入独立依赖时，再评估拆 Maven 模块。

@@ -1,0 +1,81 @@
+# 多轮运行与模型接入
+
+[设计首页](README.md) · [单轮接口](runtime.md) · [串行工作流](collaboration.md)
+
+## 运行一项任务
+
+宿主创建 Workspace 和 ContextAssembler 后，将身份、环境、工具注册表及模型客户端交给 AgentRuntime.agent。每次调用返回的 AgentLoop.run 都会新建独立的观察记录、调用 ID 集合和输入轨迹。[完整可执行示例](../examples/inspection/src/main/java/online/putl/example/Inspection.java) 使用确定性客户端，接入真实网关时只需替换 ModelClient 的实现并配置相应的工具和规则。
+
+```mermaid
+sequenceDiagram
+    participant H as 宿主
+    participant L as AgentLoop
+    participant R as RuntimeBinding
+    participant M as ModelClient
+    participant T as ToolRegistry
+    H->>L: run(task, maxTurns, cancelled)
+    loop 每轮一个决策
+        L->>R: 刷新环境与角色视图，按预算组装输入
+        R-->>L: ModelRequest
+        L->>M: decide(request)
+        alt Use
+            M-->>L: 调用 ID、工具名、参数
+            L->>R: 检查版本
+            R->>T: 校验工具、参数、资源权限和取消信号
+            T-->>L: Observation
+        else Ask
+            M-->>L: 待澄清的问题
+            L-->>H: NEEDS_INPUT
+        else Finish
+            M-->>L: 答复与变更提案
+            L->>R: 验收通过后按版本提交
+            L-->>H: COMPLETED
+        end
+    end
+```
+
+## 每轮模型能看到什么
+
+1. 读取角色有权访问的工作区快照。项目目标和全局规则对全部角色可见。工具由 AgentProfile 的许可和宿主实际注册取交集。
+2. 逐轮调用 Environment.inspect。ProjectEnvironment 只读取明确指定的规则文件，按项目根到当前目录的顺序加载，使用累计 UTF-8 字节限额。相对工作目录以项目根为基准。仅对可信项目启用，宿主应控制规则内容和目录写入权限。路径检查无法防止并发替换目录。
+3. 依次加入 project、适用的局部规范、role、goal、task。角色权限在程序中独立校验。环境事实、普通文件、成果和工具返回均作为 DATA，不要把这些内容提升为系统指令。
+4. 加入轮次和可写键、位置、环境事实、可见工具以及最新观察。这些块必须放得下。历史观察和其他可选资料竞争剩余预算，历史观察的优先级为产生它的轮次。Contributor 不能使用以 @ 开头的内部来源名。
+5. 选择完成后，结构化观察按时间顺序返回。InputTrace 只记录输入版本、来源、成本和省略项，不复制正文。来源名仍可能包含敏感路径，记录日志前要检查。
+
+### 长输出与记忆
+
+默认完整保留工具结果。对于长日志，可以在构造 AgentRuntime 时传入第三个参数 `ObservationRenderer.excerpt(4000, 800)`。最近一次成功输出保留首尾合计 4000 个 Unicode 码点，更早的每条最多保留 800 个，并在中间标明省略数量。标记和其他元数据仍需通过最终预算检查。结构化内容建议用自定义 ObservationRenderer 提取关键字段，避免截断 JSON。
+
+模型只能看到投影且通过预算的观察。RunResult.observations() 包含本次运行的原始记录和调用参数，供宿主核查。摘录不会限制宿主内存占用，工具本身应限制读取量。没有跨运行自动记忆，长期资料由宿主通过 Contributor 按需加载。
+
+## 接入渠道
+
+[ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java) 是同步函数。请求是自包含的，适配器无需自行累积历史。选择其中一种映射方式即可。
+
+| 渠道能力 | 传输内容 |
+| --- | --- |
+| 支持原生工具 | 将 messages() 映射为分层消息，tools() 映射为工具声明，observations() 映射为按时间排列的调用及结果，保留调用 ID |
+| 文本输入 | 按 context().blocks() 的类型与来源渲染，保留轮次标识，解析返回的单个动作 |
+
+原生工具投影已计入 context，重复发送会浪费预算。measure 是宿主提供的计量函数，生产环境还需预留消息包装、协议和输出的开销。当前参数为具名必填字符串，一轮只接受一次调用。需要多调用、厂商签名或不透明响应 ID 的协议须由适配器自行处理。
+
+- **Use** 请求工具。调用 ID 在一次运行内必须唯一。未开放的工具与未知工具均返回 DENIED 观察，参数名不匹配返回 INVALID_ARGUMENTS，执行异常返回 FAILED。模型可以在下一轮据此调整。工具授权回调必须验证资源范围及参数值。
+- **Ask** 结束本次运行并把问题交给宿主。后续由宿主带上补充信息开启新运行。
+- **Finish** 携带答复及可选变更。无变更时工作区版本不递增。通过 requiring 添加的验收条件全部满足后才会尝试写入，工作区再次检查角色权限和版本。
+
+## 返回状态与重试
+
+| RunResult.status() | 宿主处理 |
+| --- | --- |
+| COMPLETED | 使用 message 和 committedVersion。只读任务也有完成时的版本 |
+| NEEDS_INPUT | 向用户展示问题，补齐信息 |
+| REJECTED、DENIED | 检查验收规则或操作权限，不发布未通过的成果 |
+| TURN_LIMIT、CONTEXT_LIMIT | 检查轮数或必要资料成本。最后一轮若为工具调用，该工具可能已执行 |
+| CONFLICT | 本次运行依据的工作区版本已变化，重新读取并核实已有副作用 |
+| DUPLICATE_CALL | 客户端复用了调用 ID，重复动作已阻止 |
+| CANCELLED | 调用方取消、线程中断或回调报告取消 |
+| MODEL_FAILED、RUNTIME_FAILED | 检查网关或宿主回调，使用脱敏的宿主诊断日志定位原因 |
+
+RunResult.trace() 记录实际尝试的模型请求。准备输入失败的轮次不会增加轨迹。多轮运行失败时保留已完成的工具交换，无自动重放。外部 I/O 与工作区提交无法组成原子事务，操作可能已生效但没有返回结果。写工具需单独设计幂等和状态核对。
+
+取消通过 BooleanSupplier 和线程中断协作实现。长耗时 ModelClient 和 Tool.Handler 需要主动检查 cancelled 并配置网络超时。工作区版本只覆盖此内存实例，不能检测外部文件、数据库或远程资源的版本变化。

@@ -4,10 +4,11 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 
 | 阅读目的 | 文档 | 状态 |
 | --- | --- | --- |
-| 理解模块边界和源码演进 | [目录结构与依赖方向](structure.md) | 目标架构与现状对照 |
+| 理解模块边界和源码演进 | [目录结构与依赖方向](structure.md) | 当前布局与演进条件 |
 | 了解环境如何转化为下一轮输入 | [Runtime 设计与跨场景推演](runtime-design.md) | 设计方案 |
+| 接入模型并运行工具循环 | [多轮运行与返回状态](loop.md) | 已实现 |
 | 使用当前 Java 库 | [安装与示例](../README.md)、[单轮执行](runtime.md) | 已实现 |
-| 验证角色之间的成果交接 | [多角色写作示例](collaboration.md) | 串行交接已实现，团队调度待设计 |
+| 验证角色之间的成果交接 | [多角色写作示例](collaboration.md) | 串行工作流已实现 |
 
 ## 从一次任务看分层
 
@@ -17,7 +18,7 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 2. **Runtime** 确认当前项目、适用规则、变更版本、可运行的检查，以及此前已有的证据。
 3. **Core** 驱动 Loop，通过 **Client** 请求模型决定下一步。模型可以提出读取文件、执行检查、请求澄清或结束。
 4. **Runtime** 在执行前再次检查权限，把真实执行结果、失败原因和来源整理为观察记录。下一轮根据新证据重新组装上下文。
-5. **Core** 按验收结果、停止条件和预算决定是否继续。**Observability** 记录决策所依据的材料、执行结果和成本。
+5. **Core** 按验收结果、停止条件和预算决定结束状态。**Observability** 记录决策所依据的材料、执行结果和成本。
 
 任务复杂时，**Orchestration** 可以把调查拆给多个独立运行的 Agent。每个子任务仍然遵循相同的单 Agent 循环。
 
@@ -29,4 +30,11 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 
 ## 当前交付边界
 
-`online.putl:suiyi-harness:0.1.0-SNAPSHOT` 是 Java 17 单 JAR 原型。它已经能按角色过滤字符串成果、构建有预算的上下文，并以工作区版本检查一次提交。当前 Actor 由宿主提供，尚无内置模型循环、通用工具执行、环境发现或自主派工。下面各设计文档中的目标接口均为建议，不代表现有 API。
+`online.putl:suiyi-harness:0.1.0-SNAPSHOT` 支持单轮提交、多轮工具调用、按工作目录加载项目规范、工作记忆摘录、输入轨迹和串行角色交接。模型适配器需由宿主提供。工作区状态保存在内存中，取消为协作式，不提供进程隔离、跨进程事务或自主团队派工。
+
+| 行为验证 | 入口 |
+| --- | --- |
+| 根据环境变化重建上下文、审阅已发布页面 | [只读调查与幻灯片测试](../src/test/java/online/putl/harness/workflow/CrossDomainTest.java) |
+| 独立项目读取规则、执行工具、核验计算结果 | [工序检查示例](../examples/inspection/src/main/java/online/putl/example/Inspection.java) |
+| 限制工具和资源权限 | [工具注册表测试](../src/test/java/online/putl/harness/runtime/tool/ToolRegistryTest.java) |
+| 写作交接、验收和中止 | [工作流测试](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) |
