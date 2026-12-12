@@ -1,0 +1,20 @@
+package online.putl.harness.client;
+
+import java.util.function.Consumer;
+
+/** A gateway may publish user-visible text while producing one authoritative decision. */
+@FunctionalInterface
+public interface StreamingModelClient extends ModelClient {
+    /**
+     * Emit deltas in order and wait for the protocol's terminal response before returning.
+     * On truncation or failure throw instead of constructing a decision from a partial response.
+     * Close upstream resources on every exit, including cancellation from the receiver.
+     */
+    Decision stream(ModelRequest request, Consumer<String> onText);
+
+    /** Ordinary callers only need the complete decision. */
+    @Override
+    default Decision decide(ModelRequest request) {
+        return stream(request, ignored -> {});
+    }
+}

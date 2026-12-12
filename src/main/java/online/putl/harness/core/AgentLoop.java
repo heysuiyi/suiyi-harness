@@ -4,6 +4,7 @@ import online.putl.harness.ContextAssembler;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.StreamingModelClient;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.InputTrace;
 import online.putl.harness.observability.RunEvent;
@@ -98,16 +99,33 @@ public final class AgentLoop {
 
     /** Each turn consumes at most one client decision and one tool invocation. No automatic retries. */
     public RunResult run(String task, int maxTurns, BooleanSupplier cancelled) {
-        if (task.isBlank() || maxTurns < 1) throw new IllegalArgumentException("Invalid task or turn limit");
-        Objects.requireNonNull(cancelled);
-        var run = new Execution(observer);
-        var result = runChecked(run, task, maxTurns, cancelled);
-        run.finish(result.status());
-        return result;
+        return execute(task, maxTurns, cancelled, null);
     }
 
-    private RunResult runChecked(Execution run, String task, int maxTurns, BooleanSupplier cancelled) {
-        BooleanSupplier stop = () -> Thread.currentThread().isInterrupted() || cancelled.getAsBoolean();
+    /** Receive private previews as they are produced. The returned result remains authoritative. */
+    public RunResult runStreaming(String task, int maxTurns, Consumer<? super StreamDelta> receiver) {
+        return runStreaming(task, maxTurns, () -> false, receiver);
+    }
+
+    public RunResult runStreaming(String task, int maxTurns, BooleanSupplier cancelled,
+                                  Consumer<? super StreamDelta> receiver) {
+        return execute(task, maxTurns, cancelled, Objects.requireNonNull(receiver));
+    }
+
+    private RunResult execute(String task, int maxTurns, BooleanSupplier cancelled,
+                              Consumer<? super StreamDelta> receiver) {
+        if (task.isBlank() || maxTurns < 1) throw new IllegalArgumentException("Invalid task or turn limit");
+        Objects.requireNonNull(cancelled);
+        var run = new Execution(observer, cancelled, receiver);
+        try (run.output) {
+            var result = runChecked(run, task, maxTurns);
+            run.finish(result.status());
+            return result;
+        }
+    }
+
+    private RunResult runChecked(Execution run, String task, int maxTurns) {
+        BooleanSupplier stop = run.output;
         try {
             return ActionLoop.run(maxTurns, run.history,
                     turn -> decide(run, task, maxTurns, stop, turn),
@@ -127,6 +145,7 @@ public final class AgentLoop {
         } catch (SecurityException denied) {
             return run.stop(DENIED, "Action denied");
         } catch (CancellationException cancelledRun) {
+            if (run.output.failed()) return run.stop(RUNTIME_FAILED, "Output delivery failed");
             return run.stop(CANCELLED, "Run cancelled");
         } catch (RuntimeException failure) {
             // Preserve completed exchanges even if a later environment refresh or host callback fails.
@@ -154,7 +173,13 @@ public final class AgentLoop {
         run.trace.add(InputTrace.from(request));
         Decision decision;
         try {
-            decision = Objects.requireNonNull(client.decide(request));
+            if (client instanceof StreamingModelClient streaming) {
+                try (var channel = run.output.open(request.turn(), StreamDelta.Source.MODEL)) {
+                    decision = Objects.requireNonNull(streaming.stream(request, channel));
+                }
+            } else {
+                decision = Objects.requireNonNull(client.decide(request));
+            }
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (RuntimeException clientError) {
@@ -196,13 +221,16 @@ public final class AgentLoop {
     private static final class Execution {
         final List<Observation> history = new ArrayList<>();
         final List<InputTrace> trace = new ArrayList<>();
+        final RunOutput output;
         private final Consumer<? super RunEvent> observer;
         private final UUID id;
         private final long started;
 
-        Execution(Consumer<? super RunEvent> observer) {
+        Execution(Consumer<? super RunEvent> observer, BooleanSupplier cancelled,
+                  Consumer<? super StreamDelta> receiver) {
             this.observer = observer;
-            id = observer == null ? null : UUID.randomUUID();
+            id = observer == null && receiver == null ? null : UUID.randomUUID();
+            output = new RunOutput(id, cancelled, receiver);
             started = observer == null ? 0 : System.nanoTime();
             if (observer != null) emit(new RunEvent.Started(id));
         }
