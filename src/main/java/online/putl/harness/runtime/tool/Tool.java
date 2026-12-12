@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** The host owns resource authorization and any external side effects. */
@@ -43,10 +44,25 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
 
     /** One synchronous dispatch. Mark immediately before the handler may produce side effects. */
     public static final class Attempt {
+        private final Consumer<String> progress;
         private boolean started;
+
+        public Attempt() {
+            this(ignored -> {});
+        }
+
+        public Attempt(Consumer<String> progress) {
+            this.progress = Objects.requireNonNull(progress);
+        }
 
         public void markStarted() { started = true; }
         public boolean started() { return started; }
+
+        /** Explicit host-facing updates only. The final output is returned separately. */
+        public void report(String text) {
+            if (!started) throw new IllegalStateException("Tool has not started");
+            progress.accept(Objects.requireNonNull(text));
+        }
     }
 
     @FunctionalInterface
@@ -67,6 +83,17 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
         @Override
         default String execute(Invocation invocation) throws Exception {
             return output(invocation).text();
+        }
+    }
+
+    /** Publish optional progress while producing one authoritative observation. */
+    @FunctionalInterface
+    public interface StreamingHandler extends Reader {
+        Output stream(Invocation invocation, Consumer<String> progress) throws Exception;
+
+        @Override
+        default Output output(Invocation invocation) throws Exception {
+            return stream(invocation, ignored -> {});
         }
     }
 

@@ -236,19 +236,22 @@ public final class AgentLoop {
         }
 
         Observation execute(TurnRuntime runtime, ModelRequest request, Tool.Call call) {
-            if (observer == null) return runtime.execute(request, call);
-            var attempt = new Tool.Attempt();
-            long before = System.nanoTime();
+            if (observer == null && !output.enabled()) return runtime.execute(request, call);
+            var channel = output.enabled() ? output.open(request.turn(), StreamDelta.Source.TOOL) : null;
+            var attempt = channel == null ? new Tool.Attempt() : new Tool.Attempt(channel);
+            long before = observer == null ? 0 : System.nanoTime();
             Observation result = null;
-            try {
+            try (channel) {
                 result = runtime.execute(request, call, attempt);
                 return result;
             } finally {
-                var status = result == null ? null : result.status();
-                var outcome = attempt.started() ? ToolOutcome.UNCERTAIN : ToolOutcome.NOT_STARTED;
-                if (status == Observation.Status.SUCCESS) outcome = ToolOutcome.RETURNED;
-                emit(new RunEvent.ToolFinished(id, request.turn(), outcome,
-                        Optional.ofNullable(status), System.nanoTime() - before));
+                if (observer != null) {
+                    var status = result == null ? null : result.status();
+                    var outcome = attempt.started() ? ToolOutcome.UNCERTAIN : ToolOutcome.NOT_STARTED;
+                    if (status == Observation.Status.SUCCESS) outcome = ToolOutcome.RETURNED;
+                    emit(new RunEvent.ToolFinished(id, request.turn(), outcome,
+                            Optional.ofNullable(status), System.nanoTime() - before));
+                }
             }
         }
 

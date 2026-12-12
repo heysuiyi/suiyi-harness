@@ -38,6 +38,10 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
         return interruption == RunResult.Status.RUNTIME_FAILED;
     }
 
+    boolean enabled() {
+        return receiver != null;
+    }
+
     Channel open(int turn, StreamDelta.Source source) {
         return new Channel(this, turn, source);
     }

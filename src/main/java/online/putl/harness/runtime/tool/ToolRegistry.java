@@ -68,7 +68,9 @@ public final class ToolRegistry {
         checkVersion.accept(version);
         try {
             attempt.markStarted();
-            var output = tool.handler().output(invocation);
+            var output = tool.handler() instanceof Tool.StreamingHandler streaming
+                    ? streaming.stream(invocation, attempt::report)
+                    : tool.handler().output(invocation);
             return new Observation(turn, version, call, Status.SUCCESS, output.text(), output.evidence());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
