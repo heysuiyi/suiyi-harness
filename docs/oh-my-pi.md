@@ -4,23 +4,23 @@
 
 **优先让宿主能核对一项成果依据了哪个版本、模型实际收到了哪些材料、哪些动作已经执行。** 这三件事直接影响单 Agent 的正确性，也决定多个角色能否可靠地交接。
 
-评估基线为 2026-12-12 的 suiyi-harness `0eabc74` 和 [oh-my-pi `d1666eedaa`](https://github.com/can1357/oh-my-pi/tree/d1666eedaad53f4ef7c332a536ae989bdd70c93b)。下文用 OMP 指代 oh-my-pi。源码链接固定在本次拉取的提交。文中的新增行为均为建议，现有公开接口见[目录与依赖](structure.md)。
+评估基线为 2026-12-12 的 suiyi-harness `0eabc74` 和 [oh-my-pi `d1666eedaa`](https://github.com/can1357/oh-my-pi/tree/d1666eedaad53f4ef7c332a536ae989bdd70c93b)。下文用 OMP 指代 oh-my-pi。对照源码固定在该提交。下表列出首批实现与后续设计的边界，公开接口见[目录与依赖](structure.md)。
 
-## 接入顺序
+## 接入进度
 
-| 顺序 | 解决的问题 | 接入位置 | 改动范围 |
+| 进度 | 解决的问题 | 接入位置 | 当前边界 |
 | --- | --- | --- | --- |
-| 1 | 阶段沿用旧结果、反馈与目标版本不匹配 | `requiring`、`ReviewLoop`、`Workflow` | 先在宿主验证，可沿用现有 API |
-| 2 | 摘录丢掉关键依据，模型无法按版本续读 | `TextSnapshot`、`ObservationRenderer`、`TurnInputs` | 先加宿主读取工具，再提取通用元数据 |
-| 3 | 工具中断后无法判断能否重试 | `ToolRegistry`、`RuntimeBinding`、`observability` | 增加可选执行记录，默认保持现有行为 |
+| 已实现 | 输入过期、阶段沿用旧结果 | [checkedArtifact 与 publishes](collaboration.md) | 宿主指定匹配条件和必交键，默认仍允许空提交 |
+| 部分实现 | 摘录丢掉关键依据，模型无法按版本续读 | [TextSnapshot.readPage 与 SnapshotReader](typed-runtime.md#按版本分段读取) | 已支持逐页授权和按版本读取。存档由宿主管理，自动记录展示范围和按覆盖关系筛选历史仍属建议 |
+| 已实现 | 工具中断后缺少执行记录 | [AgentLoop.observing](loop.md#核对工具是否已经执行) | 按实际派发记录结果，外部操作的核对与重试由宿主决定 |
 | 按需增加 | 请求超限、反复无进展、规则过多 | `AgentLoop`、`ContextAssembler`、`Environment` | 各策略独立启用 |
 | 并行前验证 | 多个角色校验同一资源 | `orchestration` | 先预检，再并行只读，统一验收与提交 |
 
 OMP 的 [agent 循环](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663) 提供请求与动作的执行时机，[coding-agent 会话](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/agent-session.ts#L3089-L3104) 接入具体策略。Harness 可沿用这个分工。`ActionLoop` 保持只管轮次、延迟执行、动作键和停止条件，模型协议留在 `ModelClient`，资源规则由宿主提供。已有类型化任务无需转成字符串工具调用。
 
-## 当前行为验证
+## 默认行为验证
 
-用 JDK 21 按 Java 17 编译当前源码，以临时确定性客户端调用公开接口。以下结果可以作为后续回归用例。默认行为允许空提交和选择性输入，具体任务需声明更强的业务要求。
+用 JDK 21 按 Java 17 编译评估基线，以临时确定性客户端调用公开接口。下表记录未启用新增能力时的行为。具体任务可按上表选择更严格的输入和验收条件。
 
 | 场景与复现条件 | 实际结果 | 设计含义 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ OMP 的 [agent 循环](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4e
 
 OMP 的 [任务结果判定](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/task/executor.ts#L3042-L3067) 区分结构化交付、最终报告和中途进度。[迟到结果处理](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/task/yield-driver.ts#L49-L58) 还会判断新证据是否让此前的交付失效。Harness 可将这个思路用于[串行工作流](../src/main/java/online/putl/harness/orchestration/Workflow.java)中最容易出错的地方，先确认本阶段交付了什么，再启动下一阶段。
 
-### 今天就能使用的验收
+### 仅在提交前核对本轮输入
 
 若结果和反馈能完整放入上下文，宿主可以从可信评审记录取得当时的结果和反馈，配置 `ContextAssembler.artifact("result", 10, true)` 和 `artifact("feedback", 9, true)`。两块都传入原文，来源名由宿主固定。将返回的循环绑定到更新阶段。
 
@@ -54,7 +54,7 @@ static AgentLoop updateStage(AgentLoop processor, String checkedResult, String f
 
 该示例在提交前检查输入是否与校验时一致，以及本轮是否提交非空结果。它允许内容相同的重新提交。若要求结果发生变化，可再检查新旧内容的差异。首次发布可以只检查必交键，只读调查仍允许零变更完成。
 
-`requiring` 在模型返回 `Finish` 后才运行。要避免把过期反馈发送给模型，应由宿主在 `Contributor` 选材时先核对版本，失效就停止选材并安排重新校验。调用工具时仍需在 `Tool.authorize` 和实际写入处独立复核。
+`requiring` 在模型返回 `Finish` 后才运行。若过期反馈不能发给模型，优先使用[请求前的输入检查](collaboration.md#判断反馈是否仍然有效)，并在提交前调用 `requiring(CompletionChecks.publishes("result"))`。调用工具时仍需在 `Tool.authorize` 和实际写入处独立复核。
 
 ### 从短文本推广到资源版本
 
@@ -77,11 +77,11 @@ OMP 对三个问题分别建模。[输出采集](https://github.com/can1357/oh-m
 | 原文引用与保留状态 | 宿主负责保存、过期及访问控制。区分完整可取回、仅存样本、存储失败。没有可用存档时不返回引用 |
 | 运行、角色、调用与轮次 | 运行库关联本次请求。对外日志只保留脱敏标识和状态，完整证据留在宿主 |
 
-**第一步可以只改宿主。** 让一次检查返回短预览和不透明引用，另一个只读工具接受引用、预期版本、起点和限额。每次续读重新授权。内存小样本可复用 [TextSnapshot.read](../src/main/java/online/putl/harness/runtime/workspace/TextSnapshot.java)，按实际 `end` 继续，版本不符时返回 `CHANGED` 且不带正文。若 `end` 没有推进，调整限额或停止。区间使用 UTF-16，不能把 [ObservationRenderer](../src/main/java/online/putl/harness/runtime/memory/ObservationRenderer.java) 的 Unicode 码点数当作偏移量。
+**内存文本可以直接分页。** 宿主提供当前快照、授权函数和单页上限，显式注册 [SnapshotReader](typed-runtime.md#按版本分段读取)。读取工具接受相对路径、预期版本和起点，每次续读重新授权。按实际 `end` 继续，版本不符时返回 `CHANGED` 且不带正文。区间使用 UTF-16，不能把 [ObservationRenderer](../src/main/java/online/putl/harness/runtime/memory/ObservationRenderer.java) 的 Unicode 码点数当作偏移量。首次读取仍需计算整份内容的摘要，长文本分块编码，后续同一快照复用版本。
 
 **大输出在产生时限制。** 现有 `Tool.Handler` 返回完整字符串，[RuntimeBinding](../src/main/java/online/putl/harness/RuntimeBinding.java) 在下一次请求前才做摘录。数十 MB 的日志应由宿主边采集边限量、保存原文或样本，再返回短结果。此时 `RunResult` 保留的是工具实际返回的短结果，原文生命周期由宿主管理。
 
-**历史筛选只影响本轮输入。** [TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 继续将最新反馈列为必需。只有同资源、同版本、同表示的成功结果实际选入且覆盖旧范围，才省略旧证据。失败、局部摘录和被预算淘汰的候选均不能替代旧的成功读取。调用和结果一起保留，原始记录不变。旧版本材料可标为历史，不能据此允许新版本写入。
+**后续可按覆盖关系筛选历史。** [TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 当前将最新反馈列为必需，其他历史按预算选入。若增加覆盖检查，应在同资源、同版本、同表示的成功结果实际选入且覆盖旧范围时，才省略旧证据。失败、局部摘录和被预算淘汰的候选均不能替代旧的成功读取。调用和结果一起保留，原始记录不变。
 
 **验收场景**　把唯一错误放在长日志中段，首尾预览看不到它。角色能按同版引用取回该段并给出依据。更换角色、撤销权限、存档失败和版本变化均不得泄露原文。摘要只能支持摘要层面的判断，不能证明已核对完整正文。
 
@@ -89,7 +89,7 @@ OMP 对三个问题分别建模。[输出采集](https://github.com/can1357/oh-m
 
 OMP 区分[尚未执行和已经进入处理器的中断](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L4305-L4344)，[重试判定](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/turn-recovery.ts#L1809-L1879) 要求有明确证据证明相关调用没有运行。Harness 的同步客户端每轮只有一个决策，可以保留这个区分，省去流式协议的占位消息。
 
-建议在 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 实际调用处理器的边界记录事实，在 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 汇总结束原因。保留现有 `Observation.Status` 和 `RunResult.Status`，额外向宿主提供可选的[生命周期事件](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/types.ts#L1300-L1332)。
+内置运行时在 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 实际调用处理器的边界记录事实，在 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 汇总结束原因。保留现有 `Observation.Status` 和 `RunResult.Status`，宿主通过 [observing](loop.md#核对工具是否已经执行) 监听[生命周期事件](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/types.ts#L1300-L1332)。
 
 | 执行事实 | 典型情况 | 宿主如何处理 |
 | --- | --- | --- |

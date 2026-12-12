@@ -22,6 +22,7 @@ suiyi-harness/
 │   ├── core/
 │   │   ├── ActionLoop.java                       类型化动作、反馈与语义键去重
 │   │   ├── AgentLoop.java                        推进单次运行、检查停止条件
+│   │   ├── CompletionChecks.java                 本次提案的必交键检查
 │   │   ├── RunResult.java                        结果、轨迹和已执行工具记录
 │   │   └── port/TurnRuntime.java                 准备输入、检查版本、执行与提交
 │   ├── client/
@@ -31,14 +32,16 @@ suiyi-harness/
 │   ├── runtime/
 │   │   ├── environment/                          Environment、ProjectEnvironment
 │   │   ├── memory/ObservationRenderer.java        原文、分层摘录或自定义转换
-│   │   ├── tool/                                 Tool、ToolRegistry、ToolCatalog
-│   │   ├── workspace/TextSnapshot.java           版本化虚拟资料和区间摘录
+│   │   ├── tool/                                 Tool、ToolRegistry、ToolCatalog、SnapshotReader
+│   │   ├── workspace/TextSnapshot.java           版本化虚拟资料、区间摘录和分页
 │   │   └── observation/Observation.java           关联调用、状态和来源版本
 │   ├── identity/AgentProfile.java                 组合角色和工具许可
 │   ├── orchestration/
 │   │   ├── Workflow.java                         受总轮次限制的串行角色交接
 │   │   └── ReviewLoop.java                       生成、预检、评审与返工
-│   └── observability/InputTrace.java              每次模型请求的来源与成本
+│   └── observability/
+│       ├── InputTrace.java                       每次模型请求的来源与成本
+│       └── RunEvent.java                         运行与工具执行事件
 └── src/test/java/online/putl/harness/             组件测试和运行时集成测试
 ```
 
@@ -54,6 +57,7 @@ flowchart TD
     Loop --> Port[TurnRuntime]
     Loop --> Client[ModelClient]
     Loop --> Trace[InputTrace]
+    Loop --> Events[RunEvent]
     Binding[RuntimeBinding] -.实现.-> Port
     Facade --> Binding
     Binding --> Profile[AgentProfile]
@@ -74,7 +78,7 @@ flowchart TD
 | 新模型渠道 | 接入项目实现 ModelClient | 凭证和厂商协议留在网关或宿主 |
 | 根据工作目录加载规范 | runtime.environment | 宿主明确信任哪些规则源 |
 | 控制长日志进入下一轮的片段 | runtime.memory | 保留调用身份和原始观察 |
-| 按引用读取资源 | 宿主实现 Contributor 或 Tool | 校验业务资源归属与参数 |
+| 按引用读取资源 | 宿主实现 Contributor 或 Tool，内存文本可用 SnapshotReader | 宿主校验业务资源归属与参数 |
 | 改变单个执行者可见的工具 | identity 和工具的授权函数 | 同时控制声明与实际执行 |
 | 任务分派、交接和团队验收 | orchestration | 复用同一套单 Agent 循环 |
 | 估算输入成本与查看选取来源 | observability | 工具结果仍由 observation 提供 |

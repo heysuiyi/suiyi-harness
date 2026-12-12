@@ -6,7 +6,7 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 | --- | --- | --- |
 | 理解模块边界和源码演进 | [目录结构与依赖方向](structure.md) | 当前布局与演进条件 |
 | 了解环境如何转化为下一轮输入 | [Runtime 的状态与执行边界](runtime-design.md) | 设计方案 |
-| 评估下一步接入顺序 | [对照 oh-my-pi 的运行时设计建议](oh-my-pi.md) | 设计评估，含现有接口示例 |
+| 了解 oh-my-pi 中可借鉴的机制 | [运行时设计评估与接入进度](oh-my-pi.md) | 已接入部分机制 |
 | 保留已有渠道和结构化任务 | [类型化动作、候选复验和资料快照](typed-runtime.md) | 已实现 |
 | 接入模型并运行工具循环 | [多轮运行与返回状态](loop.md) | 已实现 |
 | 使用当前 Java 库 | [安装与示例](../README.md)、[单轮执行](runtime.md) | 已实现 |
@@ -22,7 +22,7 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 | Runtime | 刷新环境，按权限和预算组装输入，执行前复核授权，记录工具结果并按版本提交变更 |
 | Client | 将一次模型请求映射为工具调用、澄清请求或完成提案 |
 | Core | 推进决策循环，检查轮次、取消信号和验收条件，返回结束状态 |
-| Observability | 记录每轮请求的版本、输入成本、选入和省略的来源 |
+| Observability | 记录每轮请求的版本、输入成本、选入和省略的来源，可选监听运行与工具执行事件 |
 | Orchestration | 按宿主指定的顺序交接任务，或对候选执行预检、评审和有限次数的返工 |
 
 ## 三个关键取舍
@@ -41,3 +41,6 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 | 恢复快照、校验版本与写权限 | [单轮测试](../src/test/java/online/putl/harness/AgentRuntimeTest.java) |
 | 限制工具和资源权限 | [工具注册表测试](../src/test/java/online/putl/harness/runtime/tool/ToolRegistryTest.java) |
 | 阶段交接、验收和中止 | [工作流测试](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) |
+| 输入与反馈匹配、本次提案必交键 | [阶段契约测试](../src/test/java/online/putl/harness/workflow/StageContractTest.java) |
+| 分段读取、版本变化和权限撤销 | [快照读取测试](../src/test/java/online/putl/harness/runtime/tool/SnapshotReaderTest.java) |
+| 取消前后的执行状态和诊断隔离 | [运行事件测试](../src/test/java/online/putl/harness/core/RunEventTest.java) |
