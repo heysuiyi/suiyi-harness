@@ -4,16 +4,20 @@
 
 **优先让宿主能核对一项成果依据了哪个版本、模型实际收到了哪些材料、哪些动作已经执行。** 这三件事直接影响单 Agent 的正确性，也决定多个角色能否可靠地交接。
 
-评估基线为 2026-12-12 的 suiyi-harness `0eabc74` 和 [oh-my-pi `d1666eedaa`](https://github.com/can1357/oh-my-pi/tree/d1666eedaad53f4ef7c332a536ae989bdd70c93b)。下文用 OMP 指代 oh-my-pi。对照源码固定在该提交。下表列出首批实现与后续设计的边界，公开接口见[目录与依赖](structure.md)。
+评估基线为 2026-12-12 的 suiyi-harness `0eabc74` 和 [oh-my-pi `d1666eedaa`](https://github.com/can1357/oh-my-pi/tree/d1666eedaad53f4ef7c332a536ae989bdd70c93b)。下文用 OMP 指代 oh-my-pi。对照源码固定在该提交。下表同步至第二阶段 `3fa1cc4`，列出已实现的策略和剩余边界，公开接口见[目录与依赖](structure.md)。
 
 ## 接入进度
 
 | 进度 | 解决的问题 | 接入位置 | 当前边界 |
 | --- | --- | --- | --- |
 | 已实现 | 输入过期、阶段沿用旧结果 | [checkedArtifact 与 publishes](collaboration.md) | 宿主指定匹配条件和必交键，默认仍允许空提交 |
-| 部分实现 | 摘录丢掉关键依据，模型无法按版本续读 | [TextSnapshot.readPage 与 SnapshotReader](typed-runtime.md#按版本分段读取) | 已支持逐页授权和按版本读取。存档由宿主管理，自动记录展示范围和按覆盖关系筛选历史仍属建议 |
+| 已实现 | 摘录缺少关键依据 | [分页](typed-runtime.md#按版本分段读取)、[正文证据与验收](typed-runtime.md#核对本轮可见的正文) | 仅跟踪工具实际返回和请求选入的片段。原文存档仍由宿主管理 |
+| 可选 | 旧页挤占输入预算 | [omittingCoveredReads](loop.md#省略被覆盖的读取) | 只对显式指定的读取工具启用，保留宿主原始记录 |
 | 已实现 | 工具中断后缺少执行记录 | [AgentLoop.observing](loop.md#核对工具是否已经执行) | 按实际派发记录结果，外部操作的核对与重试由宿主决定 |
-| 按需增加 | 请求超限、反复无进展、规则过多 | `AgentLoop`、`ContextAssembler`、`Environment` | 各策略独立启用 |
+| 可选 | 撤权后仍会发送已读内容 | [authorizingRequests](loop.md#撤权后的历史) | 工具授权只约束新调用。宿主决定何时停止发送历史 |
+| 可选 | 更换调用 ID 反复读取 | [stoppingOnRepetition](loop.md#停止连续重复读取) | 仅比较连续的成功结果，轮询工具可不加入 |
+| 可选 | 请求超窗、阶段耗时失控 | [withRequestBudget](loop.md#发出请求前预留输出空间)、[Deadline](collaboration.md#在多个阶段共享截止时间) | 宿主计量协议并配合取消 |
+| 可选 | 角色适用的规则不同 | [withRoleRules](loop.md#按角色加载项目规则) | 附加可信文件按角色筛选，公共规范始终适用 |
 | 并行前验证 | 多个角色校验同一资源 | `orchestration` | 先预检，再并行只读，统一验收与提交 |
 
 OMP 的 [agent 循环](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663) 提供请求与动作的执行时机，[coding-agent 会话](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/agent-session.ts#L3089-L3104) 接入具体策略。Harness 可沿用这个分工。`ActionLoop` 保持只管轮次、延迟执行、动作键和停止条件，模型协议留在 `ModelClient`，资源规则由宿主提供。已有类型化任务无需转成字符串工具调用。
@@ -68,7 +72,7 @@ static AgentLoop updateStage(AgentLoop processor, String checkedResult, String f
 
 OMP 对三个问题分别建模。[输出采集](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/tools/streaming-output.ts#L49-L110) 区分预览截断、存档也被截断和存档失败。[已展示行记录](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/edit/store.ts#L19-L50) 排除列被裁掉的行，[编辑前校验](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/crates/edit/src/modes/hashline/patcher.rs#L931-L977) 能拒绝以未展示行为依据的修改。[历史筛选](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/compaction/pruning.ts#L360-L412) 结合成功状态和[完整读取判定](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/tools/read-supersede.ts#L4-L15) 识别可替代的旧结果。
 
-建议共用一份由宿主生成的证据信息。模型提交的引用只用于查找，不能证明其已收到正文，也不能授予读取或写入权限。
+[TextEvidence](../src/main/java/online/putl/harness/runtime/observation/TextEvidence.java) 从宿主提供的读取结果生成，记录来源、版本、表示形式和区间。模型提交的引用只用于查找，不能证明其已收到正文，也不能授予读取或写入权限。
 
 | 信息 | 生产方与用途 |
 | --- | --- |
@@ -79,17 +83,17 @@ OMP 对三个问题分别建模。[输出采集](https://github.com/can1357/oh-m
 
 **内存文本可以直接分页。** 宿主提供当前快照、授权函数和单页上限，显式注册 [SnapshotReader](typed-runtime.md#按版本分段读取)。读取工具接受相对路径、预期版本和起点，每次续读重新授权。按实际 `end` 继续，版本不符时返回 `CHANGED` 且不带正文。区间使用 UTF-16，不能把 [ObservationRenderer](../src/main/java/online/putl/harness/runtime/memory/ObservationRenderer.java) 的 Unicode 码点数当作偏移量。首次读取仍需计算整份内容的摘要，长文本分块编码，后续同一快照复用版本。
 
-**大输出在产生时限制。** 现有 `Tool.Handler` 返回完整字符串，[RuntimeBinding](../src/main/java/online/putl/harness/RuntimeBinding.java) 在下一次请求前才做摘录。数十 MB 的日志应由宿主边采集边限量、保存原文或样本，再返回短结果。此时 `RunResult` 保留的是工具实际返回的短结果，原文生命周期由宿主管理。
+**大输出在产生时限制。** 现有 `Tool.Handler` 返回完整字符串，[TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 在下一次请求前才做摘录。数十 MB 的日志应由宿主边采集边限量、保存原文或样本，再返回短结果。此时 `RunResult` 保留的是工具实际返回的短结果，原文生命周期由宿主管理。
 
-**后续可按覆盖关系筛选历史。** [TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 当前将最新反馈列为必需，其他历史按预算选入。若增加覆盖检查，应在同资源、同版本、同表示的成功结果实际选入且覆盖旧范围时，才省略旧证据。失败、局部摘录和被预算淘汰的候选均不能替代旧的成功读取。调用和结果一起保留，原始记录不变。
+**按覆盖关系筛选历史。** 启用 `omittingCoveredReads` 后，预算选择从最新必需观察开始。每条实际选入且未经改写的单段读取按工具、资源、版本和表示形式登记范围。只有一个已选区间覆盖旧区间时，才同时省略旧调用和结果。预算不足的新长页不会挤掉仍可放下的旧短页。详见 [TurnInputsTest](../src/test/java/online/putl/harness/TurnInputsTest.java)。
 
-**验收场景**　把唯一错误放在长日志中段，首尾预览看不到它。角色能按同版引用取回该段并给出依据。更换角色、撤销权限、存档失败和版本变化均不得泄露原文。摘要只能支持摘要层面的判断，不能证明已核对完整正文。
+**验收场景**　[中段证据测试](../src/test/java/online/putl/harness/workflow/EvidenceContractTest.java) 把唯一错误放在长文本中段。首尾预览缺失该段时，即使提案声称找到了错误也返回 `REJECTED`。同版取回后允许发布，换版续读返回 `CHANGED` 且验收失败。[撤权测试](../src/test/java/online/putl/harness/runtime/tool/SnapshotReaderTest.java) 验证授权检查和取消均能阻止第二次模型请求。
 
 ## 3. 区分动作是否执行和运行如何结束
 
 OMP 区分[尚未执行和已经进入处理器的中断](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L4305-L4344)，[重试判定](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/turn-recovery.ts#L1809-L1879) 要求有明确证据证明相关调用没有运行。Harness 的同步客户端每轮只有一个决策，可以保留这个区分，省去流式协议的占位消息。
 
-内置运行时在 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 实际调用处理器的边界记录事实，在 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 汇总结束原因。保留现有 `Observation.Status` 和 `RunResult.Status`，宿主通过 [observing](loop.md#核对工具是否已经执行) 监听[生命周期事件](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/types.ts#L1300-L1332)。
+内置运行时在 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 实际调用处理器的边界记录事实，在 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 汇总结束原因。宿主通过 [observing](loop.md#核对工具是否已经执行) 监听[生命周期事件](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/types.ts#L1300-L1332)。
 
 | 执行事实 | 典型情况 | 宿主如何处理 |
 | --- | --- | --- |
@@ -97,17 +101,22 @@ OMP 区分[尚未执行和已经进入处理器的中断](https://github.com/can
 | 已进入，结果不确定 | 写入后超时、处理中断、处理器抛异常 | 先按业务操作号核对外部状态，禁止盲目重放 |
 | 正常返回 | 工具完成，随后取消或版本冲突 | 保留观察，禁止提交过期提案。工具的业务成功由宿主另行判断 |
 
-诊断事件只带运行标识、轮次、脱敏调用标识、状态和耗时。结束事件只发一次，监听器抛错不能改变运行结果。需要持久审计时，宿主在业务写入处保存幂等键和回执，不能依赖可丢失的监听事件。保留当前无自动重试的默认行为。
+诊断事件通过运行标识和轮次关联工具，不记录调用 ID、参数或正文。结束事件只发一次，监听器抛错不能改变运行结果。需要持久审计时，宿主在业务写入处保存幂等键和回执，不能依赖可丢失的监听事件。保留当前无自动重试的默认行为。
 
 **验收场景**　模拟处理器产生副作用后抛出取消异常。运行返回 `CANCELLED`，外部计数恰好增加一次，执行记录为结果不确定。执行前拒绝时计数为零。成功返回后再取消，原观察仍在且工作区无新提交。
 
-## 后续按实际需求接入
+## 4. 按需启用单 Agent 策略
 
-| 触发条件 | 借鉴的机制 | Harness 的改法与验收 |
+| 触发条件 | 借鉴的机制 | Harness 的接入与验收 |
 | --- | --- | --- |
-| 模型换调用 ID 重复同一读取 | [连续重复检测与轮询豁免](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/ai/src/utils/tool-call-loop-guard.ts#L132-L208) | 保留调用 ID 硬去重。确定性操作可先走 [ActionLoop](../src/main/java/online/putl/harness/core/ActionLoop.java) 的业务键。多轮客户端按资源、版本、区间与结果变化判断进展，在下一次重复调用前提醒或停止。翻页、换版本、正常轮询不误杀，空转受总预算限制 |
-| 组装成功但实际请求超窗，或阶段耗时失控 | [请求发出前检查](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663)、[预留输出空间](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/output-budget.ts#L78-L102)、[固定内容超限时停止压缩](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/session-maintenance.ts#L5461-L5489) | 宿主按协议估算工具定义、消息包装与输出预留，避免重复计量。库级检查放在写 `InputTrace` 之前，拒绝时不调用模型。固定必需块超限直接停止。各阶段共享截止时间，耗时回调配合取消。输入成本不能直接作为实际账单 |
-| 项目规范很多，不同角色适用范围不同 | [角色过滤与规则分类](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/capability/rule-buckets.ts#L54-L91) | [ProjectEnvironment](../src/main/java/online/putl/harness/runtime/environment/ProjectEnvironment.java) 保持显式信任和根到工作目录顺序。强制规则必选，可选资料经授权后按需读取。虚拟快照的规则引用仍是数据，无法扩大权限 |
+| 模型换调用 ID 重复同一读取 | [连续重复检测与轮询豁免](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/ai/src/utils/tool-call-loop-guard.ts#L132-L208) | 保留调用 ID 硬去重。阈值设为 2 时，指定工具连续两次成功返回同一结果后，第三次同参数调用在派发前停止。[重复检测测试](../src/test/java/online/putl/harness/core/RepetitionGuardTest.java) 覆盖翻页、换版本、原始输出发生变化和轮询豁免 |
+| 组装成功但实际请求超窗，或阶段耗时失控 | [请求发出前检查](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663)、[预留输出空间](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/output-budget.ts#L78-L102)、[固定内容超限时停止压缩](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/session-maintenance.ts#L5461-L5489) | [请求预算测试](../src/test/java/online/putl/harness/core/RequestBudgetTest.java) 验证预留输出后仍放得下才增加轨迹。固定必需块超限直接停止。[截止时间测试](../src/test/java/online/putl/harness/core/DeadlineTest.java) 验证阶段共用时限且先前提交保留 |
+| 项目规范很多，不同角色适用范围不同 | [角色过滤与规则分类](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/capability/rule-buckets.ts#L54-L91) | [项目规则测试](../src/test/java/online/putl/harness/runtime/environment/ProjectEnvironmentTest.java) 验证按角色筛选后才读文件，根目录到工作目录共用字节上限。非空指令必选，可选资料经工具授权读取 |
+
+## 后续设计
+
+| 触发条件 | 借鉴的机制 | 宿主职责与待验证方案 |
+| --- | --- | --- |
 | 写入需要人确认，或用户运行中改变要求 | [按操作和目标审批](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/tools/approval.ts#L188-L206)、[改令与后续任务](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/types.ts#L386-L495) | 宿主将批准绑定到主体、目标、版本、动作及参数，任一变化重新核验。当前可取消旧运行后带补充信息重开，追加任务单独运行。`Ask` 只是请求澄清，不能代表已获批准 |
 | 串行评审耗时过长 | [批量预检](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/task/index.ts#L1209-L1237)、[有限并发与有序回收](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/task/parallel.ts#L84-L126) | 在独立编排层先检查角色、权限上限、产出依赖与最低轮次，静态错误一次返回且零调用。固定同版输入，预分总轮次，仅给无副作用的工具。按原顺序汇总成败，取消后停止派发并等待在途任务结束。必要评审缺失或版本变化时不发布 |
 

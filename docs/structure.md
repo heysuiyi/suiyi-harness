@@ -21,8 +21,10 @@ suiyi-harness/
 │   ├── RuntimeBinding.java                       绑定宿主能力与身份
 │   ├── core/
 │   │   ├── ActionLoop.java                       类型化动作、反馈与语义键去重
-│   │   ├── AgentLoop.java                        推进单次运行、检查停止条件
-│   │   ├── CompletionChecks.java                 本次提案的必交键检查
+│   │   ├── AgentLoop.java                        推进单次运行、检查请求和停止条件
+│   │   ├── CompletionChecks.java                 本次提案的必交键与证据范围检查
+│   │   ├── Deadline.java                         可跨阶段共享的协作式截止时间
+│   │   ├── RepetitionGuard.java                  连续相同读取的停止条件
 │   │   ├── RunResult.java                        结果、轨迹和已执行工具记录
 │   │   └── port/TurnRuntime.java                 准备输入、检查版本、执行与提交
 │   ├── client/
@@ -34,7 +36,7 @@ suiyi-harness/
 │   │   ├── memory/ObservationRenderer.java        原文、分层摘录或自定义转换
 │   │   ├── tool/                                 Tool、ToolRegistry、ToolCatalog、SnapshotReader
 │   │   ├── workspace/TextSnapshot.java           版本化虚拟资料、区间摘录和分页
-│   │   └── observation/Observation.java           关联调用、状态和来源版本
+│   │   └── observation/                          Observation、TextEvidence
 │   ├── identity/AgentProfile.java                 组合角色和工具许可
 │   ├── orchestration/
 │   │   ├── Workflow.java                         受总轮次限制的串行角色交接

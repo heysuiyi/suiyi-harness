@@ -44,8 +44,13 @@ try {
 | 在调用模型前核验必需输入 | [ContextAssembler.checkedArtifact](docs/collaboration.md#判断反馈是否仍然有效) |
 | 在成果写入前验证业务条件或必交键 | [AgentLoop.requiring 与 CompletionChecks.publishes](docs/collaboration.md) |
 | 按版本分段读取宿主提供的文本 | [TextSnapshot.readPage 与 SnapshotReader.tool](docs/typed-runtime.md#按版本分段读取) |
+| 验收最终请求包含的正文区间 | [TextEvidence 与 CompletionChecks.shows](docs/typed-runtime.md#核对本轮可见的正文) |
+| 省略同版重复读取，保留原始历史 | [ContextAssembler.omittingCoveredReads](docs/loop.md#省略被覆盖的读取) |
+| 复核历史发送权限，预留输出空间 | [authorizingRequests](docs/loop.md#撤权后的历史)、[withRequestBudget](docs/loop.md#发出请求前预留输出空间) |
+| 阻止连续无变化的工具调用 | [AgentLoop.stoppingOnRepetition](docs/loop.md#停止连续重复读取) |
+| 按角色选择受信任的附加规则 | [ProjectEnvironment.withRoleRules](docs/loop.md#按角色加载项目规则) |
 | 核对工具是否执行和运行结束原因 | [AgentLoop.observing](docs/loop.md#核对工具是否已经执行) |
-| 让不同角色按顺序协作 | Workflow.run(totalTurns) |
+| 串行交接并共享时间上限 | [Workflow.run 与 Deadline](docs/collaboration.md#在多个阶段共享截止时间) |
 
 ### 最小单轮示例
 
