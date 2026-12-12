@@ -1,0 +1,114 @@
+package online.putl.harness.core;
+
+import online.putl.harness.AgentRuntime;
+import online.putl.harness.ContextAssembler;
+import online.putl.harness.Role;
+import online.putl.harness.Workspace;
+import online.putl.harness.client.Decision;
+import online.putl.harness.client.ModelClient;
+import online.putl.harness.identity.AgentProfile;
+import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ToolRegistry;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static online.putl.harness.core.RunResult.Status.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class AgentLoopTest {
+    final Workspace space = new Workspace("goal", "rules", Map.of());
+    final Role writer = new Role("writer", "role", Set.of("result"), Set.of("result"));
+    final AgentProfile profile = new AgentProfile(writer, Set.of("check"));
+    final AtomicInteger calls = new AtomicInteger();
+    final ToolRegistry tools = new ToolRegistry(List.of(new Tool(
+            new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> {
+                calls.incrementAndGet();
+                return "sensitive output";
+            })));
+    final Decision.Use use = new Decision.Use(new Tool.Call("call", "check", Map.of()));
+
+    AgentRuntime runtime(int budget) {
+        return new AgentRuntime(space, new ContextAssembler(budget, b -> 1, List.of()));
+    }
+
+    AgentLoop loop(ModelClient client) {
+        return runtime(50).agent(profile, Environment.empty(), tools, client);
+    }
+
+    @Test void repeatedRunsHaveIndependentStateAndTracesWithoutPayloads() {
+        var agent = loop(request -> {
+            if (request.turn() == 1) {
+                assertTrue(request.observations().isEmpty());
+                return use;
+            }
+            return new Decision.Finish("done", Map.of("result", "ok"));
+        });
+        for (int i = 1; i <= 2; i++) {
+            var result = agent.run("inspect", 2);
+            assertEquals(COMPLETED, result.status());
+            assertEquals(i, result.committedVersion().orElseThrow());
+            assertEquals(2, result.trace().size());
+            assertEquals("sensitive output", result.observations().get(0).text());
+            assertFalse(result.trace().toString().contains("sensitive output"));
+        }
+    }
+
+    @Test void cancellationAndTurnLimitStopFurtherActions() {
+        assertEquals(CANCELLED, loop(r -> fail()).run("inspect", 2, () -> true).status());
+        var stop = new AtomicBoolean();
+        var agent = loop(r -> { stop.set(true); return use; });
+        assertEquals(CANCELLED, agent.run("inspect", 2, stop::get).status());
+        assertEquals(0, calls.get());
+        assertEquals(TURN_LIMIT, loop(r -> use).run("inspect", 1).status());
+        assertEquals(1, calls.get());
+        assertThrows(IllegalArgumentException.class, () -> agent.run("inspect", 0));
+    }
+
+    @Test void cannotReplayToolIdsOrProceedWithoutLatestEvidence() {
+        assertEquals(DUPLICATE_CALL, loop(r -> use).run("inspect", 3).status());
+        assertEquals(1, calls.get());
+        var small = runtime(6).agent(profile, Environment.empty(), tools, r -> use);
+        var result = small.run("inspect", 3);
+        assertEquals(CONTEXT_LIMIT, result.status());
+        assertEquals(1, result.trace().size());
+        assertEquals(2, calls.get());
+    }
+
+    @Test void canRecoverFromToolDenialAndAskForInput() {
+        var agent = loop(r -> {
+            if (r.turn() == 1) return new Decision.Use(new Tool.Call("bad", "hidden", Map.of()));
+            assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
+            return new Decision.Ask("Which item?");
+        });
+        var result = agent.run("inspect", 2);
+        assertEquals(NEEDS_INPUT, result.status());
+        assertEquals("Which item?", result.message());
+        assertTrue(result.committedVersion().isEmpty());
+        assertEquals(0, space.snapshot().version());
+    }
+
+    @Test void rejectsStaleActionsBeforeWritingOrCallingTools() {
+        for (Decision decision : List.of(use, new Decision.Finish("stale", Map.of("result", "stale")))) {
+            var agent = loop(r -> {
+                runtime(20).run(writer, "intervening edit", ctx -> Map.of("result", "newer"));
+                return decision;
+            });
+            assertEquals(CONFLICT, agent.run("inspect", 2).status());
+        }
+        assertEquals(0, calls.get());
+        assertEquals("newer", space.snapshot().artifacts().get("result"));
+    }
+
+    @Test void forbiddenWriteLeavesNoPartialChanges() {
+        var agent = loop(r -> new Decision.Finish("update", Map.of("result", "v1", "private", "x")));
+        assertEquals(DENIED, agent.run("inspect", 1).status());
+        assertEquals(0, space.snapshot().version());
+    }
+}

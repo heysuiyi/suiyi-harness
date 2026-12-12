@@ -1,0 +1,96 @@
+package online.putl.harness.core;
+
+import online.putl.harness.ContextAssembler;
+import online.putl.harness.client.Decision;
+import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.ModelRequest;
+import online.putl.harness.core.port.TurnRuntime;
+import online.putl.harness.observability.InputTrace;
+import online.putl.harness.runtime.observation.Observation;
+
+import java.util.ArrayList;
+import java.util.ConcurrentModificationException;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
+
+import static online.putl.harness.core.RunResult.Status.*;
+
+/** A synchronous loop. Every run owns its history, call ids and input trace. */
+public final class AgentLoop {
+    private final TurnRuntime runtime;
+    private final ModelClient client;
+
+    public AgentLoop(TurnRuntime runtime, ModelClient client) {
+        this.runtime = Objects.requireNonNull(runtime);
+        this.client = Objects.requireNonNull(client);
+    }
+
+    public RunResult run(String task, int maxTurns) {
+        return run(task, maxTurns, () -> false);
+    }
+
+    /** Each turn consumes at most one client decision and one tool invocation. No automatic retries. */
+    public RunResult run(String task, int maxTurns, BooleanSupplier cancelled) {
+        if (task.isBlank() || maxTurns < 1) throw new IllegalArgumentException("Invalid task or turn limit");
+        Objects.requireNonNull(cancelled);
+        var run = new Execution();
+        BooleanSupplier stop = () -> Thread.currentThread().isInterrupted() || cancelled.getAsBoolean();
+        try {
+            while (run.trace.size() < maxTurns) {
+                checkCancellation(stop);
+                ModelRequest request;
+                try {
+                    request = runtime.prepare(task, run.trace.size() + 1, List.copyOf(run.history), stop);
+                } catch (ContextAssembler.BudgetExceeded limit) {
+                    return run.stop(CONTEXT_LIMIT, limit.getMessage());
+                }
+                checkCancellation(stop);
+                run.trace.add(InputTrace.from(request));
+                var decision = Objects.requireNonNull(client.decide(request), "Missing model decision");
+                checkCancellation(stop);
+                try {
+                    if (decision instanceof Decision.Use use) {
+                        if (!run.ids.add(use.call().id())) {
+                            return run.stop(DUPLICATE_CALL, "Call id already used");
+                        }
+                        run.history.add(runtime.execute(request, use.call()));
+                        checkCancellation(stop);
+                    } else if (decision instanceof Decision.Ask ask) {
+                        runtime.commit(request.context().version(), Map.of());
+                        return run.stop(NEEDS_INPUT, ask.question());
+                    } else if (decision instanceof Decision.Finish finish) {
+                        long version = runtime.commit(request.context().version(), finish.changes());
+                        return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(version), run.trace, run.history);
+                    }
+                } catch (ConcurrentModificationException conflict) {
+                    return run.stop(CONFLICT, "Workspace changed during the turn");
+                } catch (SecurityException denied) {
+                    return run.stop(DENIED, "Action denied");
+                }
+            }
+            return run.stop(TURN_LIMIT, "Turn limit reached");
+        } catch (CancellationException cancelledRun) {
+            return run.stop(CANCELLED, "Run cancelled");
+        }
+    }
+
+    private static void checkCancellation(BooleanSupplier stop) {
+        if (stop.getAsBoolean()) throw new CancellationException();
+    }
+
+    private static final class Execution {
+        final List<Observation> history = new ArrayList<>();
+        final Set<String> ids = new HashSet<>();
+        final List<InputTrace> trace = new ArrayList<>();
+
+        RunResult stop(RunResult.Status status, String message) {
+            return new RunResult(status, message, OptionalLong.empty(), trace, history);
+        }
+    }
+}

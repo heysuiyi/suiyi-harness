@@ -1,9 +1,15 @@
 package online.putl.harness;
 
+import online.putl.harness.client.ModelClient;
+import online.putl.harness.core.AgentLoop;
+import online.putl.harness.identity.AgentProfile;
+import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.tool.ToolRegistry;
+
 import java.util.Map;
 import java.util.Objects;
 
-/** A single turn. The host controls scheduling, retries and termination. */
+/** Entry point for both single-turn proposals and isolated multi-turn runs. */
 public final class AgentRuntime {
     @FunctionalInterface
     public interface Actor {
@@ -18,6 +24,10 @@ public final class AgentRuntime {
     public AgentRuntime(Workspace workspace, ContextAssembler assembler) {
         this.workspace = Objects.requireNonNull(workspace);
         this.assembler = Objects.requireNonNull(assembler);
+    }
+
+    public AgentLoop agent(AgentProfile profile, Environment environment, ToolRegistry tools, ModelClient client) {
+        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, environment, tools), client);
     }
 
     public ContextAssembler.Context prepare(Role role, String task) {

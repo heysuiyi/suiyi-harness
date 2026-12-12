@@ -1,0 +1,43 @@
+package online.putl.harness;
+
+import online.putl.harness.client.ModelRequest;
+import online.putl.harness.core.port.TurnRuntime;
+import online.putl.harness.identity.AgentProfile;
+import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ToolRegistry;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
+
+/** Holds host capabilities outside the client request. No mutable conversation state. */
+record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProfile profile,
+                      Environment environment, ToolRegistry tools) implements TurnRuntime {
+    RuntimeBinding {
+        Objects.requireNonNull(profile);
+        Objects.requireNonNull(environment);
+        Objects.requireNonNull(tools);
+    }
+
+    @Override
+    public ModelRequest prepare(String task, int turn, List<Observation> history, BooleanSupplier cancelled) {
+        var view = workspace.view(profile.role());
+        var inputs = new TurnInputs(environment.inspect(), tools.visible(profile), history);
+        return inputs.assemble(assembler, view, profile.role(), task, turn, cancelled);
+    }
+
+    @Override
+    public Observation execute(ModelRequest request, Tool.Call call) {
+        long version = request.context().version();
+        workspace.checkVersion(version);
+        return tools.invoke(profile, request.turn(), version, call, request.cancelled());
+    }
+
+    @Override
+    public long commit(long version, Map<String, String> changes) {
+        return workspace.commit(version, profile.role(), changes);
+    }
+}

@@ -34,8 +34,12 @@ public final class Workspace {
         return new Snapshot(state.version(), state.goal(), state.rules(), visible);
     }
 
-    synchronized long commit(long expected, Role role, Map<String, String> changes) {
+    synchronized void checkVersion(long expected) {
         if (state.version() != expected) throw new ConcurrentModificationException("Refresh context before retrying");
+    }
+
+    synchronized long commit(long expected, Role role, Map<String, String> changes) {
+        checkVersion(expected);
         if (!role.writable().containsAll(changes.keySet())) throw new SecurityException("Artifact write denied");
         if (changes.isEmpty()) return expected;
         var next = new HashMap<>(state.artifacts());
