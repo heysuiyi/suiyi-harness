@@ -6,6 +6,7 @@ import online.putl.harness.runtime.observation.Observation.Output;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -43,8 +44,8 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
     public record Invocation(Role role, Call call, BooleanSupplier cancelled) {}
 
     /** One synchronous dispatch. Mark immediately before the handler may produce side effects. */
-    public static final class Attempt {
-        private final Consumer<String> progress;
+    public static final class Attempt implements AutoCloseable {
+        private Consumer<String> progress;
         private boolean started;
 
         public Attempt() {
@@ -55,13 +56,26 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
             this.progress = Objects.requireNonNull(progress);
         }
 
-        public void markStarted() { started = true; }
-        public boolean started() { return started; }
+        public synchronized void markStarted() { started = true; }
+        public synchronized boolean started() { return started; }
 
         /** Explicit host-facing updates only. The final output is returned separately. */
-        public void report(String text) {
+        public synchronized void report(String text) {
+            if (progress == null) return;
             if (!started) throw new IllegalStateException("Tool has not started");
-            progress.accept(Objects.requireNonNull(text));
+            Objects.requireNonNull(text);
+            try {
+                progress.accept(text);
+            } catch (RuntimeException failure) {
+                // A disconnected receiver is not a tool failure. Never forward its details to the handler.
+                progress = null;
+                throw new CancellationException("Tool progress stopped");
+            }
+        }
+
+        @Override
+        public synchronized void close() {
+            progress = null;
         }
     }
 

@@ -66,7 +66,7 @@ public final class ToolRegistry {
         checkCancellation(cancelled);
         // A stale dispatch is a run conflict, not an observation of a failed tool.
         checkVersion.accept(version);
-        try {
+        try (attempt) {
             attempt.markStarted();
             var output = tool.handler() instanceof Tool.StreamingHandler streaming
                     ? streaming.stream(invocation, attempt::report)

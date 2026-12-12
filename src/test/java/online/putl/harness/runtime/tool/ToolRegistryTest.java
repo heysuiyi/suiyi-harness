@@ -2,6 +2,7 @@ package online.putl.harness.runtime.tool;
 
 import online.putl.harness.Role;
 import online.putl.harness.identity.AgentProfile;
+import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.Observation.Status;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,8 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -37,6 +40,27 @@ class ToolRegistryTest {
         assertEquals(0, runs.get());
         assertEquals("1", tools.invoke(reader, 2, 3, call, () -> false).text());
         assertThrows(IllegalStateException.class, () -> new ToolRegistry(List.of(read, read)));
+    }
+
+    @Test void progressEndsWithTheDispatchEvenForDirectRegistryCalls() {
+        var retained = new AtomicReference<Consumer<String>>();
+        var updates = new AtomicInteger();
+        Tool.StreamingHandler handler = (i, progress) -> {
+            retained.set(progress);
+            progress.accept("first");
+            return new Observation.Output("done");
+        };
+        var tools = new ToolRegistry(List.of(new Tool(spec, i -> true, handler)));
+        var attempt = new Tool.Attempt(d -> updates.incrementAndGet());
+        var observation = tools.invoke(reader, 1, 0, call, () -> false, attempt);
+        assertEquals(Status.SUCCESS, observation.status());
+        retained.get().accept("late");
+        assertEquals(1, updates.get());
+        assertTrue(attempt.started());
+        var broken = new Tool.Attempt(d -> { throw new IllegalStateException("private"); });
+        var stop = assertThrows(CancellationException.class, () -> tools.invoke(reader, 2, 0, call, () -> false, broken));
+        assertFalse(stop.toString().contains("private"));
+        assertNull(stop.getCause());
     }
 
     @Test void checksCancellationAgainAfterAuthorization() {

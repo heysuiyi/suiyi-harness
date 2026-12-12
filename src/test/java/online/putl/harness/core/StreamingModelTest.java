@@ -103,6 +103,20 @@ class StreamingModelTest {
         assertEquals(CANCELLED, assertInstanceOf(RunEvent.Finished.class, events.get(1)).status());
     }
 
+    @Test void receiverCancellationDetailsStayPrivateEvenAcrossAnAdapterThread() {
+        StreamingModelClient client = (r, send) -> {
+            var stopped = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    assertThrows(CancellationException.class, () -> send.accept("first"))).join();
+            assertFalse(stopped.toString().contains("private"));
+            assertNull(stopped.getCause());
+            assertTrue(r.cancelled().getAsBoolean());
+            return finish;
+        };
+        var result = agent(client).runStreaming("inspect", 1, d -> { throw new CancellationException("private"); });
+        assertEquals(CANCELLED, result.status());
+        assertEquals(0, space.snapshot().version());
+    }
+
     @Test void receiverFailureCannotBeSwallowedToCommitOrExposeItsMessage() {
         StreamingModelClient client = (r, send) -> {
             assertThrows(CancellationException.class, () -> send.accept("preview"));

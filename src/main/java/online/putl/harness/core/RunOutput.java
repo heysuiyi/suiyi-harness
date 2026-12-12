@@ -55,7 +55,7 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
             if (getAsBoolean()) throw new CancellationException();
         } catch (CancellationException stopped) {
             interruption = RunResult.Status.CANCELLED;
-            throw stopped;
+            throw new CancellationException("Output cancelled");
         } catch (RuntimeException failure) {
             // Interrupt the producer without giving it receiver details. Even a swallowed exception must stop the run.
             interruption = RunResult.Status.RUNTIME_FAILED;

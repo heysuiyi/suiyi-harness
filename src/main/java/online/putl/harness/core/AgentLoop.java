@@ -241,7 +241,7 @@ public final class AgentLoop {
             var attempt = channel == null ? new Tool.Attempt() : new Tool.Attempt(channel);
             long before = observer == null ? 0 : System.nanoTime();
             Observation result = null;
-            try (channel) {
+            try (channel; attempt) {
                 result = runtime.execute(request, call, attempt);
                 return result;
             } finally {
