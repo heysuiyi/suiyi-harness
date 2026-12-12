@@ -18,6 +18,7 @@ sequenceDiagram
     W-->>R: 已过滤的版本快照
     R->>C: assemble(view, role, task)
     C-->>R: Context
+    R->>W: checkVersion(context.version())
     R->>A: propose(context)
     A-->>R: 成果键及新内容
     R->>W: commit(version, role, changes)
@@ -62,7 +63,7 @@ Contributor 只能追加 DATA。先处理必需数据，再处理可选数据，
 
 ## 提交与失败处理
 
-[Workspace](../src/main/java/online/putl/harness/Workspace.java) 在同一个实例上同步读取快照和提交，模型执行期间不持有工作区锁。Actor 返回的 Map 只包含要新增或整份替换的成果，省略的键保持原样。
+[Workspace](../src/main/java/online/putl/harness/Workspace.java) 在同一个实例上同步读取快照和提交。若组装期间工作区发生变化，`run` 会在调用 Actor 前抛出 `ConcurrentModificationException`。模型执行期间不持有工作区锁，提交时再次核对版本。Actor 返回的 Map 只包含要新增或整份替换的成果，省略的键保持原样。
 
 | 情况 | 结果 | 宿主处理建议 |
 | --- | --- | --- |

@@ -43,6 +43,7 @@ public final class AgentRuntime {
 
     public Turn run(Role role, String task, Actor actor) {
         var context = prepare(role, task);
+        workspace.checkVersion(context.version());
         var changes = Map.copyOf(actor.propose(context));
         return new Turn(context, workspace.commit(context.version(), role, changes));
     }

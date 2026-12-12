@@ -54,6 +54,20 @@ class AgentRuntimeTest {
         assertEquals(before, space.snapshot());
     }
 
+    @Test void changeDuringAssemblyStopsBeforeTheActorReceivesStaleInput() {
+        var writer = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of()));
+        writer.run(source, "发布输入", ctx -> Map.of("input", "v1"));
+        var rt = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of(
+                ContextAssembler.checkedArtifact("input", "v1"::equals),
+                (view, role, task) -> {
+                    writer.run(source, "更新输入", ctx -> Map.of("input", "v2"));
+                    return List.of();
+                })));
+        assertThrows(ConcurrentModificationException.class, () ->
+                rt.run(processor, "处理输入", ctx -> fail("Actor received a stale snapshot")));
+        assertEquals("v2", space.snapshot().artifacts().get("input"));
+    }
+
     @Test void staleTurnCannotOverwriteNewerWork() {
         var rt = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of()));
         assertThrows(ConcurrentModificationException.class, () -> rt.run(processor, "更新", ctx -> {
