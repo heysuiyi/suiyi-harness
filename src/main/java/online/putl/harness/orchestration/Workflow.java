@@ -2,11 +2,13 @@ package online.putl.harness.orchestration;
 
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.RunResult;
+import online.putl.harness.core.StreamDelta;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -46,7 +48,21 @@ public final class Workflow {
     }
 
     public Result run(int totalTurns, BooleanSupplier cancelled) {
+        return execute(totalTurns, cancelled, null);
+    }
+
+    /** Deliver each stage's private previews to this host call only. */
+    public Result runStreaming(int totalTurns, BiConsumer<String, StreamDelta> receiver) {
+        return runStreaming(totalTurns, () -> false, receiver);
+    }
+
+    public Result runStreaming(int totalTurns, BooleanSupplier cancelled, BiConsumer<String, StreamDelta> receiver) {
+        return execute(totalTurns, cancelled, Objects.requireNonNull(receiver));
+    }
+
+    private Result execute(int totalTurns, BooleanSupplier cancelled, BiConsumer<String, StreamDelta> receiver) {
         if (totalTurns < 1) throw new IllegalArgumentException("Invalid total turn limit");
+        Objects.requireNonNull(cancelled);
         var outcomes = new ArrayList<Outcome>();
         int remaining = totalTurns;
         for (var stage : stages) {
@@ -54,7 +70,10 @@ public final class Workflow {
                 return new Result(RunResult.Status.CANCELLED, stage.name(), outcomes);
             }
             if (remaining == 0) return new Result(RunResult.Status.TURN_LIMIT, stage.name(), outcomes);
-            var result = stage.agent().run(stage.task(), Math.min(stage.maxTurns(), remaining), cancelled);
+            int limit = Math.min(stage.maxTurns(), remaining);
+            var result = receiver == null
+                    ? stage.agent().run(stage.task(), limit, cancelled)
+                    : stage.agent().runStreaming(stage.task(), limit, cancelled, d -> receiver.accept(stage.name(), d));
             outcomes.add(new Outcome(stage.name(), result));
             if (result.status() != RunResult.Status.COMPLETED) {
                 return new Result(result.status(), stage.name(), outcomes);
