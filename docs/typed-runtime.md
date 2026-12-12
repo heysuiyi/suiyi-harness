@@ -72,6 +72,8 @@ var tools = new ToolRegistry(List.of(reader));
 
 `RunResult.observations()` 保留每次读取时的原始范围。验收当前提案时应检查本次请求中选入的片段，并独立核对权限和版本。原始历史无法证明本次请求包含全文。
 
+宿主已知必查区间时，可用 `agent.requiring(CompletionChecks.shows("read", "input", version, "text", 250, 255))`。在最终请求中，指定工具的一段同版、同表示正文必须完整包含 `[250, 255)`，分散的首尾片段不能跨过省略区间。未通过时返回 `REJECTED`。该检查只证明请求包含指定范围，答复是否正确和外部版本是否仍有效仍需分别验证。[端到端用例](../src/test/java/online/putl/harness/workflow/EvidenceContractTest.java) 展示了中段缺失、同版取回和续读时版本变化的结果。
+
 ## 工具可用性
 
 [ToolCatalog](../src/main/java/online/putl/harness/runtime/tool/ToolCatalog.java) 以宿主状态和注册项的同一谓词计算 visible 和 resolve。lookup 只查询元数据，不能授权执行。使用内置 ToolRegistry 时，动态谓词只能收窄 AgentProfile 的静态许可。运行中途撤销的工具会在实际调用前被拒绝，中途新增的工具到下一轮才能被选择。业务层仍需在写入时核对身份、资源版本与批准记录。
