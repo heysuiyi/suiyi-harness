@@ -64,6 +64,14 @@ var tools = new ToolRegistry(List.of(reader));
 
 每次请求都由注册表重新授权，通过后才取得当前快照。若结果仅为 `CHANGED` 或 `MISSING`，停止拼接旧片段。这两项表示读取操作正常返回但未取得正文。负偏移、越界、切开代理对或续读未带版本会得到 `FAILED` 观察。单页上限只约束工具返回的正文量，原文保存、快照更新与过期仍由宿主管理。
 
+### 核对本轮可见的正文
+
+`SnapshotReader` 用实际返回的页面生成 [TextEvidence](../src/main/java/online/putl/harness/runtime/observation/TextEvidence.java)。在 `ModelRequest.observations()` 中查看每条观察的 `evidence()`。每个片段给出资源、内容版本、表示形式和 UTF-16 区间 `[start, end)`。对应正文从该观察的 `text()` 中的 `offset` 开始，长度为 `end - start`。分页头和省略标记不计入正文。空页、未取得正文或没有来源信息时列表为空。
+
+内置首尾摘录会分别计算保留的区间。普通自定义渲染器改写文本后默认清空证据。宿主可用 `Tool.Reader` 返回带来源的 `Observation.Output`，并在自定义 `ObservationRenderer.project` 中维护准确的映射。资源标识和版本应由可信读取端确定，切勿解析模型提供的字符串来证明读取。元数据供宿主核验，协议适配器只发送选定的内容。模型是否实际接收并理解内容仍取决于渠道和模型。
+
+`RunResult.observations()` 保留每次读取时的原始范围。验收当前提案时应检查本次请求中选入的片段，并独立核对权限和版本。原始历史无法证明本次请求包含全文。
+
 ## 工具可用性
 
 [ToolCatalog](../src/main/java/online/putl/harness/runtime/tool/ToolCatalog.java) 以宿主状态和注册项的同一谓词计算 visible 和 resolve。lookup 只查询元数据，不能授权执行。使用内置 ToolRegistry 时，动态谓词只能收窄 AgentProfile 的静态许可。运行中途撤销的工具会在实际调用前被拒绝，中途新增的工具到下一轮才能被选择。业务层仍需在写入时核对身份、资源版本与批准记录。

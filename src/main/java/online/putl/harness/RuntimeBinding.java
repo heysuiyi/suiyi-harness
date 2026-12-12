@@ -27,8 +27,10 @@ record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProf
     public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
         var view = workspace.view(profile.role());
         if (!history.isEmpty()) checkVersion(history.get(0).version());
-        var projected = history.stream().map(o -> new Observation(o.turn(), o.version(), o.call(), o.status(),
-                renderer.render(o, turn - o.turn()))).toList();
+        var projected = history.stream().map(o -> {
+            var output = renderer.project(o, turn - o.turn());
+            return new Observation(o.turn(), o.version(), o.call(), o.status(), output.text(), output.evidence());
+        }).toList();
         var inputs = new TurnInputs(environment.inspect(), tools.visible(profile), projected);
         return inputs.assemble(assembler, view, profile.role(), task, turn, maxTurns, cancelled);
     }

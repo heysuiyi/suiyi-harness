@@ -1,7 +1,10 @@
 package online.putl.harness.runtime.tool;
 
+import online.putl.harness.runtime.observation.Observation.Output;
+import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -20,17 +23,21 @@ public final class SnapshotReader {
                 "path", "Relative resource path",
                 "version", "Returned content version, or empty for the first page",
                 "start", "UTF-16 offset, initially 0"));
-        return new Tool(spec, authorize, invocation -> {
+        Tool.Reader reader = invocation -> {
             var args = invocation.call().arguments();
             String path = TextSnapshot.requirePath(args.get("path"));
             String version = args.get("version");
             int start = Integer.parseInt(args.get("start"));
             var page = current.get().readPage(path, version.isEmpty() ? null : version, start, pageSize);
             var excerpt = page.excerpt();
-            if (excerpt == null) return page.status().name();
+            if (excerpt == null) return new Output(page.status().name());
             String next = page.hasMore() ? Integer.toString(excerpt.end()) : "EOF";
-            return page.status() + " version=" + page.version() + " start=" + excerpt.start()
-                    + " end=" + excerpt.end() + " next=" + next + "\n" + excerpt.text();
-        });
+            String header = page.status() + " version=" + page.version() + " start=" + excerpt.start()
+                    + " end=" + excerpt.end() + " next=" + next + "\n";
+            if (excerpt.text().isEmpty()) return new Output(header);
+            var span = new TextEvidence(path, page.version(), "text", excerpt.start(), excerpt.end(), header.length());
+            return new Output(header + excerpt.text(), List.of(span));
+        };
+        return new Tool(spec, authorize, reader);
     }
 }

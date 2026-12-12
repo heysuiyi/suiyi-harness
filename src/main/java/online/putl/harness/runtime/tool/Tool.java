@@ -1,6 +1,7 @@
 package online.putl.harness.runtime.tool;
 
 import online.putl.harness.Role;
+import online.putl.harness.runtime.observation.Observation.Output;
 
 import java.util.Map;
 import java.util.Objects;
@@ -51,6 +52,22 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
     @FunctionalInterface
     public interface Handler {
         String execute(Invocation invocation) throws Exception;
+
+        default Output output(Invocation invocation) throws Exception {
+            return new Output(execute(invocation));
+        }
+    }
+
+    /** A host reader can attach evidence without encoding it in model-controlled text. */
+    @FunctionalInterface
+    public interface Reader extends Handler {
+        @Override
+        Output output(Invocation invocation) throws Exception;
+
+        @Override
+        default String execute(Invocation invocation) throws Exception {
+            return output(invocation).text();
+        }
     }
 
     private static void validateName(String name) {

@@ -9,7 +9,9 @@ import online.putl.harness.core.RunResult;
 import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 import org.junit.jupiter.api.Test;
 
@@ -44,15 +46,43 @@ class SnapshotReaderTest {
             assertFalse(request.context().toString().contains("HIDDEN"));
             if (request.turn() == 2) {
                 assertTrue(latest.text().endsWith(" start=0 end=7 next=7\nabcdefg"));
-                String version = latest.text().split(" ")[1].substring("version=".length());
+                var span = latest.evidence().get(0);
+                String version = span.version();
+                assertEquals(new TextEvidence("input", version, "text", 0, 7,
+                        latest.text().indexOf('\n') + 1), span);
                 return new Decision.Use(call(version, 7));
             }
             assertEquals("PARTIAL version=" + latest.call().arguments().get("version")
                     + " start=7 end=15 next=15\n🌍xxxxxx", latest.text());
+            var span = latest.evidence().get(0);
+            assertEquals(7, span.start());
+            assertEquals(15, span.end());
+            assertEquals("🌍xxxxxx", latest.text().substring(span.offset()));
             return new Decision.Finish("done");
         }).run("Read two pages", 3);
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertEquals(2, result.observations().size());
+    }
+
+    @Test void shortPreviewShowsOnlyThePartOfTheBodyThatSurvivedTheHeader() {
+        var snapshot = new TextSnapshot(Map.of("input", "012345678🌍"), List.of());
+        var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 16);
+        var runtime = new AgentRuntime(new Workspace("Inspect", "", Map.of()),
+                new ContextAssembler(10, b -> 1, List.of()), ObservationRenderer.excerpt(4, 2));
+        var result = runtime.agent(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
+            if (request.turn() == 1) return new Decision.Use(call("", 0));
+            var preview = request.observations().get(0);
+            assertEquals(1, preview.evidence().size());
+            var tail = preview.evidence().get(0);
+            assertEquals(8, tail.start());
+            assertEquals(11, tail.end());
+            assertEquals("8🌍", preview.text().substring(tail.offset()));
+            assertFalse(preview.text().contains("345"));
+            return new Decision.Finish("ok");
+        }).run("inspect", 2);
+        assertEquals(RunResult.Status.COMPLETED, result.status());
+        assertEquals(0, result.observations().get(0).evidence().get(0).start());
+        assertFalse(result.trace().toString().contains("sha256:"));
     }
 
     @Test void aContinuationRequiresBothCurrentPermissionAndTheOriginalContentVersion() {
@@ -71,9 +101,13 @@ class SnapshotReaderTest {
         assertEquals(1, fetched.get());
         granted.set(true);
         current.set(new TextSnapshot(Map.of("input", "z"), List.of()));
-        assertEquals("CHANGED", tools.invoke(profile, 3, 0, next, () -> false).text());
+        var changed = tools.invoke(profile, 3, 0, next, () -> false);
+        assertEquals("CHANGED", changed.text());
+        assertTrue(changed.evidence().isEmpty());
         current.set(new TextSnapshot(Map.of(), List.of()));
-        assertEquals("MISSING", tools.invoke(profile, 4, 0, next, () -> false).text());
+        var missing = tools.invoke(profile, 4, 0, next, () -> false);
+        assertEquals("MISSING", missing.text());
+        assertTrue(missing.evidence().isEmpty());
     }
 
     @Test void revocationAfterReadingCanStopTheFirstDisclosureWithoutLosingTheHostRecord() {
