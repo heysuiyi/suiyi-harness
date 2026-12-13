@@ -10,21 +10,34 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
     private final ToolCatalog<Tool, AgentProfile> catalog;
+    private final Predicate<Tool.Invocation> permitted;
 
     public ToolRegistry(List<Tool> tools) {
         this(tools, (spec, profile) -> true);
     }
 
-    /** Availability may narrow the static grant when the host resource state changes. */
+    /** A repeatable availability check. Approval prompts belong in Tool.authorize, never here. */
     public ToolRegistry(List<Tool> tools, BiPredicate<Tool.Spec, AgentProfile> available) {
         Objects.requireNonNull(available);
+        permitted = invocation -> true;
         catalog = new ToolCatalog<>(tools, t -> t.spec().name(),
                 (tool, profile) -> profile.allowedTools().contains(tool.spec().name())
                         && available.test(tool.spec(), profile));
+    }
+
+    private ToolRegistry(ToolCatalog<Tool, AgentProfile> catalog, Predicate<Tool.Invocation> permitted) {
+        this.catalog = catalog;
+        this.permitted = permitted;
+    }
+
+    /** Narrow dispatch by target or current scope. This check must not prompt the user. */
+    public ToolRegistry guarding(Predicate<Tool.Invocation> check) {
+        return new ToolRegistry(catalog, permitted.and(check));
     }
 
     public List<Tool.Spec> visible(AgentProfile profile) {
@@ -56,12 +69,19 @@ public final class ToolRegistry {
             return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names");
         }
         var invocation = new Tool.Invocation(profile.role(), call, cancelled);
+        if (!permitted.test(invocation)) return denied(turn, version, call);
+        checkCancellation(cancelled);
         try {
             if (!tool.authorize().test(invocation)) return denied(turn, version, call);
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (RuntimeException failure) {
             return failed(turn, version, call);
+        }
+        checkCancellation(cancelled);
+        // Approval may have waited for a user. Refresh the grant without asking twice.
+        if (catalog.resolve(call.name(), profile).isEmpty() || !permitted.test(invocation)) {
+            return denied(turn, version, call);
         }
         checkCancellation(cancelled);
         // A stale dispatch is a run conflict, not an observation of a failed tool.

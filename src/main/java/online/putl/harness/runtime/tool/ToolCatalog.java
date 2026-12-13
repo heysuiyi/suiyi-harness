@@ -18,11 +18,17 @@ public final class ToolCatalog<T, S> {
         this.available = Objects.requireNonNull(available);
         var index = new TreeMap<String, T>();
         for (T entry : registrations) {
-            String key = name.apply(Objects.requireNonNull(entry));
-            if (key.isBlank()) throw new IllegalArgumentException("Empty tool name");
-            if (index.putIfAbsent(key, entry) != null) throw new IllegalStateException("Duplicate tool: " + key);
+            register(index, name.apply(Objects.requireNonNull(entry)), entry);
         }
         entries = Collections.unmodifiableMap(index);
+    }
+
+    /** Apply the same name check while a host is still collecting registrations. */
+    public static <T> void register(Map<String, T> index, String key, T entry) {
+        if (key.isBlank()) throw new IllegalArgumentException("Empty tool name");
+        if (index.putIfAbsent(key, Objects.requireNonNull(entry)) != null) {
+            throw new IllegalStateException("Duplicate tool: " + key);
+        }
     }
 
     /** Metadata lookup for the host only. Does not authorize use. */

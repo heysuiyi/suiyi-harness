@@ -69,6 +69,31 @@ class ToolRegistryTest {
         assertThrows(CancellationException.class, () -> tools.invoke(reader, 1, 0, call, stop::get));
     }
 
+    @Test void cancellationDuringTheTargetCheckSkipsTheApprovalPrompt() {
+        var stop = new AtomicBoolean();
+        var tool = new Tool(spec, i -> fail("Prompt after cancellation"), i -> fail());
+        var registry = new ToolRegistry(List.of(tool)).guarding(i -> {
+            stop.set(true);
+            return true;
+        });
+        assertThrows(CancellationException.class, () -> registry.invoke(reader, 1, 0, call, stop::get));
+    }
+
+    @Test void revokingAvailabilityDuringApprovalNeverStartsTheHandler() {
+        var enabled = new AtomicBoolean(true);
+        var approvals = new AtomicInteger();
+        var tool = new Tool(spec, invocation -> {
+            approvals.incrementAndGet();
+            enabled.set(false);
+            return true;
+        }, invocation -> fail("Disabled while waiting for approval"));
+        var tools = new ToolRegistry(List.of(tool), (s, p) -> enabled.get());
+        var attempt = new Tool.Attempt();
+        assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, call, () -> false, attempt).status());
+        assertEquals(1, approvals.get());
+        assertFalse(attempt.started());
+    }
+
     @Test void exceptionDetailsStayOutOfObservation() {
         var tools = new ToolRegistry(List.of(new Tool(spec, i -> true, i -> {
             throw new IllegalStateException("private-token");

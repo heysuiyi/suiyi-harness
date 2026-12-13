@@ -5,6 +5,7 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 | 阅读目的 | 文档 | 状态 |
 | --- | --- | --- |
 | 了解首版能力与升级注意事项 | [0.1.0 版本说明](release-0.1.0.md) | 首个正式版 |
+| 从编程与写作示例理解工作区的能力共享、状态共享、行为通知和上下文贡献 | [V2 工作区与会话](harness-v2.md) | 开发版已实现基础会话、资源协作与串行交接 |
 | 理解模块边界和源码演进 | [目录结构与依赖方向](structure.md) | 当前布局与演进条件 |
 | 了解环境如何转化为下一轮输入 | [Runtime 的状态与执行边界](runtime-design.md) | 设计方案 |
 | 了解 oh-my-pi 中可借鉴的机制 | [运行时设计评估与接入进度](oh-my-pi.md) | 已接入部分机制 |
@@ -34,6 +35,8 @@ suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成
 - **模型通信保持轻量。** Client 表达请求、响应、工具调用和能力需求。渠道配置、账号轮换、厂商适配及故障转移可交给已有网关。工具是否允许执行由 Runtime 判定。
 
 ## 当前交付边界
+
+源码中的 `0.2.0-SNAPSHOT` 在已有循环上增加 [Harness](../src/main/java/online/putl/harness/v2/Harness.java)、[Workspace](../src/main/java/online/putl/harness/v2/Workspace.java) 和 [HarnessRuntime](../src/main/java/online/putl/harness/v2/HarnessRuntime.java)。可从[编程示例](../examples/v2/Coding.java)和[写作示例](../examples/v2/Writing.java)开始试用。
 
 `online.putl:suiyi-harness:0.1.0` 支持单轮提交、多轮工具调用、按目录和角色加载项目规范、工作记忆摘录、正文证据验收、输入轨迹、流式预览和串行角色交接。模型适配器需由宿主提供。工作区状态保存在内存中，取消为协作式，不提供进程隔离、跨进程事务或自主团队派工。
 

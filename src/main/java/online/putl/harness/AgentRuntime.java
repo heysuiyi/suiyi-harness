@@ -5,10 +5,14 @@ import online.putl.harness.core.AgentLoop;
 import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
+import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Entry point for both single-turn proposals and isolated multi-turn runs. */
 public final class AgentRuntime {
@@ -18,6 +22,14 @@ public final class AgentRuntime {
     }
 
     public record Turn(ContextAssembler.Context context, long committedVersion) {}
+
+    /** Trusted instructions and tool restrictions sampled together for one decision. */
+    public record View(Environment.Snapshot environment, Set<String> disabledTools) {
+        public View {
+            Objects.requireNonNull(environment);
+            disabledTools = Set.copyOf(disabledTools);
+        }
+    }
 
     private final Workspace workspace;
     private final ContextAssembler assembler;
@@ -34,7 +46,16 @@ public final class AgentRuntime {
     }
 
     public AgentLoop agent(AgentProfile profile, Environment environment, ToolRegistry tools, ModelClient client) {
-        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, environment, tools, renderer), client);
+        Objects.requireNonNull(environment);
+        Supplier<View> view = () -> new View(environment.inspect(profile.role()), Set.of());
+        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, view, tools, renderer, span -> {}), client);
+    }
+
+    /** Refresh the view before and after approval. Report only validated text spans to the workspace. */
+    public AgentLoop agentWithView(AgentProfile profile, Supplier<View> view, ToolRegistry tools, ModelClient client,
+                                   Consumer<TextEvidence> onRead) {
+        var guarded = tools.guarding(invocation -> !view.get().disabledTools().contains(invocation.call().name()));
+        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, view, guarded, renderer, onRead), client);
     }
 
     public ContextAssembler.Context prepare(Role role, String task) {

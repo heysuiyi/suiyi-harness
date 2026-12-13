@@ -2,11 +2,31 @@
 
 面向 Java 17 的通用 Agent 运行库，运行时无第三方依赖。每轮依据角色、环境、项目规范和工具反馈重建输入，支持只读调查、成果更新与按顺序交接任务。模型渠道由宿主接入。
 
-[0.1.0 版本说明](docs/release-0.1.0.md) · [设计与边界](docs/README.md) · [目录结构](docs/structure.md) · [多轮运行](docs/loop.md) · [已有任务接入](docs/typed-runtime.md) · [单轮接口](docs/runtime.md) · [多角色协作](docs/collaboration.md)
+[0.1.0 版本说明](docs/release-0.1.0.md) · [设计与边界](docs/README.md) · [V2 工作区与会话](docs/harness-v2.md) · [目录结构](docs/structure.md) · [多轮运行](docs/loop.md) · [已有任务接入](docs/typed-runtime.md) · [单轮接口](docs/runtime.md) · [多角色协作](docs/collaboration.md)
+
+## 从源码试用 V2
+
+当前源码使用开发版本 `0.2.0-SNAPSHOT`，新增入口在 `online.putl.harness.v2`。已发布的 `0.1.0` 保留原有 API。已有 `ModelClient` 和 `Tool` 可以直接复用。
+
+```java
+var reader = Harness.builder().model(modelClient).tool(readArticleTool).build();
+var result = reader.run("帮我总结这篇文章");
+System.out.println(result.message());
+```
+
+需要根据用户选择绑定资源时，复用同一份定义，在 `harness.open(...)` 时打开独立会话。参见[工作区定义与使用](docs/harness-v2.md)。在项目根目录运行[编程](examples/v2/Coding.java)和[写作](examples/v2/Writing.java)示例，无需密钥和网络模型。
+
+```powershell
+mvn verify
+java -cp target/classes examples/v2/Coding.java
+java -cp target/classes examples/v2/Writing.java
+```
+
+其他项目需要试用 V2 时，在本仓库执行 `mvn install`，依赖版本填 `0.2.0-SNAPSHOT`。
 
 ## Maven 依赖
 
-使用 JDK 17+ 和 Maven 3.9。下游项目通过 Maven settings 配置有读取权限的 Nexus 聚合仓库 `maven-public`，启用 releases 即可。
+已发布的稳定版使用下列坐标。使用 JDK 17+ 和 Maven 3.9。下游项目通过 Maven settings 配置有读取权限的 Nexus 聚合仓库 `maven-public`，启用 releases 即可。
 
 ```xml
 <dependency>
@@ -18,7 +38,7 @@
 
 ## 先跑一次只读检查
 
-[独立示例](examples/inspection/src/main/java/online/putl/example/Inspection.java) 按上面的坐标依赖本库。模型决策用本地函数实现，无需模型密钥。已配置私服且使用默认 Maven 本地仓库时，在项目根目录执行以下 PowerShell 命令。从源码试用时可先在根目录执行 `mvn clean install`。
+[独立示例](examples/inspection/src/main/java/online/putl/example/Inspection.java) 按上面的坐标依赖稳定版。模型决策用本地函数实现，无需模型密钥。已配置私服且使用默认 Maven 本地仓库时，在项目根目录执行以下 PowerShell 命令。
 
 ```powershell
 Push-Location examples/inspection
@@ -39,7 +59,7 @@ try {
 
 ```powershell
 mvn verify
-$jar = "target/suiyi-harness-0.1.0.jar"
+$jar = "target/suiyi-harness-0.2.0-SNAPSHOT.jar"
 @("data: Hello", "", "data:  world", "", "data: [DONE]", "") | java -cp $jar examples/streaming/Streaming.java
 ```
 

@@ -2,6 +2,20 @@
 
 [设计首页](README.md) · [多轮运行](loop.md) · [单轮接口](runtime.md)
 
+## 开发版的 V2 入口
+
+[V2 工作区与会话](harness-v2.md)和首版接口在同一个 JAR 中。新增类型集中在 [online.putl.harness.v2](../src/main/java/online/putl/harness/v2)。
+
+| 入口 | 职责 |
+| --- | --- |
+| `Harness`、`Session` | 保存可复用配置，在打开时绑定资源，控制一次性或多次运行及关闭 |
+| `Workspace`、`WorkspaceContext` | 声明并初始化能力、工具、通信渠道和订阅，检查依赖 |
+| `WorkspaceView`、`ReadHistory` | 提供当前决策的可信规则、环境事实和工具限制，记录当前执行者已读的版本与范围 |
+| `Communication` | 对接宿主进度、取消和审批 |
+| `HarnessRuntime` | 指定执行者、任务与验收条件，交由 `Workflow` 和 `AgentLoop` 执行 |
+
+首版根包的 `Workspace` 仍负责成果存储。新的 `v2.Workspace` 是工作区定义。两个类型同名时可用完整包名指定其中一个。只有工具返回有效的 `TextEvidence` 后，运行时才会通知 V2 工作区更新读取记录。
+
 ## 0.1.0 实际布局
 
 一个 Maven 坐标发布一个 Java 17 JAR。下游示例有独立 POM，不参与库的发布。

@@ -59,6 +59,8 @@ var environment = new ProjectEnvironment(root, directory, "RULES", 16_384)
 
 工具目录和 `Tool.authorize` 只限制新调用。工具不可用时，先前获准的观察默认仍可进入下一次请求。若授权覆盖整次运行，可传入 `agent.run(task, maxTurns, () -> !granted.get())`，撤权后停止运行并返回 `CANCELLED`。
 
+在 `0.2.0-SNAPSHOT` 中，`ToolRegistry` 会在 `Tool.authorize` 通过后再次检查工具可用性和 `guarding(...)` 注册的目标权限。可用性和目标检查需要支持重复调用。交互审批放在 `Tool.authorize` 中，每次派发只询问一次。参见 [V2 开关、授权与写入](harness-v2.md#开关授权与写入)。
+
 若需逐项判断能否发送，在 `agent.authorizingRequests(request -> request.observations().stream().allMatch(this::mayDisclose))` 中按当前身份、资源和版本核验本轮选入的观察。宿主提供 `mayDisclose`，也可同时检查其他输入。所有检查依次通过才调用模型。拒绝时返回 `DENIED`，本轮不增加轨迹，已完成的原始观察仍交给宿主。检查无法收回先前已发送的内容，适配器还应在实际传输前核实权限。
 
 ### 长输出与记忆

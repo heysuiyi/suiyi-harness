@@ -130,6 +130,7 @@ public final class AgentLoop {
             return ActionLoop.run(maxTurns, run.history,
                     turn -> decide(run, task, maxTurns, stop, turn),
                     observation -> {
+                        runtime.observed(observation);
                         checkCancellation(stop);
                         runtime.checkVersion(observation.version());
                     },

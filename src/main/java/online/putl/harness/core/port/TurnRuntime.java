@@ -25,5 +25,8 @@ public interface TurnRuntime {
         return execute(request, call);
     }
 
+    /** Called after the completed exchange is in the run history, before another decision. */
+    default void observed(Observation result) {}
+
     long commit(long version, Map<String, String> changes);
 }
