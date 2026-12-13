@@ -8,17 +8,57 @@
 
 | 返回动作 | 运行时处理 |
 | --- | --- |
-| `Use(call)` | 核对本轮工具声明、调用 ID、参数、目标和权限。保存工具结果后重新整理下一轮输入 |
+| `Use(call)` | 核对本轮工具声明、调用 ID、参数、目标和权限。记录工具观察后，按工具结果继续、验收或暂停 |
 | `Ask(question)` | 返回 `NEEDS_INPUT`，宿主收集答复并显式组织下一次请求 |
 | `Finish(answer, changes)` | 检查阶段验收条件，按角色权限和成果版本提交变更。只回答时使用 `Finish(answer)` |
 
 渠道支持原生工具时，分别发送 `messages()`、`tools()` 和 `observations()`。保留调用 ID 和工具交换顺序。纯文本渠道可按 `context().blocks()` 的类型和来源渲染。两种方式选一种，避免重复发送。网关凭证、超时、错误处理和协议校验由宿主负责。
+
+### 工具执行后如何结束本轮
+
+原有 `Tool.Handler`、`Reader` 和 `StreamingHandler` 继续返回观察。需要在工具执行后直接结束时，用 `Tool.responding(spec, authorize, handler)` 或 `Tool.bound(...)` 注册。
+
+| 处理器的返回值 | 运行时行为 |
+| --- | --- |
+| `Tool.Result.next(output)` | 保存正文和证据，仍有轮次时组装下一轮请求 |
+| `Tool.Result.complete(finish)` | 用本轮实际发送的请求执行阶段验收、权限检查和版本提交。验收通过后可进入下一阶段 |
+| `Tool.Result.pause(reference)` | 结束本次运行，返回 `NEEDS_INPUT` 和仅供宿主读取的 `pauseReference()`。后续阶段不启动 |
+
+后两种结果不占用额外决策轮次，成功的工具观察只记录公开调用和状态，正文为空。直接完成时，工具刚产生的结果不属于模型已经看到的证据。调用底层 `ToolRegistry.invoke` 派发响应式工具时，需要显式传入一次性的 `Tool.Attempt`，用 `takeResult()` 或 `takeFailure()` 取得返回值或异常。通过 Harness 运行时由循环处理。
+
+### 公开参数与私有输入
+
+`Tool.Spec.parameters()` 继续声明必填字符串。公开的 `Tool.Call` 会出现在工具历史里，包括调用 ID。宿主适配器将可选字段、嵌套列表和长正文解析为不可变 DTO，再通过 `withInput` 绑定。私有输入不进入工具历史。示例中缺失替换文本会被拒绝，空字符串则表示用户要求删除。
+
+```java
+record Edit(String original, String replacement) {}
+var spec = new Tool.Spec("preview", "预览选区替换", Map.of());
+var preview = Tool.bound(spec, Edit.class,
+        edit -> edit.original() != null && edit.replacement() != null,
+        (invocation, edit) -> selection.equals(edit.original()),
+        (invocation, edit, progress) -> Tool.Result.complete(
+                new Decision.Finish("预览已生成").withValue(edit)));
+var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
+        .withInput(new Edit(selection, ""));
+```
+
+类型不匹配、缺失私有输入、校验器返回 `false` 或给普通工具传入私有输入时，运行时返回 `INVALID_ARGUMENTS` 观察，不调用授权策略或处理器。校验器应无副作用。需要回传摘要时，由工具显式构造 `Tool.Result.next(new Observation.Output(summary))`。身份、令牌和审批编号应保留在宿主。
+
+`stopOnRepetition(2, Set.of("read"))` 可用于确定性读取。连续两次成功且工具、公开参数、私有输入、版本、证据及完整正文相同后，拦截下一次相同调用。私有输入使用 Java 值相等判断，宿主应提供不可变快照并实现合适的 `equals`。同阶段复用调用 ID 仍优先触发 `DUPLICATE_CALL`。
+
+### 类型化结果和调用元数据
+
+模型或工具通过 `finish.withValue(dto)` 提交候选。验收器用 `finish.value(Review.class)` 检查候选。仅最终阶段验收和提交成功时，宿主才能从 `result.value(Review.class)` 取回结果。类型不匹配时返回空值。后续角色只接收通过 `changes` 发布且获准读取的成果。
+
+适配器可给每次决策附加 `withMetadata(usage)`。宿主从 `result.metadata(Usage.class)` 按顺序读取跨阶段的显式元数据，自行累计用量、保留末次窗口或表示未知计量。元数据在拒绝和取消后也可用，不能用它传递待验收的成功结果。只向外部协议写入明确允许的字段，避免序列化整个决策、异常或运行结果。
 
 ## 每轮模型能看到什么
 
 默认问答只有用户的 `task` 和轮次 `@turn`。工作区和角色可以提供可信指令、位置、事实、工具声明、可选资料和获准发送的历史。只有允许发布成果的角色才会在轮次信息中看到可写的成果键。文件内容、工具反馈以及技能摘要按数据处理。
 
 `contextBudget(...)` 限制一轮输入块的文本总长度，单位是 UTF-16 码元。必需材料优先，放不下时停止调用模型。可选数据按优先级选取，最近一次工具结果必须保留。`trace()` 记录实际尝试过的模型请求的成本与选材来源。真实渠道的 token 计量和输出预留需由接入方核对。
+
+可同时设置 `requestBudget(window, reservedOutput, estimate)`。每轮选材并通过授权后，运行时调用宿主的 `estimate`，在模型调用前检查输入成本是否超过 `window - reservedOutput`。三个量需使用同一单位。估算应覆盖渠道模板、历史消息、完整工具协议和转义成本。超限返回 `CONTEXT_LIMIT`，不会重新裁剪证据。只有宿主能确定最终发送的请求与估算一致。
 
 ### 撤权后的历史
 
@@ -59,7 +99,7 @@
 | `RunResult.status()` | 宿主处理 |
 | --- | --- |
 | `COMPLETED` | 使用 `message()`。`committedVersion()` 是本次任务的成果版本，外部文件和数据库有各自的版本 |
-| `NEEDS_INPUT` | 向用户展示问题，补齐信息 |
+| `NEEDS_INPUT` | 有 `pauseReference()` 时由宿主处理待确认记录，普通提问则展示问题并补齐信息 |
 | `REJECTED`、`DENIED` | 检查验收条件或请求权限。单次工具调用被拒绝时，模型可先收到 `DENIED` 观察并调整下一步 |
 | `TURN_LIMIT`、`CONTEXT_LIMIT` | 检查轮次和必需材料成本。最后一轮可能已经执行工具 |
 | `CONFLICT` | 核对成果版本及 `checkedArtifact` 指定的输入条件 |
@@ -68,4 +108,10 @@
 | `CANCELLED` | 取消信号、线程中断或回调取消 |
 | `MODEL_FAILED`、`RUNTIME_FAILED` | 检查模型网关、工作区配置和宿主回调 |
 
-**失败不会撤销已经发生的外部操作。** 运行时不会自动重放请求。宿主应按业务回执核对结果，避免重复写入。`RunResult` 只返回最后实际执行阶段的记录。如果预算在阶段之间耗尽，返回空记录的停止结果，保护上一角色的私有数据。
+**失败不会撤销已经发生的外部操作。** 运行时不会自动重放请求。宿主应按业务回执核对结果，避免重复写入。若工具创建提案后才收到取消，状态为 `CANCELLED`，保留 `pauseReference()` 供核对。此时不能直接当作等待审批或成功处理。
+
+默认情况下，模型可在下一轮处理脱敏的 `FAILED` 工具观察。开启 `stopOnToolFailure()` 后，授权或执行异常引起的 `FAILED` 会立即结束运行并返回 `RUNTIME_FAILED`，即使已到最后一轮。普通拒绝和参数校验不受影响。
+
+先检查 `status()`，再按需读取 `failure()`。默认允许工具失败后继续决策，因此成功运行也可能保留当前阶段的工具错误。宿主可按 `source()` 区分模型、工具授权、工具执行、输出交付和其他运行时异常，并通过 `cause()` 恢复业务错误码。输出交付失败优先于渠道包装异常，接收端异常细节不会返回。用 `observe(listener)` 记录 `RunEvent.ToolFinished`，区分工具未开始、已返回和已开始但结果未知。
+
+`RunResult` 的轨迹与工具观察仅来自最后实际执行的阶段。阶段之间耗尽预算时，两者均为空。运行级调用元数据仍然保留。

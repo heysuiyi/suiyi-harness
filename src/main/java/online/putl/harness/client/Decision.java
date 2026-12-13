@@ -4,27 +4,92 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Normalized, single action from a model or a deterministic policy. */
 public sealed interface Decision {
-    record Use(Tool.Call call) implements Decision {
-        public Use { Objects.requireNonNull(call); }
+    /** The adapter owns the lifetime and immutability of any attached DTOs. */
+    final class Data {
+        private static final Data EMPTY = new Data(null, null);
+        private final Object value;
+        private final Object metadata;
+
+        private Data(Object value, Object metadata) {
+            this.value = value;
+            this.metadata = metadata;
+        }
+
+        public Object value() { return value; }
+        public Object metadata() { return metadata; }
+
+        private Data withMetadata(Object metadata) {
+            return new Data(value, Objects.requireNonNull(metadata));
+        }
+
+        @Override public String toString() { return "[redacted]"; }
     }
 
-    record Finish(String answer, Map<String, String> changes) implements Decision {
+    Data data();
+
+    /** Host-only per-call measurements. They are never passed to another model or tool. */
+    Decision withMetadata(Object metadata);
+
+    record Use(Tool.Call call, Data data) implements Decision {
+        public Use {
+            Objects.requireNonNull(call);
+            Objects.requireNonNull(data);
+        }
+
+        public Use(Tool.Call call) { this(call, Data.EMPTY); }
+
+        @Override public Use withMetadata(Object metadata) {
+            return new Use(call, data.withMetadata(metadata));
+        }
+
+        /** Bind the private argument to this dispatch only. The call contains public fields only. */
+        public Use withInput(Object input) {
+            return new Use(call, new Data(Objects.requireNonNull(input), data.metadata()));
+        }
+    }
+
+    record Finish(String answer, Map<String, String> changes, Data data) implements Decision {
         public Finish {
             Objects.requireNonNull(answer);
             changes = Map.copyOf(changes);
+            Objects.requireNonNull(data);
+        }
+
+        public Finish(String answer, Map<String, String> changes) {
+            this(answer, changes, Data.EMPTY);
         }
 
         public Finish(String answer) {
             this(answer, Map.of());
         }
+
+        @Override public Finish withMetadata(Object metadata) {
+            return new Finish(answer, changes, data.withMetadata(metadata));
+        }
+
+        public Finish withValue(Object value) {
+            return new Finish(answer, changes, new Data(Objects.requireNonNull(value), data.metadata()));
+        }
+
+        public <T> Optional<T> value(Class<T> type) {
+            return Optional.ofNullable(data.value()).filter(type::isInstance).map(type::cast);
+        }
     }
 
-    record Ask(String question) implements Decision {
+    record Ask(String question, Data data) implements Decision {
         public Ask {
             if (question.isBlank()) throw new IllegalArgumentException("Missing question");
+            Objects.requireNonNull(data);
+        }
+
+        public Ask(String question) { this(question, Data.EMPTY); }
+
+        @Override public Ask withMetadata(Object metadata) {
+            return new Ask(question, data.withMetadata(metadata));
         }
     }
 }

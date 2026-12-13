@@ -21,6 +21,21 @@ class ToolRegistryTest {
     final Tool.Spec spec = new Tool.Spec("read", "Read an item", Map.of("key", "Item ID"));
     final Tool.Call call = new Tool.Call("1", "read", Map.of("key", "public"));
 
+    @Test void directDispatchMustNotSilentlyLoseAPauseReference() {
+        var calls = new AtomicInteger();
+        var registry = new ToolRegistry(List.of(Tool.responding(spec, i -> true, (i, progress) -> {
+            calls.incrementAndGet();
+            return Tool.Result.pause("opaque");
+        })));
+        assertThrows(IllegalArgumentException.class, () -> registry.invoke(reader, 1, 0, call, () -> false));
+        var attempt = new Tool.Attempt();
+        var observation = registry.invoke(reader, 1, 0, call, () -> false, attempt);
+        assertEquals(1, calls.get());
+        assertEquals(Status.SUCCESS, observation.status());
+        assertEquals("opaque", attempt.takeResult().orElseThrow().pauseReference().orElseThrow());
+        assertTrue(attempt.takeResult().isEmpty());
+    }
+
     @Test void checksVisibilityArgumentShapeAndResourcePolicyBeforeExecuting() {
         var runs = new AtomicInteger();
         Tool read = new Tool(spec, i -> "public".equals(i.call().arguments().get("key")),

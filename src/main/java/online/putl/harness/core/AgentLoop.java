@@ -5,6 +5,8 @@ import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.core.RunResult.Failure;
+import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.InputTrace;
 import online.putl.harness.observability.RunEvent.ToolOutcome;
@@ -42,33 +44,34 @@ public final class AgentLoop {
     private final BiPredicate<ModelRequest, Decision.Finish> acceptance;
     private final Consumer<? super RunEvent> observer;
     private final RequestChecks requests;
-    private final RepetitionGuard repetitions;
+    private record ToolPolicy(RepetitionGuard repetitions, boolean stopOnFailure) {}
+    private final ToolPolicy tools;
 
     public AgentLoop(Supplier<? extends TurnRuntime> runtime, ModelClient client) {
-        this(runtime, client, (request, proposal) -> true, null, RequestChecks.NONE, null);
+        this(runtime, client, (request, proposal) -> true, null, RequestChecks.NONE, new ToolPolicy(null, false));
     }
 
     private AgentLoop(Supplier<? extends TurnRuntime> runtime, ModelClient client,
                       BiPredicate<ModelRequest, Decision.Finish> acceptance,
                       Consumer<? super RunEvent> observer, RequestChecks requests,
-                      RepetitionGuard repetitions) {
+                      ToolPolicy tools) {
         this.acceptance = acceptance;
         this.observer = observer;
         this.requests = requests;
-        this.repetitions = repetitions;
+        this.tools = tools;
         this.runtime = Objects.requireNonNull(runtime);
         this.client = Objects.requireNonNull(client);
     }
 
     /** Add a host-side completion check before any workspace writes. */
     public AgentLoop requiring(BiPredicate<ModelRequest, Decision.Finish> check) {
-        return new AgentLoop(runtime, client, acceptance.and(check), observer, requests, repetitions);
+        return new AgentLoop(runtime, client, acceptance.and(check), observer, requests, tools);
     }
 
     /** Require permission to send the assembled request, including any selected tool history. */
     public AgentLoop authorizingRequests(Predicate<ModelRequest> check) {
         var checks = new RequestChecks(requests.authorized().and(check), requests.fits());
-        return new AgentLoop(runtime, client, acceptance, observer, checks, repetitions);
+        return new AgentLoop(runtime, client, acceptance, observer, checks, tools);
     }
 
     /** Estimate the whole protocol input once per check. The output reservation uses the same units. */
@@ -83,17 +86,24 @@ public final class AgentLoop {
             return input <= window - reservedOutput;
         });
         var checks = new RequestChecks(requests.authorized(), fits);
-        return new AgentLoop(runtime, client, acceptance, observer, checks, repetitions);
+        return new AgentLoop(runtime, client, acceptance, observer, checks, tools);
     }
 
     /** Stop before repeating a deterministic read after consecutive identical successes. */
     public AgentLoop stoppingOnRepetition(int sameResults, Set<String> tools) {
-        return new AgentLoop(runtime, client, acceptance, observer, requests, new RepetitionGuard(sameResults, tools));
+        return new AgentLoop(runtime, client, acceptance, observer, requests,
+                new ToolPolicy(new RepetitionGuard(sameResults, tools), this.tools.stopOnFailure()));
+    }
+
+    /** Stop on an authorization or handler exception instead of asking the model to recover. */
+    public AgentLoop stoppingOnToolFailure() {
+        return new AgentLoop(runtime, client, acceptance, observer, requests,
+                new ToolPolicy(tools.repetitions(), true));
     }
 
     /** Return a loop with a synchronous diagnostic listener. Replaces any prior listener. */
     public AgentLoop observing(Consumer<? super RunEvent> listener) {
-        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), requests, repetitions);
+        return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), requests, tools);
     }
 
     public RunResult run(String task, int maxTurns) {
@@ -137,10 +147,14 @@ public final class AgentLoop {
         } catch (SecurityException denied) {
             return run.stop(DENIED, "Action denied");
         } catch (CancellationException cancelledRun) {
-            if (run.output.failed()) return run.stop(RUNTIME_FAILED, "Output delivery failed");
+            if (run.output.failed()) {
+                run.failure = new Failure(Source.OUTPUT, Optional.empty());
+                return run.stop(RUNTIME_FAILED, "Output delivery failed");
+            }
             return run.stop(CANCELLED, "Run cancelled");
         } catch (RuntimeException failure) {
             // Preserve completed exchanges even if a later environment refresh or host callback fails.
+            run.failure = new Failure(Source.RUNTIME, Optional.of(failure));
             return run.stop(RUNTIME_FAILED, "Runtime operation failed");
         }
     }
@@ -148,6 +162,7 @@ public final class AgentLoop {
     private RunResult decide(Execution run, String task, int maxTurns) {
         var stop = run.output;
         var seen = new HashSet<String>();
+        var repetitions = tools.repetitions() == null ? null : tools.repetitions().new Tracker();
         for (int i = 0; i < maxTurns; i++) {
             checkCancellation(stop);
             var turn = runtime.get();
@@ -155,8 +170,9 @@ public final class AgentLoop {
             long version = request.context().version();
             turn.checkVersion(version);
             checkCancellation(stop);
-            if (!requests.authorized().test(request)) return run.stop(DENIED, "Model request denied");
+            boolean authorized = requests.authorized().test(request);
             checkCancellation(stop);
+            if (!authorized) return run.stop(DENIED, "Model request denied");
             boolean fits = requests.fits().test(request);
             turn.checkVersion(version);
             checkCancellation(stop);
@@ -170,30 +186,44 @@ public final class AgentLoop {
                 throw cancelledCall;
             } catch (RuntimeException clientError) {
                 checkCancellation(stop);
+                run.failure = new Failure(Source.MODEL, Optional.of(clientError));
                 return run.stop(MODEL_FAILED, "Model request failed");
             }
+            run.recordMetadata(decision);
             checkCancellation(stop);
             turn.checkVersion(version);
             if (decision instanceof Decision.Use use) {
                 if (!seen.add(use.call().id())) return run.stop(DUPLICATE_CALL, "Call id already used");
-                if (repetitions != null && repetitions.matches(request, use.call(), run.history)) {
+                if (repetitions != null && repetitions.matches(request, use, run.history)) {
                     return run.stop(NO_PROGRESS, "Repeated tool call without progress");
                 }
-                var observation = run.execute(turn, request, use.call());
+                var exchange = run.execute(turn, request, use);
+                var observation = exchange.observation();
                 run.history.add(observation);
+                run.reference = exchange.result().flatMap(Tool.Result::pauseReference).orElse(null);
                 turn.observed(observation);
                 checkCancellation(stop);
                 turn.checkVersion(observation.version());
-                continue;
+                if (tools.stopOnFailure() && observation.status() == Observation.Status.FAILED) {
+                    return run.stop(RUNTIME_FAILED, "Tool failed");
+                }
+                if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
+                var completion = exchange.result().flatMap(Tool.Result::completion);
+                if (completion.isEmpty()) continue;
+                // Only evidence selected before this call was actually visible to the model.
+                decision = completion.get();
+                run.recordMetadata(decision);
             }
             if (decision instanceof Decision.Ask ask) return run.stop(NEEDS_INPUT, ask.question());
             var finish = (Decision.Finish) decision;
-            if (!acceptance.test(request, finish)) {
+            boolean accepted = acceptance.test(request, finish);
+            checkCancellation(stop);
+            if (!accepted) {
                 return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
             }
-            checkCancellation(stop);
             long committed = turn.commit(version, finish.changes());
-            return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), run.trace, run.history);
+            return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), run.trace, run.history,
+                    run.details(finish.data().value()));
         }
         return run.stop(TURN_LIMIT, "Turn limit reached");
     }
@@ -211,9 +241,14 @@ public final class AgentLoop {
         if (stop.getAsBoolean()) throw new CancellationException();
     }
 
+    private record Exchange(Observation observation, Optional<Tool.Result> result) {}
+
     private static final class Execution {
         final List<Observation> history = new ArrayList<>();
         final List<InputTrace> trace = new ArrayList<>();
+        final List<Object> metadata = new ArrayList<>();
+        String reference;
+        Failure failure;
         final RunOutput output;
         private final Consumer<? super RunEvent> observer;
         private final UUID id;
@@ -228,15 +263,28 @@ public final class AgentLoop {
             if (observer != null) emit(new RunEvent.Started(id));
         }
 
-        Observation execute(TurnRuntime current, ModelRequest request, Tool.Call call) {
+        void recordMetadata(Decision decision) {
+            if (decision.data().metadata() != null) metadata.add(decision.data().metadata());
+        }
+
+        Exchange execute(TurnRuntime current, ModelRequest request, Decision.Use use) {
             var channel = output.enabled() ? output.open(request.turn(), StreamDelta.Source.TOOL) : null;
-            var attempt = channel == null ? new Tool.Attempt() : new Tool.Attempt(channel);
+            var attempt = new Tool.Attempt(channel == null ? ignored -> {} : channel, use.data().value());
             long before = observer == null ? 0 : System.nanoTime();
             Observation result = null;
             try (channel; attempt) {
-                result = current.execute(request, call, attempt);
-                return result;
+                result = current.execute(request, use.call(), attempt);
+                var error = attempt.takeFailure();
+                if (result.status() == Observation.Status.FAILED && failure == null) {
+                    failure = new Failure(attempt.started() ? Source.TOOL_EXECUTION : Source.TOOL_AUTHORIZATION,
+                            error);
+                }
+                return new Exchange(result, result.status() == Observation.Status.SUCCESS
+                        ? attempt.takeResult() : Optional.empty());
             } finally {
+                if (result == null && attempt.started()) {
+                    failure = new Failure(Source.TOOL_EXECUTION, Optional.empty());
+                }
                 if (observer != null) {
                     var status = result == null ? null : result.status();
                     var outcome = attempt.started() ? ToolOutcome.UNCERTAIN : ToolOutcome.NOT_STARTED;
@@ -260,7 +308,14 @@ public final class AgentLoop {
         }
 
         RunResult stop(RunResult.Status status, String message) {
-            return new RunResult(status, message, OptionalLong.empty(), trace, history);
+            return new RunResult(status, message, OptionalLong.empty(), trace, history, details(null));
+        }
+
+        RunResult.Details details(Object value) {
+            if (value == null && reference == null && failure == null && metadata.isEmpty()) {
+                return RunResult.Details.EMPTY;
+            }
+            return new RunResult.Details(value, reference, metadata, failure);
         }
     }
 }

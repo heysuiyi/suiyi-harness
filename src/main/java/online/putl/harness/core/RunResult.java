@@ -3,12 +3,15 @@ package online.putl.harness.core;
 import online.putl.harness.observability.InputTrace;
 import online.putl.harness.runtime.observation.Observation;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 /** Host-only result. Observations may contain private data and must not be shared implicitly. */
 public record RunResult(Status status, String message, OptionalLong committedVersion,
-                        List<InputTrace> trace, List<Observation> observations) {
+                        List<InputTrace> trace, List<Observation> observations, Details details) {
     public enum Status {
         COMPLETED, NEEDS_INPUT, TURN_LIMIT, CANCELLED, CONFLICT, CONTEXT_LIMIT, DENIED, DUPLICATE_CALL, REJECTED,
         MODEL_FAILED, RUNTIME_FAILED, NO_PROGRESS
@@ -17,5 +20,60 @@ public record RunResult(Status status, String message, OptionalLong committedVer
     public RunResult {
         trace = List.copyOf(trace);
         observations = List.copyOf(observations);
+        Objects.requireNonNull(details);
+    }
+
+    public RunResult(Status status, String message, OptionalLong committedVersion,
+                     List<InputTrace> trace, List<Observation> observations) {
+        this(status, message, committedVersion, trace, observations, Details.EMPTY);
+    }
+
+    /** The host can inspect the cause. Output receiver exceptions never leave the delivery channel. */
+    public record Failure(Source source, Optional<Exception> cause) {
+        public enum Source { MODEL, TOOL_AUTHORIZATION, TOOL_EXECUTION, OUTPUT, RUNTIME }
+
+        @Override public String toString() { return source.name(); }
+    }
+
+    /** Private data is deliberately excluded from record rendering and observation history. */
+    public static final class Details {
+        static final Details EMPTY = new Details(null, null, List.of(), null);
+        private final Object value;
+        private final String reference;
+        private final List<Object> metadata;
+        private final Failure failure;
+
+        Details(Object value, String reference, List<Object> metadata, Failure failure) {
+            this.value = value;
+            this.reference = reference;
+            this.metadata = List.copyOf(metadata);
+            this.failure = failure;
+        }
+
+        @Override public String toString() { return "[redacted]"; }
+    }
+
+    public <T> Optional<T> value(Class<T> type) {
+        return status == Status.COMPLETED
+                ? Optional.ofNullable(details.value).filter(type::isInstance).map(type::cast)
+                : Optional.empty();
+    }
+
+    /** A receipt may survive late cancellation. Check status before offering to resume. */
+    public Optional<String> pauseReference() { return Optional.ofNullable(details.reference); }
+
+    public Optional<Failure> failure() { return Optional.ofNullable(details.failure); }
+
+    public <T> List<T> metadata(Class<T> type) {
+        return details.metadata.stream().filter(type::isInstance).map(type::cast).toList();
+    }
+
+    /** Carry only explicitly attached call metadata across a stage boundary. */
+    public RunResult withEarlierMetadata(List<?> earlier) {
+        if (earlier.isEmpty()) return this;
+        var all = new ArrayList<Object>(earlier);
+        all.addAll(details.metadata);
+        return new RunResult(status, message, committedVersion, trace, observations,
+                new Details(details.value, details.reference, all, details.failure));
     }
 }

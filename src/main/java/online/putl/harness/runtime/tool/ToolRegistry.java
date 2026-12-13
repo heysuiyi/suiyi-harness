@@ -52,8 +52,13 @@ public final class ToolRegistry {
         return tools.values().stream().map(Tool::spec).filter(t -> role.allowedTools().contains(t.name())).toList();
     }
 
+    /** Direct callers must supply an Attempt to collect terminal tool responses. */
     public Observation invoke(Role role, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled) {
+        var tool = tools.get(call.name());
+        if (tool != null && role.allowedTools().contains(call.name()) && tool.handler() instanceof Tool.Responder) {
+            throw new IllegalArgumentException("A responding tool requires an explicit attempt");
+        }
         return invoke(role, turn, version, call, cancelled, new Tool.Attempt());
     }
 
@@ -76,6 +81,14 @@ public final class ToolRegistry {
         if (!tool.spec().parameters().keySet().equals(call.arguments().keySet())) {
             return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names");
         }
+        if (tool.handler() instanceof Tool.Binding<?> binding) {
+            tool = binding.bind(tool, attempt.input());
+        } else if (attempt.input() != null) {
+            tool = null;
+        }
+        if (tool == null) {
+            return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Invalid tool input");
+        }
         var invocation = new Tool.Invocation(role, call, cancelled, Optional.ofNullable(targets.get(call.name())));
         if (!permitted.test(invocation)) return denied(turn, version, call);
         checkCancellation(cancelled);
@@ -84,6 +97,7 @@ public final class ToolRegistry {
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (RuntimeException failure) {
+            attempt.failed(failure);
             return failed(turn, version, call);
         }
         checkCancellation(cancelled);
@@ -96,9 +110,16 @@ public final class ToolRegistry {
         checkVersion.accept(version);
         try (attempt) {
             attempt.markStarted();
-            var output = tool.handler() instanceof Tool.StreamingHandler streaming
-                    ? streaming.stream(invocation, attempt::report)
-                    : tool.handler().output(invocation);
+            Observation.Output output;
+            if (tool.handler() instanceof Tool.Responder responder) {
+                var result = responder.respond(invocation, attempt::report);
+                output = result.output();
+                attempt.returned(result);
+            } else {
+                output = tool.handler() instanceof Tool.StreamingHandler streaming
+                        ? streaming.stream(invocation, attempt::report)
+                        : tool.handler().output(invocation);
+            }
             return new Observation(turn, version, call, Status.SUCCESS, output.text(), output.evidence());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -106,6 +127,7 @@ public final class ToolRegistry {
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (Exception failure) {
+            attempt.failed(failure);
             return failed(turn, version, call);
         }
     }

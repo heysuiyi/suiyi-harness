@@ -1,6 +1,6 @@
 # suiyi-harness 设计
 
-[安装与示例](../README.md) · [工作区与会话](workspace.md) · [模型接入与运行结果](loop.md) · [0.2.0 版本说明](release-0.2.0.md)
+[安装与示例](../README.md) · [工作区与会话](workspace.md) · [模型接入与运行结果](loop.md) · [0.2.1 补丁说明](release-0.2.1.md) · [0.2.0 版本说明](release-0.2.0.md)
 
 **业务定义资源和使用规则，框架统一执行任务。** 编程工作区可以绑定项目路径、规则和技能。写作工作区可以绑定用户、对话和文章服务。两者都通过 `Harness` 接入，执行循环无需了解资源存在哪里。
 
@@ -13,7 +13,7 @@ Harness.build()        固定模型、通用工具、工作区定义和运行方
       AgentLoop        每个阶段单独保存工具观察、调用 ID 和轨迹
         WorkspaceView  按角色和任务收集当前环境、指令、开关和操作目标
         WorkspaceTurn  组装模型请求，绑定本轮所见工具和目标
-        ModelClient    Use → 执行工具并刷新下一轮，Ask → 提问，Finish → 验收
+        ModelClient    Use → 工具可继续、完成或暂停，Ask → 提问，Finish → 验收
     Session.close()    清理读取记录和订阅，释放本次打开的资源
 ```
 

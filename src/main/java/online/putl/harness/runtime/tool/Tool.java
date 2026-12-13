@@ -1,6 +1,7 @@
 package online.putl.harness.runtime.tool;
 
 import online.putl.harness.Role;
+import online.putl.harness.client.Decision;
 import online.putl.harness.runtime.observation.Observation.Output;
 
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -49,9 +51,88 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
         }
     }
 
+    /** A handler may return a visible exchange, end the stage, or hand control back to the host. */
+    public static final class Result {
+        private final Output output;
+        private final Decision.Finish completion;
+        private final String reference;
+
+        private Result(Output output, Decision.Finish completion, String reference) {
+            this.output = output;
+            this.completion = completion;
+            this.reference = reference;
+        }
+
+        public static Result next(Output output) {
+            return new Result(Objects.requireNonNull(output), null, null);
+        }
+
+        public static Result complete(Decision.Finish completion) {
+            return new Result(new Output(""), Objects.requireNonNull(completion), null);
+        }
+
+        public static Result pause(String reference) {
+            if (reference.isBlank()) throw new IllegalArgumentException("Missing host reference");
+            return new Result(new Output(""), null, reference);
+        }
+
+        Output output() { return output; }
+        public Optional<Decision.Finish> completion() { return Optional.ofNullable(completion); }
+        public Optional<String> pauseReference() { return Optional.ofNullable(reference); }
+    }
+
+    @FunctionalInterface
+    public interface Responder extends Handler {
+        Result respond(Invocation invocation, Consumer<String> progress) throws Exception;
+
+        @Override default String execute(Invocation invocation) {
+            throw new IllegalStateException("Dispatch this handler through the registry");
+        }
+    }
+
+    @FunctionalInterface
+    public interface BoundResponder<T> {
+        Result respond(Invocation invocation, T input, Consumer<String> progress) throws Exception;
+    }
+
+    public static Tool responding(Spec spec, Predicate<Invocation> authorize, Responder handler) {
+        return new Tool(spec, authorize, handler);
+    }
+
+    /** The private input is validated before authorization. Supply an immutable snapshot. */
+    public static <T> Tool bound(Spec spec, Class<T> type, Predicate<T> valid,
+                                BiPredicate<Invocation, T> authorize, BoundResponder<T> handler) {
+        return new Tool(spec, i -> true, new Binding<>(type, valid, authorize, handler));
+    }
+
+    record Binding<T>(Class<T> type, Predicate<T> valid, BiPredicate<Invocation, T> authorize,
+                      BoundResponder<T> handler) implements Handler {
+        Binding {
+            Objects.requireNonNull(type);
+            Objects.requireNonNull(valid);
+            Objects.requireNonNull(authorize);
+            Objects.requireNonNull(handler);
+        }
+
+        Tool bind(Tool tool, Object input) {
+            if (!type.isInstance(input)) return null;
+            T value = type.cast(input);
+            if (!valid.test(value)) return null;
+            return responding(tool.spec(), tool.authorize().and(i -> authorize.test(i, value)),
+                    (i, progress) -> handler.respond(i, value, progress));
+        }
+
+        @Override public String execute(Invocation invocation) {
+            throw new IllegalStateException("Private input required");
+        }
+    }
+
     /** One synchronous dispatch. Mark immediately before the handler may produce side effects. */
     public static final class Attempt implements AutoCloseable {
         private Consumer<String> progress;
+        private Object input;
+        private Result result;
+        private Exception failure;
         private boolean started;
 
         public Attempt() {
@@ -59,7 +140,29 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
         }
 
         public Attempt(Consumer<String> progress) {
+            this(progress, null);
+        }
+
+        public Attempt(Consumer<String> progress, Object input) {
             this.progress = Objects.requireNonNull(progress);
+            this.input = input;
+        }
+
+        Object input() { return input; }
+        void returned(Result result) { this.result = result; }
+        void failed(Exception error) { failure = error; }
+
+        /** Detach private returns from any retained progress callback. */
+        public Optional<Result> takeResult() {
+            var returned = result;
+            result = null;
+            return Optional.ofNullable(returned);
+        }
+
+        public Optional<Exception> takeFailure() {
+            var error = failure;
+            failure = null;
+            return Optional.ofNullable(error);
         }
 
         public synchronized void markStarted() { started = true; }
@@ -82,6 +185,7 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
         @Override
         public synchronized void close() {
             progress = null;
+            input = null;
         }
     }
 

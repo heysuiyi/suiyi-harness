@@ -1,7 +1,10 @@
 package online.putl.harness;
 
 import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.ModelRequest;
+import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.RunResult;
+import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
@@ -9,6 +12,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.ToLongFunction;
+import java.util.function.UnaryOperator;
 
 /** Reusable host configuration. No user, current directory or session state is bound here. */
 public final class Harness {
@@ -23,7 +30,7 @@ public final class Harness {
         var collected = new LinkedHashMap<>(builder.tools);
         workspace.tools().forEach(tool -> ToolRegistry.register(collected, tool));
         tools = Map.copyOf(collected);
-        runtime = new HarnessRuntime(builder.model, builder.plan, builder.maxTurns);
+        runtime = new HarnessRuntime(builder.model, builder.plan, builder.maxTurns, builder.loopSettings());
         budget = builder.budget;
     }
 
@@ -59,6 +66,10 @@ public final class Harness {
         private HarnessRuntime.Plan plan = HarnessRuntime.single();
         private int maxTurns = 16;
         private int budget = 64 * 1024;
+        private UnaryOperator<AgentLoop> requestBudget = UnaryOperator.identity();
+        private UnaryOperator<AgentLoop> repetitions = UnaryOperator.identity();
+        private Consumer<? super RunEvent> observer;
+        private boolean stopOnToolFailure;
 
         public Builder model(ModelClient model) {
             this.model = Objects.requireNonNull(model);
@@ -92,6 +103,51 @@ public final class Harness {
             if (budget < 1) throw new IllegalArgumentException("Invalid context budget");
             this.budget = budget;
             return this;
+        }
+
+        /**
+         * After selection and authorization, estimate the full outbound input, including any
+         * host templates, history and protocol encoding. Use the same units for the window,
+         * input estimate and output reservation. This check never truncates selected content.
+         */
+        public Builder requestBudget(long window, long reservedOutput, ToLongFunction<ModelRequest> estimate) {
+            if (window <= 0 || reservedOutput < 0 || reservedOutput > window) {
+                throw new IllegalArgumentException("Invalid model window or output reservation");
+            }
+            Objects.requireNonNull(estimate);
+            requestBudget = loop -> loop.withRequestBudget(window, reservedOutput, estimate);
+            return this;
+        }
+
+        /** Restrict this policy to deterministic reads. Compares private inputs by value as well. */
+        public Builder stopOnRepetition(int sameResults, Set<String> names) {
+            if (sameResults < 2) throw new IllegalArgumentException("Need at least two results to compare");
+            var selected = Set.copyOf(names);
+            repetitions = loop -> loop.stoppingOnRepetition(sameResults, selected);
+            return this;
+        }
+
+        /** Stop after a FAILED exchange. Denials and invalid arguments remain recoverable. */
+        public Builder stopOnToolFailure() {
+            stopOnToolFailure = true;
+            return this;
+        }
+
+        /** Diagnostic events contain no host DTOs, tool arguments or exception details. */
+        public Builder observe(Consumer<? super RunEvent> listener) {
+            observer = Objects.requireNonNull(listener);
+            return this;
+        }
+
+        private UnaryOperator<AgentLoop> loopSettings() {
+            var setup = requestBudget.andThen(repetitions);
+            var listener = observer;
+            boolean failFast = stopOnToolFailure;
+            return base -> {
+                var loop = setup.apply(base);
+                if (failFast) loop = loop.stoppingOnToolFailure();
+                return listener == null ? loop : loop.observing(listener);
+            };
         }
 
         public Harness build() { return new Harness(this); }
