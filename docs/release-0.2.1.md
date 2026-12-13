@@ -1,12 +1,12 @@
 # suiyi-harness 0.2.1
 
-2026-12-13 · Java 17+ · 本地补丁 · [0.2.0 版本说明](release-0.2.0.md) · [接入反馈](integration-feedback/chat-book-cloud.md)
+2026-12-13 · Java 17+ · Git 标签 `v0.2.1` · [0.2.0 版本说明](release-0.2.0.md) · [接入反馈](integration-feedback/chat-book-cloud.md)
 
 本补丁支持在工具执行后直接完成阶段或交回待确认引用。读稿和创建提案可以在两轮内完成。处理提案回执不再需要额外一次请求组装。
 
 ## 从 0.2.0 迁移
 
-本地执行 `mvn install` 后，将消费端 Maven 坐标更新为 `online.putl:suiyi-harness:0.2.1`。运行时依然仅依赖 `java.base`。
+将消费端 Maven 坐标更新为 `online.putl:suiyi-harness:0.2.1`，通过 Nexus 聚合仓库 `maven-public` 获取正式版。运行时依然仅依赖 `java.base`。
 
 - 现有工具、同步审批、模型接口、状态枚举和原构造器继续可用。普通工具返回观察后，仍由下一轮决定如何处理。
 - `Decision.Use`、`Finish`、`Ask` 和 `RunResult` 新增了记录组件。使用 Java 21 记录模式解构、反射枚举组件或依赖整条记录序列化结构的消费端，需要核对匹配方式和字段映射。建议使用命名访问器和显式的协议字段。

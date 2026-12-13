@@ -61,7 +61,7 @@ java -cp target/classes examples/Writing.java
 
 ## 用于其他项目
 
-本地试用补丁时，先在仓库根目录执行 `mvn install`。正式发布后也可以通过有读取权限的 Nexus 聚合仓库 `maven-public` 获取。在消费端的 `pom.xml` 中加入依赖。
+通过有读取权限的 Nexus 聚合仓库 `maven-public` 获取正式版。在消费端的 `pom.xml` 中加入依赖。本地使用源码时，也可以先在仓库根目录执行 `mvn install`。
 
 ```xml
 <dependency>
