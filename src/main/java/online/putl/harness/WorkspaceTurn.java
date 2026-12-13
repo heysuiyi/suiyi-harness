@@ -1,0 +1,56 @@
+package online.putl.harness;
+
+import online.putl.harness.client.ModelRequest;
+import online.putl.harness.core.port.TurnRuntime;
+import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.memory.ObservationRenderer;
+import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.observation.TextEvidence;
+import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ToolRegistry;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+/** The input and the tool dispatch share this decision's snapshot and host bindings. */
+record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
+                     Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
+                     ObservationRenderer renderer, Consumer<TextEvidence> onRead) implements TurnRuntime {
+    @Override
+    public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
+        var view = artifacts.view(role);
+        if (!history.isEmpty()) checkVersion(history.get(0).version());
+        var visible = tools.visible(role).stream().filter(t -> !disabled.contains(t.name())).toList();
+        var inputs = new TurnInputs(environment, visible, history, renderer);
+        return inputs.assemble(assembler, view, role, task, turn, maxTurns, cancelled);
+    }
+
+    @Override
+    public void checkVersion(long expected) {
+        artifacts.checkVersion(expected);
+    }
+
+    @Override
+    public Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
+        long version = request.context().version();
+        artifacts.checkVersion(version);
+        // A grant added after preparation only becomes visible on the next decision.
+        if (request.tools().stream().noneMatch(spec -> spec.name().equals(call.name()))) {
+            return new Observation(request.turn(), version, call, Observation.Status.DENIED, "Tool call denied");
+        }
+        return tools.invoke(role, request.turn(), version, call, request.cancelled(), attempt, artifacts::checkVersion);
+    }
+
+    @Override
+    public void observed(Observation result) {
+        result.evidence().forEach(onRead);
+    }
+
+    @Override
+    public long commit(long version, Map<String, String> changes) {
+        return artifacts.commit(version, role, changes);
+    }
+}

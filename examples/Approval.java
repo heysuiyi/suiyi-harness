@@ -1,0 +1,74 @@
+import online.putl.harness.Communication;
+import online.putl.harness.Harness;
+import online.putl.harness.Workspace;
+import online.putl.harness.client.Decision;
+import online.putl.harness.core.RunResult;
+import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.tool.Tool;
+
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** A host changes the active draft while waiting for approval. Only in-memory data is edited. */
+public class Approval {
+    record Draft(String id, int version, String text) {
+        String key() { return id + "#" + version; }
+    }
+
+    static final class Editor implements Communication {
+        final AtomicReference<Draft> active = new AtomicReference<>(new Draft("A", 1, "first"));
+        int writes;
+
+        @Override public boolean approve(Tool.Invocation action) {
+            String target = action.target().orElseThrow();
+            System.out.println("Approval requested for " + target);
+            if (target.equals("A#1")) active.set(new Draft("B", 1, "second"));
+            return true;
+        }
+
+        String save(Tool.Invocation action) {
+            var original = active.get();
+            var updated = new Draft(original.id(), original.version() + 1, action.call().arguments().get("text"));
+            if (!original.key().equals(action.target().orElseThrow()) || !active.compareAndSet(original, updated)) {
+                throw new IllegalStateException("Draft changed during save");
+            }
+            writes++;
+            return "Saved " + updated.id();
+        }
+    }
+
+    public static void main(String[] args) {
+        Workspace workspace = context -> {
+            var editor = context.input(Editor.class);
+            context.communication(editor);
+            context.contribute(view -> {
+                var draft = editor.active.get();
+                view.fact("activeDraft", draft.id());
+                view.target("edit", draft.key());
+            });
+            var edit = new Tool.Spec("edit", "Update the active draft", Map.of("text", "Replacement text"));
+            context.tool(new Tool(edit, context.communication()::approve, editor::save));
+        };
+
+        var harness = Harness.builder().workspace(workspace).model(request -> {
+            if (request.turn() == 1) return new Decision.Use(new Tool.Call("save", "edit", Map.of("text", "updated")));
+            var result = request.observations().get(0);
+            if (result.status() == Observation.Status.DENIED) {
+                return new Decision.Ask("The active draft changed. Which draft should I edit?");
+            }
+            return new Decision.Finish(result.text());
+        }).build();
+
+        var editor = new Editor();
+        try (var session = harness.open(editor)) {
+            var first = session.run("Edit draft A.");
+            System.out.println(first.status() + " - " + first.message());
+            if (first.status() != RunResult.Status.NEEDS_INPUT || editor.writes != 0) throw new AssertionError();
+
+            var next = session.run("Edit the active draft B.");
+            System.out.println(next.status() + " - " + next.message());
+            if (next.status() != RunResult.Status.COMPLETED || editor.writes != 1
+                    || !editor.active.get().equals(new Draft("B", 2, "updated"))) throw new AssertionError();
+        }
+    }
+}

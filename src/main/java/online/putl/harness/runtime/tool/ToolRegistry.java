@@ -1,85 +1,82 @@
 package online.putl.harness.runtime.tool;
 
-import online.putl.harness.identity.AgentProfile;
-import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.Role;
 import online.putl.harness.runtime.observation.Observation.Status;
+import online.putl.harness.runtime.observation.Observation;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
-import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
-    private final ToolCatalog<Tool, AgentProfile> catalog;
+    private final Map<String, Tool> tools;
     private final Predicate<Tool.Invocation> permitted;
     private final Map<String, String> targets;
 
-    public ToolRegistry(List<Tool> tools) {
-        this(tools, (spec, profile) -> true);
+    public static void register(Map<String, Tool> tools, Tool tool) {
+        String name = tool.spec().name();
+        if (tools.putIfAbsent(name, tool) != null) throw new IllegalStateException("Duplicate tool: " + name);
     }
 
-    /** A repeatable availability check. Approval prompts belong in Tool.authorize, never here. */
-    public ToolRegistry(List<Tool> tools, BiPredicate<Tool.Spec, AgentProfile> available) {
-        Objects.requireNonNull(available);
+    public ToolRegistry(List<Tool> registrations) {
+        var index = new TreeMap<String, Tool>();
+        registrations.forEach(tool -> register(index, tool));
+        tools = Collections.unmodifiableMap(index);
         permitted = invocation -> true;
         targets = Map.of();
-        catalog = new ToolCatalog<>(tools, t -> t.spec().name(),
-                (tool, profile) -> profile.allowedTools().contains(tool.spec().name())
-                        && available.test(tool.spec(), profile));
     }
 
-    private ToolRegistry(ToolCatalog<Tool, AgentProfile> catalog, Predicate<Tool.Invocation> permitted,
-                         Map<String, String> targets) {
-        this.catalog = catalog;
+    private ToolRegistry(Map<String, Tool> tools, Map<String, String> targets, Predicate<Tool.Invocation> permitted) {
+        this.tools = tools;
+        this.targets = Map.copyOf(targets);
         this.permitted = permitted;
-        this.targets = targets;
     }
 
-    /** Narrow dispatch by target or current scope. This check must not prompt the user. */
-    public ToolRegistry guarding(Predicate<Tool.Invocation> check) {
-        return new ToolRegistry(catalog, permitted.and(check), targets);
+    /** Pin the targets once. Recheck the current business scope on both sides of approval. */
+    public ToolRegistry forTurn(Map<String, String> targets, Predicate<Tool.Invocation> check) {
+        return new ToolRegistry(tools, targets, permitted.and(check));
     }
 
-    /** Bind host-only targets for one decision and check their current scope before other host policies. */
-    public ToolRegistry forTurn(Map<String, String> targets, Predicate<Tool.Invocation> inScope) {
-        return new ToolRegistry(catalog, inScope.and(permitted), Map.copyOf(targets));
+    public Set<String> names() { return tools.keySet(); }
+
+    public List<Tool.Spec> visible(Role role) {
+        return tools.values().stream().map(Tool::spec).filter(t -> role.allowedTools().contains(t.name())).toList();
     }
 
-    public List<Tool.Spec> visible(AgentProfile profile) {
-        return catalog.visible(profile).stream().map(Tool::spec).toList();
-    }
-
-    public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
+    public Observation invoke(Role role, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled) {
-        return invoke(profile, turn, version, call, cancelled, new Tool.Attempt());
+        return invoke(role, turn, version, call, cancelled, new Tool.Attempt());
     }
 
-    public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
+    public Observation invoke(Role role, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled, Tool.Attempt attempt) {
-        return invoke(profile, turn, version, call, cancelled, attempt, ignored -> {});
+        return invoke(role, turn, version, call, cancelled, attempt, ignored -> {});
     }
 
     /** Recheck the originating version after host authorization, before the handler can run. */
-    public Observation invoke(AgentProfile profile, int turn, long version, Tool.Call call,
+    public Observation invoke(Role role, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled, Tool.Attempt attempt, LongConsumer checkVersion) {
         Objects.requireNonNull(attempt);
         Objects.requireNonNull(checkVersion);
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
-        Tool tool = catalog.resolve(call.name(), profile).orElse(null);
-        if (tool == null) {
+        Tool tool = tools.get(call.name());
+        if (tool == null || !role.allowedTools().contains(call.name())) {
             return denied(turn, version, call);
         }
         if (!tool.spec().parameters().keySet().equals(call.arguments().keySet())) {
             return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names");
         }
-        var invocation = new Tool.Invocation(profile.role(), call, cancelled, Optional.ofNullable(targets.get(call.name())));
+        var invocation = new Tool.Invocation(role, call, cancelled, Optional.ofNullable(targets.get(call.name())));
         if (!permitted.test(invocation)) return denied(turn, version, call);
         checkCancellation(cancelled);
         try {
@@ -91,7 +88,7 @@ public final class ToolRegistry {
         }
         checkCancellation(cancelled);
         // Approval may have waited for a user. Refresh the grant without asking twice.
-        if (catalog.resolve(call.name(), profile).isEmpty() || !permitted.test(invocation)) {
+        if (!permitted.test(invocation)) {
             return denied(turn, version, call);
         }
         checkCancellation(cancelled);

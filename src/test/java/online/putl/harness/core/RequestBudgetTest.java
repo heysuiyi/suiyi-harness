@@ -1,12 +1,11 @@
 package online.putl.harness.core;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.tool.Tool;
@@ -24,13 +23,13 @@ import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RequestBudgetTest {
-    private final Workspace space = new Workspace("check", "rules", Map.of());
-    private final Role role = new Role("processor", "inspect", Set.of("result"), Set.of("result"));
+    private final ArtifactStore space = new ArtifactStore(Map.of());
+    private final Role role = new Role("processor", "inspect", Set.of("read"), Set.of("result"), Set.of("result"));
 
     private AgentLoop loop(int blocks, ModelClient client) {
         var read = new Tool(new Tool.Spec("read", "read", Map.of()), i -> true, i -> "private output");
-        return new AgentRuntime(space, new ContextAssembler(blocks, b -> 1, List.of()))
-                .agent(new AgentProfile(role, Set.of("read")), Environment.empty(), new ToolRegistry(List.of(read)), client);
+        return new LoopFixture(space, new ContextAssembler(blocks, b -> 1, List.of()))
+                .loop(role, Environment.empty(), new ToolRegistry(List.of(read)), client);
     }
 
     @Test void countsProtocolInputsOnceAndKeepsOnlyPreviouslyAttemptedRequests() {
@@ -39,7 +38,7 @@ class RequestBudgetTest {
         var result = loop(20, request -> {
             assertEquals(1, request.turn());
             return new Decision.Use(new Tool.Call("id", "read", Map.of()));
-        }).withRequestBudget(10, 3, request -> {
+        }).withRequestBudget(8, 3, request -> {
             estimates.incrementAndGet();
             // One unit for the envelope. Use the native projections exactly once.
             return 1L + request.messages().size() + request.tools().size() + request.observations().size();
@@ -48,7 +47,7 @@ class RequestBudgetTest {
         assertEquals(2, estimates.get());
         assertEquals("private output", result.observations().get(0).text());
         assertEquals(1, result.trace().size());
-        assertEquals(6, result.trace().get(0).cost());
+        assertEquals(4, result.trace().get(0).cost());
         assertEquals(1, assertInstanceOf(RunEvent.Finished.class, events.get(2)).modelCalls());
     }
 
@@ -67,7 +66,7 @@ class RequestBudgetTest {
     }
 
     @Test void fixedBlockOverflowAndDeniedRequestsBypassEstimation() {
-        assertEquals(CONTEXT_LIMIT, loop(5, r -> fail()).withRequestBudget(10, 0, r -> fail())
+        assertEquals(CONTEXT_LIMIT, loop(3, r -> fail()).withRequestBudget(10, 0, r -> fail())
                 .run("inspect", 1).status());
         assertEquals(DENIED, loop(20, r -> fail()).withRequestBudget(10, 0, r -> fail())
                 .authorizingRequests(r -> false).run("inspect", 1).status());
@@ -83,8 +82,7 @@ class RequestBudgetTest {
         assertEquals(CANCELLED, cancelled.status());
         assertTrue(cancelled.trace().isEmpty());
         var conflict = agent.withRequestBudget(10, 0, r -> {
-            new AgentRuntime(space, new ContextAssembler(5, b -> 1, List.of()))
-                    .run(role, "update", c -> Map.of("result", "v2"));
+            space.commit(0, role, Map.of("result", "v2"));
             return 1;
         }).run("inspect", 1);
         assertEquals(CONFLICT, conflict.status());

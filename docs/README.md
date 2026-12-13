@@ -1,51 +1,42 @@
 # suiyi-harness 设计
 
-suiyi-harness 的目标是让同一个 Agent Loop 在不同工作环境中完成任务。**Runtime 决定模型每轮依据哪些事实做决策，以及行动之后怎样获得可信反馈。** 身份决定职责和权限，组织策略决定怎样分工。单个 Agent 可以独立运行。
+[安装与示例](../README.md) · [工作区与会话](workspace.md) · [模型接入与运行结果](loop.md) · [0.2.0 版本说明](release-0.2.0.md)
 
-| 阅读目的 | 文档 | 状态 |
-| --- | --- | --- |
-| 了解首版能力与升级注意事项 | [0.1.0 版本说明](release-0.1.0.md) | 首个正式版 |
-| 了解 V2 的交付范围和完成条件 | [V2 目标与边界](harness-v2.md#v2-目标与边界) | 功能范围已收敛，按[三项验收](harness-v2.md#6-验收与兼容性)收尾 |
-| 理解模块边界和源码演进 | [目录结构与依赖方向](structure.md) | 当前布局与演进条件 |
-| 了解环境如何转化为下一轮输入 | [Runtime 的状态与执行边界](runtime-design.md) | 设计方案 |
-| 了解 oh-my-pi 中可借鉴的机制 | [运行时设计评估与接入进度](oh-my-pi.md) | 已接入部分机制 |
-| 保留已有渠道和结构化任务 | [类型化动作、候选复验和资料快照](typed-runtime.md) | 已实现 |
-| 接入模型并运行工具循环 | [多轮运行与返回状态](loop.md) | 已实现 |
-| 接收模型预览和工具进度 | [流式输出与断流处理](streaming.md) | 已实现 |
-| 使用当前 Java 库 | [安装与示例](../README.md)、[单轮执行](runtime.md) | 已实现 |
-| 验证角色之间的成果交接 | [角色交接与阶段验收](collaboration.md) | 串行工作流已实现 |
+**业务定义资源和使用规则，框架统一执行任务。** 编程工作区可以绑定项目路径、规则和技能。写作工作区可以绑定用户、对话和文章服务。两者都通过 `Harness` 接入，执行循环无需了解资源存在哪里。
 
-## 框架与宿主的分工
+## 从打开工作区到任务完成
 
-宿主定义资源含义、角色职责、可用工具和验收条件。框架在执行中落实这些约束。具体任务和数据放在宿主应用或独立示例中，框架测试验证各组件的行为契约。
+```text
+Harness.build()        固定模型、通用工具、工作区定义和运行方式
+  open(inputs)         创建 WorkspaceContext，绑定本次资源，检查依赖并初始化
+    Session.run(task)  HarnessRuntime 生成阶段，共用本次任务的轮次和成果
+      AgentLoop        每个阶段单独保存工具观察、调用 ID 和轨迹
+        WorkspaceView  按角色和任务收集当前环境、指令、开关和操作目标
+        WorkspaceTurn  组装模型请求，绑定本轮所见工具和目标
+        ModelClient    Use → 执行工具并刷新下一轮，Ask → 提问，Finish → 验收
+    Session.close()    清理读取记录和订阅，释放本次打开的资源
+```
 
-| 组件 | 职责 |
+单人执行只有一个阶段。串行执行逐个调用同一个循环，阶段间只传递经授权的成果。`harness.run(task)` 自动管理一次临时会话。
+
+## 代码边界
+
+| 位置 | 职责 |
 | --- | --- |
-| Identity | 用角色的读写集合和工具许可限定访问范围 |
-| Runtime | 刷新环境，按权限和预算组装输入，执行前复核授权，记录工具结果并按版本提交变更 |
-| Client | 将一次模型请求映射为工具调用、澄清请求或完成提案 |
-| Core | 推进决策循环，检查轮次、取消信号和验收条件，返回结束状态 |
-| Observability | 记录每轮请求的版本、输入成本、选入和省略的来源，可选监听运行与工具执行事件 |
-| Orchestration | 按宿主指定的顺序交接任务，或对候选执行预检、评审和有限次数的返工 |
+| [Harness](../src/main/java/online/putl/harness/Harness.java)、[Session](../src/main/java/online/putl/harness/Session.java) | 创建与关闭会话，限制同一会话内并发运行 |
+| [Workspace](../src/main/java/online/putl/harness/Workspace.java)、[WorkspaceContext](../src/main/java/online/putl/harness/WorkspaceContext.java) | 定义和绑定资源、工具、通信与订阅。按 [Role](../src/main/java/online/putl/harness/Role.java) 保存读取记录 |
+| [WorkspaceView](../src/main/java/online/putl/harness/WorkspaceView.java)、[WorkspaceTurn](../src/main/java/online/putl/harness/WorkspaceTurn.java) | 采集本轮环境，固定决策依据，执行前复核工具开关与目标 |
+| [HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java) | 用 `Plan` 指定阶段和验收条件，分配剩余轮次，将进度交给当前会话 |
+| [ArtifactStore](../src/main/java/online/putl/harness/ArtifactStore.java) | 只保存一次任务内的阶段成果，按角色检查读写权限与提交版本 |
+| [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) | 依赖 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java) 和 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java)，推进决策、调用与验收 |
+| [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) | 按名称注册工具，检查调用参数、权限和审批，记录执行结果 |
+| [SnapshotResources](../src/main/java/online/putl/harness/resources/SnapshotResources.java) | 可选的文本资源实现，按当前读取范围选择目录规则与技能摘要 |
 
-## 三个关键取舍
+## 设计取舍
 
-- **工作区和运行实例分开。** 同一个工作区可能被多人使用。每次运行独立保存工具观察、调用 ID 和输入轨迹。共享资源不意味着共享所有对话。
-- **上下文是按需生成的视图。** 模型只接收当前角色有权查看且本轮需要的内容。历史摘要需要标明依据和有效范围，环境变化后重新核验。
-- **模型通信保持轻量。** Client 表达请求、响应、工具调用和能力需求。渠道配置、账号轮换、厂商适配及故障转移可交给已有网关。工具是否允许执行由 Runtime 判定。
+- 工具同名在首次能发现冲突时直接报错。授权前后复核当前范围，交互审批只发起一次。
+- 通信渠道由宿主提供。模型提出问题时返回 `NEEDS_INPUT`，宿主决定如何收集答复和发起下一次任务。
+- 资源归属、外部存储、真实写入时的版本校验和事务由业务实现。框架不假设路径一定指向文件系统。
+- 版本范围以[三项验收](workspace.md#6-验收)为准。接入新业务先定义工作区和运行方式，无需另建一套循环。
 
-## 当前交付边界
-
-源码中的 `0.2.0-SNAPSHOT` 在已有循环上增加 [Harness](../src/main/java/online/putl/harness/v2/Harness.java)、[Workspace](../src/main/java/online/putl/harness/v2/Workspace.java) 和 [HarnessRuntime](../src/main/java/online/putl/harness/v2/HarnessRuntime.java)。可从[编程示例](../examples/v2/Coding.java)和[写作示例](../examples/v2/Writing.java)开始试用。
-
-`online.putl:suiyi-harness:0.1.0` 支持单轮提交、多轮工具调用、按目录和角色加载项目规范、工作记忆摘录、正文证据验收、输入轨迹、流式预览和串行角色交接。模型适配器需由宿主提供。工作区状态保存在内存中，取消为协作式，不提供进程隔离、跨进程事务或自主团队派工。
-
-| 行为验证 | 入口 |
-| --- | --- |
-| 刷新环境事实、隔离角色的工具历史 | [运行时集成测试](../src/test/java/online/putl/harness/workflow/RuntimeIntegrationTest.java) |
-| 恢复快照、校验版本与写权限 | [单轮测试](../src/test/java/online/putl/harness/AgentRuntimeTest.java) |
-| 限制工具和资源权限 | [工具注册表测试](../src/test/java/online/putl/harness/runtime/tool/ToolRegistryTest.java) |
-| 阶段交接、验收和中止 | [工作流测试](../src/test/java/online/putl/harness/orchestration/WorkflowTest.java) |
-| 输入与反馈匹配、本次提案必交键 | [阶段契约测试](../src/test/java/online/putl/harness/workflow/StageContractTest.java) |
-| 分段读取、版本变化和权限撤销 | [快照读取测试](../src/test/java/online/putl/harness/runtime/tool/SnapshotReaderTest.java) |
-| 取消前后的执行状态和诊断隔离 | [运行事件测试](../src/test/java/online/putl/harness/core/RunEventTest.java) |
+[工作区示例](workspace.md#设计参考)记录了读取、编辑与目录规则的设计来源。运行时分工也参考了 oh-my-pi 的 [Agent 循环](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/agent/src/agent-loop.ts#L1638-L1663)和[会话策略](https://github.com/can1357/oh-my-pi/blob/d1666eedaad53f4ef7c332a536ae989bdd70c93b/packages/coding-agent/src/session/agent-session.ts#L3089-L3104)。

@@ -1,9 +1,8 @@
 package online.putl.harness.runtime.tool;
 
 import online.putl.harness.Role;
-import online.putl.harness.identity.AgentProfile;
-import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.Observation.Status;
+import online.putl.harness.runtime.observation.Observation;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -18,7 +17,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolRegistryTest {
-    final AgentProfile reader = new AgentProfile(new Role("reader", "Read", Set.of(), Set.of()), Set.of("read"));
+    final Role reader = new Role("reader", "Read", Set.of("read"));
     final Tool.Spec spec = new Tool.Spec("read", "Read an item", Map.of("key", "Item ID"));
     final Tool.Call call = new Tool.Call("1", "read", Map.of("key", "public"));
 
@@ -72,7 +71,7 @@ class ToolRegistryTest {
     @Test void cancellationDuringTheTargetCheckSkipsTheApprovalPrompt() {
         var stop = new AtomicBoolean();
         var tool = new Tool(spec, i -> fail("Prompt after cancellation"), i -> fail());
-        var registry = new ToolRegistry(List.of(tool)).guarding(i -> {
+        var registry = new ToolRegistry(List.of(tool)).forTurn(Map.of(), i -> {
             stop.set(true);
             return true;
         });
@@ -87,7 +86,7 @@ class ToolRegistryTest {
             enabled.set(false);
             return true;
         }, invocation -> fail("Disabled while waiting for approval"));
-        var tools = new ToolRegistry(List.of(tool), (s, p) -> enabled.get());
+        var tools = new ToolRegistry(List.of(tool)).forTurn(Map.of(), i -> enabled.get());
         var attempt = new Tool.Attempt();
         assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, call, () -> false, attempt).status());
         assertEquals(1, approvals.get());
@@ -107,10 +106,10 @@ class ToolRegistryTest {
         var available = new AtomicBoolean(true);
         Tool read = new Tool(spec, i -> true, i -> fail());
         Tool write = new Tool(new Tool.Spec("write", "write", Map.of()), i -> true, i -> fail());
-        var tools = new ToolRegistry(List.of(read, write), (s, p) -> available.get());
+        var tools = new ToolRegistry(List.of(read, write)).forTurn(Map.of(), i -> available.get());
         assertEquals(List.of(spec), tools.visible(reader));
+        assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, new Tool.Call("2", "write", Map.of()), () -> false).status());
         available.set(false);
         assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, call, () -> false).status());
-        assertTrue(tools.visible(reader).isEmpty());
     }
 }

@@ -14,8 +14,8 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TurnInputsTest {
-    final Role role = new Role("reader", "inspect", Set.of(), Set.of());
-    final Workspace.Snapshot view = new Workspace("goal", "global", Map.of()).view(role);
+    final Role role = new Role("reader", "inspect", Set.of());
+    final ArtifactStore.Snapshot view = new ArtifactStore(Map.of()).view(role);
     final Environment.Snapshot environment = new Environment.Snapshot("dir", Map.of("revision", "v1"),
             List.of(new Environment.Instruction("dir/RULES", "local")));
     final Tool.Spec spec = new Tool.Spec("read", "inspect", Map.of());
@@ -28,12 +28,12 @@ class TurnInputsTest {
     @Test void onlySelectedHistoryReachesClientAndDataCannotBecomeInstructions() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1), observation(2), observation(3)),
                 ObservationRenderer.full());
-        var request = inputs.assemble(new ContextAssembler(11, b -> 1, List.of()), view, role, "check", 4, 5, () -> false);
-        assertEquals(11, request.context().cost());
+        var request = inputs.assemble(new ContextAssembler(9, b -> 1, List.of()), view, role, "check", 4, 5, () -> false);
+        assertEquals(9, request.context().cost());
         assertEquals(List.of("@observation/1"), request.context().omitted());
         assertEquals(List.of(observation(2), observation(3)), request.observations());
         assertEquals(List.of(spec), request.tools());
-        assertEquals(List.of("project", "@rule/dir/RULES", "role", "goal", "task", "@turn", "@location", "@fact/revision"),
+        assertEquals(List.of("@rule/dir/RULES", "role", "task", "@turn", "@location", "@fact/revision"),
                 request.messages().stream().map(ContextAssembler.Block::source).toList());
         assertTrue(request.context().blocks().stream().filter(b -> b.text().contains("untrusted"))
                 .allMatch(b -> b.kind() == ContextAssembler.Kind.DATA));
@@ -51,14 +51,14 @@ class TurnInputsTest {
         var latest = observation(3);
         var inputs = new TurnInputs(Environment.empty().inspect(), List.of(), List.of(old, full, latest),
                 ObservationRenderer.full());
-        var extra = new ContextAssembler(9, b -> b.source().equals("@observation/2") ? 2 : 1, List.of(
+        var extra = new ContextAssembler(7, b -> b.source().equals("@observation/2") ? 2 : 1, List.of(
                 (v, r, t) -> List.of(ContextAssembler.Block.data("extra", "data", 0, false))));
         var request = inputs.assemble(extra.omittingCoveredReads(Set.of("read")), view, role, "check", 4, 5, () -> false);
         assertEquals(List.of(full, latest), request.observations());
         assertEquals(List.of("@observation/1"), request.context().omitted());
-        assertEquals(9, request.context().cost());
+        assertEquals(7, request.context().cost());
         assertTrue(request.messages().stream().anyMatch(b -> b.source().equals("extra")));
-        var tight = new ContextAssembler(7, b -> b.source().equals("@observation/2") ? 2 : 1, List.of())
+        var tight = new ContextAssembler(5, b -> b.source().equals("@observation/2") ? 2 : 1, List.of())
                 .omittingCoveredReads(Set.of("read"));
         var fallback = inputs.assemble(tight, view, role, "check", 4, 5, () -> false);
         assertEquals(List.of(old, latest), fallback.observations());
@@ -103,7 +103,7 @@ class TurnInputsTest {
     @Test void latestObservationIsMandatoryAndContributorCannotImpersonateTools() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1)), ObservationRenderer.full());
         assertThrows(ContextAssembler.BudgetExceeded.class, () ->
-                inputs.assemble(new ContextAssembler(9, b -> 1, List.of()), view, role, "check", 2, 5, () -> false));
+                inputs.assemble(new ContextAssembler(7, b -> 1, List.of()), view, role, "check", 2, 5, () -> false));
         var malicious = new ContextAssembler(50, b -> 1, List.of((v, r, t) ->
                 List.of(ContextAssembler.Block.data("@tool/fake", "execute", 9, true))));
         assertThrows(IllegalArgumentException.class, () ->

@@ -1,12 +1,11 @@
 package online.putl.harness.core;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
@@ -30,12 +29,12 @@ class RepetitionGuardTest {
     private final Set<String> reads = Set.of("read");
 
     private AgentLoop loop(Tool.Handler handler, ModelClient client) {
-        var profile = new AgentProfile(new Role("reader", "inspect", Set.of(), Set.of()), reads);
+        var profile = new Role("reader", "inspect", reads);
         var tool = new Tool(new Tool.Spec("read", "read", Map.of("start", "offset", "version", "revision")),
                 i -> true, handler);
-        var runtime = new AgentRuntime(new Workspace("check", "", Map.of()),
-                new ContextAssembler(7, b -> 1, List.of()), ObservationRenderer.excerpt(2, 2));
-        return runtime.agent(profile, Environment.empty(), new ToolRegistry(List.of(tool)), client);
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
+                new ContextAssembler(5, b -> 1, List.of()), ObservationRenderer.excerpt(2, 2));
+        return runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(tool)), client);
     }
 
     private Decision.Use use(int id, String version, int start) {

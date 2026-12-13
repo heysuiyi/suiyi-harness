@@ -1,12 +1,11 @@
 package online.putl.harness.runtime.tool;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunResult;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
@@ -25,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SnapshotReaderTest {
-    final AgentProfile profile = new AgentProfile(new Role("reader", "Inspect", Set.of(), Set.of()), Set.of("read"));
+    final Role profile = new Role("reader", "Inspect", Set.of("read"));
 
     private Tool.Call call(String version, int start) {
         return new Tool.Call("page-" + start, "read", Map.of(
@@ -37,9 +36,9 @@ class SnapshotReaderTest {
         var snapshot = new TextSnapshot(Map.of("input", content, "HIDDEN", "private"), List.of("HIDDEN"));
         var tool = SnapshotReader.tool("read", () -> snapshot,
                 i -> i.call().arguments().get("path").equals("input"), 8);
-        var runtime = new AgentRuntime(new Workspace("Check", "", Map.of()),
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
                 new ContextAssembler(1024, b -> b.text().length(), List.of()));
-        var result = runtime.agent(profile, Environment.empty(), new ToolRegistry(List.of(tool)), request -> {
+        var result = runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(tool)), request -> {
             if (request.turn() == 1) return new Decision.Use(call("", 0));
             var latest = request.observations().get(request.observations().size() - 1);
             assertEquals(Observation.Status.SUCCESS, latest.status());
@@ -68,8 +67,8 @@ class SnapshotReaderTest {
         var snapshot = new TextSnapshot(Map.of("input", "abcdefgh"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 4);
         var assembler = new ContextAssembler(20, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
-        var runtime = new AgentRuntime(new Workspace("Inspect", "", Map.of()), assembler);
-        var result = runtime.agent(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()), assembler);
+        var result = runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
             if (request.turn() < 3) {
                 return new Decision.Use(new Tool.Call("page-" + request.turn(), "read", call("", 0).arguments()));
             }
@@ -86,9 +85,9 @@ class SnapshotReaderTest {
     @Test void shortPreviewShowsOnlyThePartOfTheBodyThatSurvivedTheHeader() {
         var snapshot = new TextSnapshot(Map.of("input", "012345678🌍"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 16);
-        var runtime = new AgentRuntime(new Workspace("Inspect", "", Map.of()),
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
                 new ContextAssembler(10, b -> 1, List.of()), ObservationRenderer.excerpt(4, 2));
-        var result = runtime.agent(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
+        var result = runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
             if (request.turn() == 1) return new Decision.Use(call("", 0));
             var preview = request.observations().get(0);
             assertEquals(1, preview.evidence().size());
@@ -133,10 +132,10 @@ class SnapshotReaderTest {
         var granted = new AtomicBoolean(true);
         var snapshot = new TextSnapshot(Map.of("input", "private"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> granted.get(), 16);
-        var tools = new ToolRegistry(List.of(reader), (s, p) -> granted.get());
-        var runtime = new AgentRuntime(new Workspace("Inspect", "", Map.of()),
+        var tools = new ToolRegistry(List.of(reader));
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
                 new ContextAssembler(20, b -> 1, List.of()));
-        var loop = runtime.agent(profile, Environment.empty(), tools, request -> {
+        var loop = runtime.loop(profile, Environment.empty(), tools, request -> {
             assertEquals(1, request.turn(), "Revoked output must not reach the client");
             return new Decision.Use(call("", 0));
         }).observing(event -> {

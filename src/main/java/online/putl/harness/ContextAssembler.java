@@ -33,7 +33,7 @@ public final class ContextAssembler {
 
     @FunctionalInterface
     public interface Contributor {
-        List<Block> contribute(Workspace.Snapshot visible, Role role, String task);
+        List<Block> contribute(ArtifactStore.Snapshot visible, Role role, String task);
     }
 
     private final int budget;
@@ -96,25 +96,19 @@ public final class ContextAssembler {
         }
     }
 
-    Context assemble(Workspace.Snapshot view, Role role, String task) {
-        return assemble(view, role, task, List.of(), List.of(), block -> true);
-    }
-
-    Context assemble(Workspace.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs,
+    Context assemble(ArtifactStore.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs,
                      Predicate<Block> selectIfFits) {
         if (task.isBlank()) throw new IllegalArgumentException("Empty task");
-        var candidates = new ArrayList<Block>();
-        candidates.add(new Block(Kind.INSTRUCTION, "project", view.rules(), 0, true));
-        candidates.addAll(rules);
-        candidates.addAll(List.of(
-                new Block(Kind.INSTRUCTION, "role", role.instructions(), 0, true),
-                new Block(Kind.TASK, "goal", view.goal(), 0, true),
-                new Block(Kind.TASK, "task", task, 0, true)));
+        var candidates = new ArrayList<>(rules);
+        if (!role.instructions().isBlank()) {
+            candidates.add(new Block(Kind.INSTRUCTION, "role", role.instructions(), 0, true));
+        }
+        candidates.add(new Block(Kind.TASK, "task", task, 0, true));
         var data = new ArrayList<>(inputs);
         for (var contributor : contributors) {
             for (var block : contributor.contribute(view, role, task)) {
                 if (block.kind() != Kind.DATA) throw new IllegalArgumentException("Expected data");
-                if ((!inputs.isEmpty() || !rules.isEmpty()) && block.source().startsWith("@")) {
+                if (block.source().startsWith("@")) {
                     throw new IllegalArgumentException("Reserved runtime source: " + block.source());
                 }
                 data.add(block);

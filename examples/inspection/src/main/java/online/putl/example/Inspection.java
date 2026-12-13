@@ -1,17 +1,17 @@
 package online.putl.example;
 
-import online.putl.harness.AgentRuntime;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.Harness;
+import online.putl.harness.HarnessRuntime;
 import online.putl.harness.Role;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.RunResult;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.runtime.environment.ProjectEnvironment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,13 +26,14 @@ public final class Inspection {
     private static final Path SAMPLE = Path.of("sample");
 
     public static void main(String[] args) {
-        var workspace = new Workspace("Inspect a packing line", "Read only", Map.of());
-        var runtime = new AgentRuntime(workspace, new ContextAssembler(4096, b -> b.text().length(), List.of()));
-        var environment = new ProjectEnvironment(SAMPLE, Path.of("."), "CHECK.md", 2048);
-        var role = new Role("inspector", "Check measured times against the batch specification", Set.of(), Set.of());
-        var profile = new AgentProfile(role, Set.of("readSteps"));
-        var reader = new Tool(new Tool.Spec("readSteps", "Read step names and durations in seconds", Map.of()),
-                invocation -> invocation.role().equals(role), invocation -> readSteps());
+        var role = new Role("inspector", "Check measured times against the batch specification", Set.of("readSteps"));
+        Workspace workspace = c -> {
+            var root = c.input(Path.class);
+            var rules = new ProjectEnvironment(root, Path.of("."), "CHECK.md", 2048).inspect(role);
+            c.contribute(view -> rules.instructions().forEach(rule -> view.instruction(rule.source(), rule.text())));
+            c.tool(new Tool(new Tool.Spec("readSteps", "Read step names and durations in seconds", Map.of()),
+                    invocation -> invocation.role().equals(role), invocation -> readSteps(root)));
+        };
 
         ModelClient policy = request -> {
             if (request.turn() == 1) {
@@ -50,21 +51,27 @@ public final class Inspection {
             return new Decision.Finish("Batch duration: " + total + " seconds");
         };
 
-        // Only a measured result matching the independently supplied project rule is acceptable.
-        var result = runtime.agent(profile, environment, new ToolRegistry(List.of(reader)), policy)
-                .requiring((request, finish) -> finish.changes().isEmpty()
-                        && request.observations().stream().anyMatch(o -> o.status() == Observation.Status.SUCCESS)
-                        && request.messages().stream().filter(b -> b.kind() == ContextAssembler.Kind.INSTRUCTION)
-                                .flatMap(b -> b.text().lines()).anyMatch(finish.answer()::equals))
-                .run("Sum the step durations and verify the total", 2);
-        if (result.status() != RunResult.Status.COMPLETED) {
-            throw new IllegalStateException(result.status() + " " + result.message());
+        var harness = Harness.builder().model(policy).workspace(workspace).maxTurns(2).contextBudget(4096)
+                .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(role, task, Inspection::verified)))
+                .build();
+        try (var session = harness.open(SAMPLE)) {
+            var result = session.run("Sum the step durations and verify the total");
+            if (result.status() != RunResult.Status.COMPLETED) {
+                throw new IllegalStateException(result.status() + " " + result.message());
+            }
+            System.out.printf("%s (%d turns)%n", result.message(), result.trace().size());
         }
-        System.out.printf("%s (%d turns)%n", result.message(), result.trace().size());
     }
 
-    private static String readSteps() throws IOException {
-        Path file = SAMPLE.resolve("steps.csv");
+    private static boolean verified(ModelRequest request, Decision.Finish finish) {
+        return finish.changes().isEmpty()
+                && request.observations().stream().anyMatch(o -> o.status() == Observation.Status.SUCCESS)
+                && request.messages().stream().filter(b -> b.kind() == ContextAssembler.Kind.INSTRUCTION)
+                        .flatMap(b -> b.text().lines()).anyMatch(finish.answer()::equals);
+    }
+
+    private static String readSteps(Path root) throws IOException {
+        Path file = root.resolve("steps.csv");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing sample data");
         return Files.readString(file);
     }

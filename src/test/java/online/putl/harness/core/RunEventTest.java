@@ -1,12 +1,11 @@
 package online.putl.harness.core;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
@@ -30,15 +29,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RunEventTest {
     final List<RunEvent> events = new ArrayList<>();
-    final Workspace space = new Workspace("private goal", "rules", Map.of());
-    final AgentProfile profile = new AgentProfile(new Role("role", "update", Set.of("result"),
-            Set.of("result")), Set.of("privateTool"));
+    final ArtifactStore space = new ArtifactStore(Map.of());
+    final Role profile = new Role("role", "update", Set.of("privateTool"), Set.of("result"), Set.of("result"));
     final Decision.Use use = new Decision.Use(new Tool.Call("private-id", "privateTool", Map.of("key", "private")));
 
     AgentLoop agent(Predicate<Tool.Invocation> authorize, Tool.Handler handler, ModelClient model) {
         var tool = new Tool(new Tool.Spec("privateTool", "Inspect", Map.of("key", "Target")), authorize, handler);
-        return new AgentRuntime(space, new ContextAssembler(1024, b -> b.text().length(), List.of()))
-                .agent(profile, Environment.empty(), new ToolRegistry(List.of(tool)), model);
+        return new LoopFixture(space, new ContextAssembler(1024, b -> b.text().length(), List.of()))
+                .loop(profile, Environment.empty(), new ToolRegistry(List.of(tool)), model);
     }
 
     RunEvent.ToolFinished attempt(RunResult result) {
@@ -83,8 +81,7 @@ class RunEventTest {
     @Test void workspaceChangeDuringAuthorizationStopsTheDispatchBeforeTheHandler() {
         var calls = new AtomicInteger();
         var result = agent(i -> {
-            var writer = new AgentRuntime(space, new ContextAssembler(10, b -> 1, List.of()));
-            writer.run(profile.role(), "update", ctx -> Map.of("result", "new"));
+            space.commit(0, profile, Map.of("result", "new"));
             return true;
         }, i -> Integer.toString(calls.incrementAndGet()), r -> use).observing(events::add).run("inspect", 2);
 

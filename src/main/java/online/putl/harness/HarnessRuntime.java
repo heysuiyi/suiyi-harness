@@ -1,0 +1,80 @@
+package online.putl.harness;
+
+import online.putl.harness.client.Decision;
+import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.ModelRequest;
+import online.putl.harness.core.AgentLoop;
+import online.putl.harness.core.RunResult;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.function.BiPredicate;
+
+import static online.putl.harness.core.RunResult.Status.*;
+
+/** A run uses one turn budget and passes only explicitly published artifacts between stages. */
+public final class HarnessRuntime {
+    @FunctionalInterface
+    public interface Plan {
+        List<Stage> stages(String task, Set<String> registeredTools);
+    }
+
+    public record Stage(Role role, String task, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
+        public Stage {
+            Objects.requireNonNull(role);
+            Objects.requireNonNull(acceptance);
+            if (task.isBlank()) throw new IllegalArgumentException("Empty stage task");
+        }
+
+        public Stage(Role role, String task) {
+            this(role, task, (request, finish) -> true);
+        }
+    }
+
+    private final ModelClient model;
+    private final Plan plan;
+    private final int maxTurns;
+
+    HarnessRuntime(ModelClient model, Plan plan, int maxTurns) {
+        this.model = model;
+        this.plan = plan;
+        this.maxTurns = maxTurns;
+    }
+
+    public static Plan single() {
+        return (task, tools) -> List.of(new Stage(new Role("assistant", "", tools), task));
+    }
+
+    public static Plan sequence(Role... roles) {
+        var order = List.of(roles);
+        if (order.isEmpty()) throw new IllegalArgumentException("Missing roles");
+        return (task, tools) -> order.stream().map(role -> new Stage(role, task)).toList();
+    }
+
+    RunResult run(WorkspaceContext workspace, String task) {
+        var stages = List.copyOf(plan.stages(task, workspace.toolNames())).iterator();
+        if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
+        var channel = workspace.communication();
+        var artifacts = new ArtifactStore(Map.of());
+        int remaining = maxTurns;
+        while (true) {
+            // Do not expose a previous stage's private result when the next stage cannot start.
+            if (remaining == 0) {
+                return new RunResult(TURN_LIMIT, "Turn limit reached", OptionalLong.empty(), List.of(), List.of());
+            }
+            var stage = stages.next();
+            var role = stage.role();
+            var loop = new AgentLoop(() -> workspace.turn(role, stage.task(), artifacts), model)
+                    .authorizingRequests(workspace::canSend)
+                    .requiring(stage.acceptance());
+            var result = channel == Communication.NONE
+                    ? loop.run(stage.task(), remaining)
+                    : loop.runStreaming(stage.task(), remaining, channel::cancelled, delta -> channel.progress(role, delta));
+            if (result.status() != COMPLETED || !stages.hasNext()) return result;
+            remaining -= result.trace().size();
+        }
+    }
+}

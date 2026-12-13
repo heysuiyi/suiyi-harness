@@ -1,50 +1,82 @@
 package online.putl.harness;
 
-import java.util.ConcurrentModificationException;
-import java.util.HashMap;
-import java.util.Map;
+import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ToolRegistry;
 
-/** One shared goal, with atomic, versioned commits per workspace. */
-public final class Workspace {
-    public record Snapshot(long version, String goal, String rules, Map<String, String> artifacts) {
-        public Snapshot {
-            if (version < 0 || goal.isBlank() || rules == null) throw new IllegalArgumentException("Invalid snapshot");
-            artifacts = Map.copyOf(artifacts);
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/** Reusable declarations. A fresh context is supplied for every open, before the first task. */
+@FunctionalInterface
+public interface Workspace {
+    void prepare(WorkspaceContext context);
+
+    /** Tools known without opening the workspace. Register scope-dependent tools in prepare. */
+    default List<Tool> tools() { return List.of(); }
+
+    static Builder builder() { return new Builder(); }
+
+    /** Reusable declaration. Allocate mutable resource state inside the initializer on each open. */
+    record Resource(String name, Consumer<WorkspaceContext> initialize, List<Class<?>> requires) {
+        public Resource {
+            if (name.isBlank()) throw new IllegalArgumentException("Empty resource name");
+            Objects.requireNonNull(initialize);
+            requires = List.copyOf(requires);
+        }
+
+        public Resource(String name, Consumer<WorkspaceContext> initialize, Class<?>... requires) {
+            this(name, initialize, List.of(requires));
         }
     }
 
-    private Snapshot state;
+    final class Builder {
+        private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final List<Consumer<WorkspaceContext>> declarations = new ArrayList<>();
 
-    public Workspace(String goal, String rules, Map<String, String> initial) {
-        this(new Snapshot(0, goal, rules, initial));
-    }
+        public Builder tool(Tool tool) {
+            ToolRegistry.register(tools, tool);
+            return this;
+        }
 
-    public Workspace(Snapshot saved) {
-        state = java.util.Objects.requireNonNull(saved);
-    }
+        /** Bind a capability per open. Shared services can be returned directly by the factory. */
+        public <T> Builder resource(Class<T> type, Function<WorkspaceContext, ? extends T> factory) {
+            Objects.requireNonNull(type);
+            Objects.requireNonNull(factory);
+            declarations.add(context -> context.resource(type, factory.apply(context)));
+            return this;
+        }
 
-    /** Full snapshot for the trusted host, including private artifacts. */
-    public synchronized Snapshot snapshot() {
-        return state;
-    }
+        /** Initialize only after every required capability has been registered and checked. */
+        public Builder resource(String name, Consumer<WorkspaceContext> initialize, Class<?>... requires) {
+            return resource(new Resource(name, initialize, requires));
+        }
 
-    synchronized Snapshot view(Role role) {
-        var visible = new HashMap<>(state.artifacts());
-        visible.keySet().retainAll(role.readable());
-        return new Snapshot(state.version(), state.goal(), state.rules(), visible);
-    }
+        public Builder resource(Resource resource) {
+            Objects.requireNonNull(resource);
+            declarations.add(context -> context.resource(resource));
+            return this;
+        }
 
-    synchronized void checkVersion(long expected) {
-        if (state.version() != expected) throw new ConcurrentModificationException("Refresh context before retrying");
-    }
+        public Builder communication(Function<WorkspaceContext, Communication> factory) {
+            Objects.requireNonNull(factory);
+            declarations.add(context -> context.communication(factory.apply(context)));
+            return this;
+        }
 
-    synchronized long commit(long expected, Role role, Map<String, String> changes) {
-        checkVersion(expected);
-        if (!role.writable().containsAll(changes.keySet())) throw new SecurityException("Artifact write denied");
-        if (changes.isEmpty()) return expected;
-        var next = new HashMap<>(state.artifacts());
-        next.putAll(changes);
-        state = new Snapshot(Math.incrementExact(expected), state.goal(), state.rules(), next);
-        return state.version();
+        public Workspace build() {
+            var registered = List.copyOf(tools.values());
+            var steps = List.copyOf(declarations);
+            return new Workspace() {
+                @Override public List<Tool> tools() { return registered; }
+                @Override public void prepare(WorkspaceContext context) {
+                    steps.forEach(step -> step.accept(context));
+                }
+            };
+        }
     }
 }

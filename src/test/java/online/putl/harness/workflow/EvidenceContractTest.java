@@ -1,13 +1,12 @@
 package online.putl.harness.workflow;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.CompletionChecks;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.tool.SnapshotReader;
@@ -25,7 +24,7 @@ import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceContractTest {
-    private final Workspace space = new Workspace("check", "", Map.of());
+    private final ArtifactStore space = new ArtifactStore(Map.of());
     private final String input = "a".repeat(250) + "error" + "b".repeat(800);
     private final AtomicReference<TextSnapshot> current =
             new AtomicReference<>(new TextSnapshot(Map.of("input", input), List.of()));
@@ -37,13 +36,12 @@ class EvidenceContractTest {
     }
 
     private AgentLoop agent(boolean fetchMiddle, boolean changeVersion) {
-        var profile = new AgentProfile(new Role("processor", "check", Set.of("input", "result"), Set.of("result")),
-                Set.of("read"));
+        var profile = new Role("processor", "check", Set.of("read"), Set.of("input", "result"), Set.of("result"));
         var tools = new ToolRegistry(List.of(SnapshotReader.tool("read", current::get,
                 i -> i.role().readable().contains(i.call().arguments().get("path")), 512)));
-        var runtime = new AgentRuntime(space, new ContextAssembler(2000, b -> b.text().length(), List.of()),
+        var runtime = new LoopFixture(space, new ContextAssembler(2000, b -> b.text().length(), List.of()),
                 ObservationRenderer.excerpt(320, 100));
-        return runtime.agent(profile, Environment.empty(), tools, request -> {
+        return runtime.loop(profile, Environment.empty(), tools, request -> {
             if (request.turn() == 1) return read(0, "");
             if (request.turn() == 2) {
                 var preview = request.observations().get(0);

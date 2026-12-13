@@ -1,13 +1,12 @@
 package online.putl.harness.core;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.StreamingModelClient;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
@@ -35,11 +34,11 @@ class StreamingToolTest {
     private final Decision.Use use = new Decision.Use(new Tool.Call("id", "read", Map.of()));
 
     private AgentLoop agent(boolean allowed, Tool.StreamingHandler handler, ModelClient client) {
-        var runtime = new AgentRuntime(new Workspace("check", "", Map.of()),
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
                 new ContextAssembler(12, b -> 1, List.of()));
-        var role = new Role("reader", "inspect", Set.of(), Set.of());
+        var role = new Role("reader", "inspect", Set.of("read"));
         var tool = new Tool(new Tool.Spec("read", "check", Map.of()), i -> allowed, handler);
-        return runtime.agent(new AgentProfile(role, Set.of("read")), Environment.empty(),
+        return runtime.loop(role, Environment.empty(),
                 new ToolRegistry(List.of(tool)), client);
     }
 

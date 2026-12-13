@@ -1,13 +1,12 @@
 package online.putl.harness.core;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.StreamingModelClient;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.tool.Tool;
@@ -28,9 +27,9 @@ import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StreamingModelTest {
-    private final Workspace space = new Workspace("check", "rules", Map.of());
-    private final AgentRuntime runtime = new AgentRuntime(space, new ContextAssembler(20, b -> 1, List.of()));
-    private final Role role = new Role("processor", "check", Set.of("result"), Set.of("result"));
+    private final ArtifactStore space = new ArtifactStore(Map.of());
+    private final LoopFixture runtime = new LoopFixture(space, new ContextAssembler(20, b -> 1, List.of()));
+    private final Role role = new Role("processor", "check", Set.of("read"), Set.of("result"), Set.of("result"));
     private final AtomicInteger calls = new AtomicInteger();
     private final List<RunEvent> events = new ArrayList<>();
     private final List<StreamDelta> deltas = new ArrayList<>();
@@ -42,7 +41,7 @@ class StreamingModelTest {
             calls.incrementAndGet();
             return "value";
         });
-        return runtime.agent(new AgentProfile(role, Set.of("read")), Environment.empty(),
+        return runtime.loop(role, Environment.empty(),
                 new ToolRegistry(List.of(read)), client).observing(events::add);
     }
 
@@ -164,7 +163,7 @@ class StreamingModelTest {
         assertEquals(REJECTED, rejected.status());
         assertEquals(0, space.snapshot().version());
         var conflict = loop.runStreaming("check", 1, d ->
-                runtime.run(role, "replace", c -> Map.of("result", "other")));
+                space.commit(0, role, Map.of("result", "other")));
         assertEquals(CONFLICT, conflict.status());
         assertEquals("other", space.snapshot().artifacts().get("result"));
     }

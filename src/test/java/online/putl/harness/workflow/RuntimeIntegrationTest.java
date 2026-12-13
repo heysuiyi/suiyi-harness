@@ -1,12 +1,11 @@
 package online.putl.harness.workflow;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunResult;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -28,18 +27,17 @@ class RuntimeIntegrationTest {
 
     @Test
     void nextRoleSeesPublishedResultWithoutPrivateDataOrToolHistory() {
-        var space = new Workspace("Update result", "Respect resource permissions",
-                Map.of("result", "v1", "private", "hidden value"));
-        var runtime = new AgentRuntime(space, new ContextAssembler(4096, b -> b.text().length(),
+        var space = new ArtifactStore(Map.of("result", "v1", "private", "hidden value"));
+        var runtime = new LoopFixture(space, new ContextAssembler(4096, b -> b.text().length(),
                 List.of(artifact("result", 5, true), artifact("private", 1, false))));
-        var producer = new Role("producer", "Update result", Set.of("result"), Set.of("result"));
+        var producer = new Role("producer", "Update result", Set.of("check"), Set.of("result"), Set.of("result"));
         var check = new Tool(new Tool.Spec("check", "Check resource", Map.of("key", "Resource key")),
                 input -> input.role().readable().contains(input.call().arguments().get("key")),
                 input -> "private feedback");
         var tools = new ToolRegistry(List.of(check));
         var call = new Tool.Call("check-1", "check", Map.of("key", "result"));
 
-        var update = runtime.agent(new AgentProfile(producer, Set.of("check")), Environment.empty(), tools, req -> {
+        var update = runtime.loop(producer, Environment.empty(), tools, req -> {
             assertTrue(contains(req.context(), "v1"));
             assertFalse(contains(req.context(), "hidden value"));
             assertEquals(List.of(check.spec()), req.tools());
@@ -58,8 +56,8 @@ class RuntimeIntegrationTest {
         assertEquals(1, published.version());
         assertEquals(Map.of("result", "v2", "private", "hidden value"), published.artifacts());
 
-        var consumer = new Role("consumer", "Read result", Set.of("result"), Set.of());
-        var read = runtime.agent(new AgentProfile(consumer, Set.of()), Environment.empty(), tools, req -> {
+        var consumer = new Role("consumer", "Read result", Set.of(), Set.of("result"), Set.of());
+        var read = runtime.loop(consumer, Environment.empty(), tools, req -> {
             assertEquals(1, req.turn());
             assertTrue(req.tools().isEmpty());
             assertTrue(req.observations().isEmpty());
@@ -76,21 +74,20 @@ class RuntimeIntegrationTest {
 
     @Test
     void readOnlyRunRefreshesFactsAfterToolExecution() {
-        var space = new Workspace("Check resource", "Read only", Map.of());
+        var space = new ArtifactStore(Map.of());
         var before = space.snapshot();
-        var runtime = new AgentRuntime(space, new ContextAssembler(4096, b -> b.text().length(), List.of()));
+        var runtime = new LoopFixture(space, new ContextAssembler(4096, b -> b.text().length(), List.of()));
         var ran = new AtomicBoolean();
         Environment environment = () -> new Environment.Snapshot("scope",
                 Map.of("state", ran.get() ? "checked" : "pending"), List.of());
-        var profile = new AgentProfile(new Role("reader", "Return observation", Set.of(), Set.of()),
-                Set.of("check"));
+        var profile = new Role("reader", "Return observation", Set.of("check"));
         var check = new Tool(new Tool.Spec("check", "Check resource", Map.of()),
                 input -> true, input -> {
                     assertTrue(ran.compareAndSet(false, true), "The check must run only once");
                     return "observed value";
                 });
 
-        var result = runtime.agent(profile, environment, new ToolRegistry(List.of(check)), req -> {
+        var result = runtime.loop(profile, environment, new ToolRegistry(List.of(check)), req -> {
             if (req.turn() == 1) {
                 assertTrue(contains(req.context(), "pending"));
                 assertTrue(req.observations().isEmpty());

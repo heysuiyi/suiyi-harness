@@ -47,10 +47,6 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
         public Invocation {
             Objects.requireNonNull(target);
         }
-
-        public Invocation(Role role, Call call, BooleanSupplier cancelled) {
-            this(role, call, cancelled, Optional.empty());
-        }
     }
 
     /** One synchronous dispatch. Mark immediately before the handler may produce side effects. */

@@ -1,12 +1,11 @@
 package online.putl.harness.runtime.environment;
 
-import online.putl.harness.AgentRuntime;
+import online.putl.harness.ArtifactStore;
 import online.putl.harness.ContextAssembler;
+import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
-import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunResult;
-import online.putl.harness.identity.AgentProfile;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,7 +49,7 @@ class ProjectEnvironmentTest {
         Files.writeString(child.resolve("RULES"), "c");
         Files.writeString(child.resolve("EXTRA"), "d");
         Files.write(root.resolve("OTHER"), new byte[] {(byte) 0xff});
-        var role = new Role("reader", "inspect", Set.of(), Set.of());
+        var role = new Role("reader", "inspect", Set.of());
         var enabled = new AtomicBoolean(true);
         var base = new ProjectEnvironment(root, child, "RULES", 4);
         var env = base.withRoleRules("EXTRA", r -> enabled.get() && r.id().equals("reader"))
@@ -71,18 +70,18 @@ class ProjectEnvironmentTest {
         Files.writeString(root.resolve("EXTRA"), "private");
         var env = new ProjectEnvironment(root, root, "RULES", 32)
                 .withRoleRules("EXTRA", r -> r.id().equals("processor"));
-        var reader = new AgentProfile(new Role("reader", "inspect", Set.of(), Set.of()), Set.of());
-        var processor = new AgentProfile(new Role("processor", "process", Set.of(), Set.of()), Set.of());
+        var reader = new Role("reader", "inspect", Set.of());
+        var processor = new Role("processor", "process", Set.of());
         var tools = new ToolRegistry(List.of());
-        var runtime = new AgentRuntime(new Workspace("goal", "project", Map.of()),
-                new ContextAssembler(7, b -> 1, List.of()));
-        var result = runtime.agent(reader, env, tools, r -> {
-            assertEquals("common", r.messages().get(1).text());
+        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
+                new ContextAssembler(5, b -> 1, List.of()));
+        var result = runtime.loop(reader, env, tools, r -> {
+            assertEquals("common", r.messages().get(0).text());
             assertFalse(r.context().toString().contains("private"));
             return new Decision.Finish("ok");
         }).run("inspect", 1);
         assertEquals(RunResult.Status.COMPLETED, result.status());
-        var blocked = runtime.agent(processor, env, tools, r -> fail()).run("inspect", 1);
+        var blocked = runtime.loop(processor, env, tools, r -> fail()).run("inspect", 1);
         assertEquals(RunResult.Status.CONTEXT_LIMIT, blocked.status());
         assertTrue(blocked.trace().isEmpty());
     }
