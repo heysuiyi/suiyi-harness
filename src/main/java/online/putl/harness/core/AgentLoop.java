@@ -130,9 +130,9 @@ public final class AgentLoop {
             return ActionLoop.run(maxTurns, run.history,
                     turn -> decide(run, task, maxTurns, stop, turn),
                     observation -> {
-                        runtime.observed(observation);
+                        run.current.observed(observation);
                         checkCancellation(stop);
-                        runtime.checkVersion(observation.version());
+                        run.current.checkVersion(observation.version());
                     },
                     (reason, history) -> reason == ActionLoop.Stop.REPEATED_ACTION
                             ? run.stop(DUPLICATE_CALL, "Call id already used")
@@ -157,9 +157,10 @@ public final class AgentLoop {
     private ActionLoop.Step<Observation, RunResult> decide(Execution run, String task, int maxTurns,
                                                             BooleanSupplier stop, ActionLoop.Turn<Observation> turn) {
         checkCancellation(stop);
-        var request = runtime.prepare(task, turn.number(), maxTurns, turn.observations(), stop);
+        run.current = runtime.forTurn();
+        var request = run.current.prepare(task, turn.number(), maxTurns, turn.observations(), stop);
         long version = request.context().version();
-        runtime.checkVersion(version);
+        run.current.checkVersion(version);
         checkCancellation(stop);
         if (requests != RequestChecks.NONE) {
             if (!requests.authorized().test(request)) {
@@ -167,7 +168,7 @@ public final class AgentLoop {
             }
             checkCancellation(stop);
             boolean fits = requests.fits().test(request);
-            runtime.checkVersion(version);
+            run.current.checkVersion(version);
             checkCancellation(stop);
             if (!fits) return ActionLoop.finish(run.stop(CONTEXT_LIMIT, "Model request exceeds the available window"));
         }
@@ -188,14 +189,14 @@ public final class AgentLoop {
             return ActionLoop.finish(run.stop(MODEL_FAILED, "Model request failed"));
         }
         checkCancellation(stop);
-        runtime.checkVersion(version);
+        run.current.checkVersion(version);
         if (decision instanceof Decision.Use use) {
             return ActionLoop.invoke(use.call().id(), () -> {
                 // The kernel checks call IDs first. A stopped call never reaches the dispatch observer.
                 if (repetitions != null && repetitions.matches(request, use.call(), run.history)) {
                     throw new NoProgress();
                 }
-                return run.execute(runtime, request, use.call());
+                return run.execute(request, use.call());
             });
         }
         if (decision instanceof Decision.Ask ask) {
@@ -206,7 +207,7 @@ public final class AgentLoop {
             return ActionLoop.finish(run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria"));
         }
         checkCancellation(stop);
-        long committed = runtime.commit(version, finish.changes());
+        long committed = run.current.commit(version, finish.changes());
         return ActionLoop.finish(new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed),
                 run.trace, run.history));
     }
@@ -223,6 +224,7 @@ public final class AgentLoop {
         final List<Observation> history = new ArrayList<>();
         final List<InputTrace> trace = new ArrayList<>();
         final RunOutput output;
+        TurnRuntime current;
         private final Consumer<? super RunEvent> observer;
         private final UUID id;
         private final long started;
@@ -236,14 +238,14 @@ public final class AgentLoop {
             if (observer != null) emit(new RunEvent.Started(id));
         }
 
-        Observation execute(TurnRuntime runtime, ModelRequest request, Tool.Call call) {
-            if (observer == null && !output.enabled()) return runtime.execute(request, call);
+        Observation execute(ModelRequest request, Tool.Call call) {
+            if (observer == null && !output.enabled()) return current.execute(request, call);
             var channel = output.enabled() ? output.open(request.turn(), StreamDelta.Source.TOOL) : null;
             var attempt = channel == null ? new Tool.Attempt() : new Tool.Attempt(channel);
             long before = observer == null ? 0 : System.nanoTime();
             Observation result = null;
             try (channel; attempt) {
-                result = runtime.execute(request, call, attempt);
+                result = current.execute(request, call, attempt);
                 return result;
             } finally {
                 if (observer != null) {

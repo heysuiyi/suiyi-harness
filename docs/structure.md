@@ -9,8 +9,9 @@
 | 入口 | 职责 |
 | --- | --- |
 | `Harness`、`Session` | 保存可复用配置，在打开时绑定资源，控制一次性或多次运行及关闭 |
-| `Workspace`、`WorkspaceContext` | 声明并初始化能力、工具、通信渠道和订阅，检查依赖 |
-| `WorkspaceView`、`ReadHistory` | 提供当前决策的可信规则、环境事实和工具限制，记录当前执行者已读的版本与范围 |
+| `Workspace`、`Workspace.Resource`、`WorkspaceContext` | 声明并初始化能力、工具、通信渠道和订阅，检查依赖。资源声明可跨工作区复用 |
+| `WorkspaceView`、`ReadHistory` | 提供当前决策的可信规则、环境事实、工具限制与目标标识，记录最近一次读取和已读范围 |
+| [resources.SnapshotResources](../src/main/java/online/putl/harness/v2/resources/SnapshotResources.java) | 可选的文本快照适配器，根据当前角色最近读取的目录选择规则与技能摘要 |
 | `Communication` | 对接宿主进度、取消和审批 |
 | `HarnessRuntime` | 指定执行者、任务与验收条件，交由 `Workflow` 和 `AgentLoop` 执行 |
 

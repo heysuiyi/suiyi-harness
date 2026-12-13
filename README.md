@@ -14,11 +14,18 @@ var result = reader.run("帮我总结这篇文章");
 System.out.println(result.message());
 ```
 
-需要根据用户选择绑定资源时，复用同一份定义，在 `harness.open(...)` 时打开独立会话。参见[工作区定义与使用](docs/harness-v2.md)。在项目根目录运行[编程](examples/v2/Coding.java)和[写作](examples/v2/Writing.java)示例，无需密钥和网络模型。
+需要根据用户选择绑定资源时，复用同一份定义，在 `harness.open(...)` 时打开独立会话。参见[工作区定义与使用](docs/harness-v2.md)。下面的示例都采用本地确定性模型，无需密钥。
+
+| 示例 | 观察重点 |
+| --- | --- |
+| [编程](examples/v2/Coding.java) | 从订单模块切换到税务模块，保留项目根规则，更新局部规则和技能摘要 |
+| [审批](examples/v2/Approval.java) | 等待审批时切换草稿，旧请求被拦截，确认新目标后重新申请 |
+| [写作](examples/v2/Writing.java) | 同一工作区定义分别用于单人写作和作者、编辑交接 |
 
 ```powershell
 mvn verify
 java -cp target/classes examples/v2/Coding.java
+java -cp target/classes examples/v2/Approval.java
 java -cp target/classes examples/v2/Writing.java
 ```
 

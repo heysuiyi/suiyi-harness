@@ -5,7 +5,9 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.Observation.Status;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
@@ -16,6 +18,7 @@ import java.util.function.Predicate;
 public final class ToolRegistry {
     private final ToolCatalog<Tool, AgentProfile> catalog;
     private final Predicate<Tool.Invocation> permitted;
+    private final Map<String, String> targets;
 
     public ToolRegistry(List<Tool> tools) {
         this(tools, (spec, profile) -> true);
@@ -25,19 +28,27 @@ public final class ToolRegistry {
     public ToolRegistry(List<Tool> tools, BiPredicate<Tool.Spec, AgentProfile> available) {
         Objects.requireNonNull(available);
         permitted = invocation -> true;
+        targets = Map.of();
         catalog = new ToolCatalog<>(tools, t -> t.spec().name(),
                 (tool, profile) -> profile.allowedTools().contains(tool.spec().name())
                         && available.test(tool.spec(), profile));
     }
 
-    private ToolRegistry(ToolCatalog<Tool, AgentProfile> catalog, Predicate<Tool.Invocation> permitted) {
+    private ToolRegistry(ToolCatalog<Tool, AgentProfile> catalog, Predicate<Tool.Invocation> permitted,
+                         Map<String, String> targets) {
         this.catalog = catalog;
         this.permitted = permitted;
+        this.targets = targets;
     }
 
     /** Narrow dispatch by target or current scope. This check must not prompt the user. */
     public ToolRegistry guarding(Predicate<Tool.Invocation> check) {
-        return new ToolRegistry(catalog, permitted.and(check));
+        return new ToolRegistry(catalog, permitted.and(check), targets);
+    }
+
+    /** Bind host-only targets for one decision and check their current scope before other host policies. */
+    public ToolRegistry forTurn(Map<String, String> targets, Predicate<Tool.Invocation> inScope) {
+        return new ToolRegistry(catalog, inScope.and(permitted), Map.copyOf(targets));
     }
 
     public List<Tool.Spec> visible(AgentProfile profile) {
@@ -68,7 +79,7 @@ public final class ToolRegistry {
         if (!tool.spec().parameters().keySet().equals(call.arguments().keySet())) {
             return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names");
         }
-        var invocation = new Tool.Invocation(profile.role(), call, cancelled);
+        var invocation = new Tool.Invocation(profile.role(), call, cancelled, Optional.ofNullable(targets.get(call.name())));
         if (!permitted.test(invocation)) return denied(turn, version, call);
         checkCancellation(cancelled);
         try {

@@ -23,11 +23,16 @@ public final class AgentRuntime {
 
     public record Turn(ContextAssembler.Context context, long committedVersion) {}
 
-    /** Trusted instructions and tool restrictions sampled together for one decision. */
-    public record View(Environment.Snapshot environment, Set<String> disabledTools) {
+    /** Tool target keys stay on the host, outside model messages and input traces. */
+    public record View(Environment.Snapshot environment, Set<String> disabledTools, Map<String, String> targets) {
         public View {
             Objects.requireNonNull(environment);
             disabledTools = Set.copyOf(disabledTools);
+            targets = Map.copyOf(targets);
+        }
+
+        public View(Environment.Snapshot environment, Set<String> disabledTools) {
+            this(environment, disabledTools, Map.of());
         }
     }
 
@@ -48,14 +53,13 @@ public final class AgentRuntime {
     public AgentLoop agent(AgentProfile profile, Environment environment, ToolRegistry tools, ModelClient client) {
         Objects.requireNonNull(environment);
         Supplier<View> view = () -> new View(environment.inspect(profile.role()), Set.of());
-        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, view, tools, renderer, span -> {}), client);
+        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, view, tools, renderer, span -> {}, false), client);
     }
 
     /** Refresh the view before and after approval. Report only validated text spans to the workspace. */
     public AgentLoop agentWithView(AgentProfile profile, Supplier<View> view, ToolRegistry tools, ModelClient client,
                                    Consumer<TextEvidence> onRead) {
-        var guarded = tools.guarding(invocation -> !view.get().disabledTools().contains(invocation.call().name()));
-        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, view, guarded, renderer, onRead), client);
+        return new AgentLoop(new RuntimeBinding(workspace, assembler, profile, view, tools, renderer, onRead, true), client);
     }
 
     public ContextAssembler.Context prepare(Role role, String task) {

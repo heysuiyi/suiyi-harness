@@ -19,12 +19,25 @@ import java.util.function.Supplier;
 /** Holds host capabilities outside the client request. No mutable conversation state. */
 record RuntimeBinding(Workspace workspace, ContextAssembler assembler, AgentProfile profile,
                       Supplier<AgentRuntime.View> resources, ToolRegistry tools, ObservationRenderer renderer,
-                      Consumer<TextEvidence> onRead) implements TurnRuntime {
+                      Consumer<TextEvidence> onRead, boolean liveView) implements TurnRuntime {
     RuntimeBinding {
         Objects.requireNonNull(profile);
         Objects.requireNonNull(resources);
         Objects.requireNonNull(tools);
         Objects.requireNonNull(onRead);
+    }
+
+    @Override
+    public TurnRuntime forTurn() {
+        if (!liveView) return this;
+        var presented = resources.get();
+        var guarded = tools.forTurn(presented.targets(), invocation -> {
+            String name = invocation.call().name();
+            var current = resources.get();
+            return !current.disabledTools().contains(name)
+                    && Objects.equals(invocation.target().orElse(null), current.targets().get(name));
+        });
+        return new RuntimeBinding(workspace, assembler, profile, () -> presented, guarded, renderer, onRead, false);
     }
 
     @Override

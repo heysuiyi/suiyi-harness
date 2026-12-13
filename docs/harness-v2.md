@@ -2,9 +2,19 @@
 
 [设计首页](README.md) · [当前版本使用说明](../README.md) · [0.1.0 运行时](runtime-design.md)
 
-**Workspace 协调资源，Runtime 组织执行，模型决定下一步。** 第二版提供一套构建业务 Harness 的规范和基础实现。开发者可以把项目文件、文章服务和对话渠道接入工作区，用同一套执行机制完成不同业务的任务。
-
 本文对应源码开发版 `0.2.0-SNAPSHOT`。V2 入口位于 [online.putl.harness.v2](../src/main/java/online/putl/harness/v2)，复用原有的 `ModelClient`、`Tool` 和 `RunResult`。已发布的 `0.1.0` 仍使用原有接口。
+
+## V2 目标与边界
+
+**让业务开发者通过定义工作区接入新业务，复用同一套任务执行循环。** 从编程切换到写作时，开发者只需提供相应的资源、工具、权限和执行策略，无需修改核心循环。
+
+V2 只覆盖从打开工作区、提交任务、模型决策、受控执行工具到返回结果的流程。Workspace 协调资源，Runtime 组织单人执行或预先指定的串行交接，模型决定下一步。编程和写作用来验证同一套规范可以跨业务复用。
+
+通信支持进度、取消和同步审批。需要澄清时，本次运行返回 `NEEDS_INPUT`，后续输入由宿主组织。具体存储、目录扫描、技能格式及外部写入由业务负责。
+
+**V2 不包含**对话暂停与恢复、会话持久化、Web 和桌面端通信实现、并行协作或自主调度。
+
+**[三项验收](#6-验收与兼容性)通过即完成 V2 功能开发。** 此后只修复影响验收或既有兼容性的缺陷，并同步相关测试和文档。新增需求单独评估。
 
 ## 1. 使用者如何接入
 
@@ -58,11 +68,12 @@ try (var session = coding.open(projectPath)) {
 
 项目根目录来自本次 `open(projectPath)`。同一个 `coding` 可以同时打开两个项目，两个会话中的 `readIntro` 分别访问自己的文件。根规则在打开时读取，README 正文等模型调用后才读取。实际业务还需限制访问范围、文件类型和读取大小。
 
-[完整编程示例](../examples/v2/Coding.java)使用内存中的项目快照，演示多轮工具调用和局部规则发现。在仓库根目录运行以下命令即可看到每一轮入选的来源。
+[完整编程示例](../examples/v2/Coding.java)使用内存中的项目快照，演示多轮工具调用和局部规则切换。[审批示例](../examples/v2/Approval.java)演示等待批准期间切换目标。在仓库根目录运行以下命令。
 
 ```powershell
 mvn verify
 java -cp target/classes examples/v2/Coding.java
+java -cp target/classes examples/v2/Approval.java
 java -cp target/classes examples/v2/Writing.java
 ```
 
@@ -105,6 +116,8 @@ java -cp target/classes examples/v2/Writing.java
 
 用 `resource(类型, 工厂)` 在每次打开时绑定能力。用 `resource(名称, 初始化函数, 必需类型...)` 声明依赖它的资源。框架检查完所有声明的依赖后，才依次执行初始化函数。初始化函数通过 `context.get(类型)` 取得能力。相同类型重复绑定会报错，需要多种实现时由业务显式选择。
 
+要在多个应用复用同一段初始化逻辑，可以将它封装成 `new Workspace.Resource(名称, 初始化函数, 必需类型...)`。构建器与自定义 `prepare` 都能通过 `resource(声明)` 注册它。每个会话的可变状态放在初始化函数内创建。
+
 通用的 `tool(...)` 直接复用工具实例。依赖当前用户、文件或文章的工具放在 `prepare` 或初始化函数内创建，捕获本次打开的目标。切勿依赖进程级的“当前目录”或“当前用户”。
 
 资源之间共享的是授权范围内的能力。读取项目规则可以直接使用文件系统，模型若要读取文件，仍需通过对它开放的工具和权限检查。
@@ -122,6 +135,8 @@ java -cp target/classes examples/v2/Writing.java
 | 一次模型请求 | 本轮有效指令、可见工具、获准发送的数据 | 当前请求组装完成后即固定，下一轮重新生成 |
 
 Read 和 Edit 通过同一份读取记录配合。记录按会话、执行者和资源标识查找，保留版本与范围。只读了部分正文时，Edit 只能据此核对已读部分。若业务要求确认本轮请求包含某段正文，还需检查[本轮选入的正文证据](typed-runtime.md#核对本轮可见的正文)。
+
+`context.reads(role).latest()` 返回本会话中该角色最近一条已验证的 `TextEvidence`。同一结果有多个区间时，以列表中最后一条为准。拒绝、读取失败和没有正文证据的结果不会切换当前资源。`covers(...)` 仍可核对其他资源的已读区间，读到同一资源的新版本时才会替换该资源的旧区间。关闭会话时两类记录一起清空。
 
 ### 行为通知
 
@@ -159,6 +174,35 @@ context.on(TextEvidence.class, (role, span) -> skills.discoverFor(role, span.res
 
 本轮规则和工具来自同一份环境视图。动态系统指令（Trends）只来自受信任的指令源。普通文件和工具返回值作为数据处理。隐藏工具只阻止后续调用。对历史有发送限制时，由宿主注册 `context.authorizingRequests(...)` [复核完整请求](loop.md#撤权后的历史)，拒绝时返回 `DENIED`。
 
+### 文本快照里的局部规则与技能
+
+[SnapshotResources](../src/main/java/online/putl/harness/v2/resources/SnapshotResources.java) 为 `TextSnapshot` 提供两项可独立注册的资源。需要目录层级的应用可以采用这一约定。Redis、Map 等业务入口仍可自行定义地址和选材规则。
+
+```java
+var trusted = Set.of("AGENTS.md", "order/AGENTS.md", "tax/AGENTS.md");
+var rules = SnapshotResources.instructions("AGENTS.md", 4096,
+        (role, path) -> trusted.contains(path));
+var skills = SnapshotResources.skillSummaries(".skills", 256,
+        (role, path) -> role.id().equals("assistant"));
+var workspace = Workspace.builder()
+        .resource(TextSnapshot.class, c -> c.input(TextSnapshot.class))
+        .resource(rules)
+        .resource(skills)
+        .resource("reader", c -> c.tool(SnapshotReader.tool("read", () -> c.get(TextSnapshot.class),
+                i -> readable.contains(i.call().arguments().get("path")), 4096)), TextSnapshot.class)
+        .build();
+```
+
+上例的 `readable` 是宿主允许读取的资源地址集合。工具访问、规则信任和技能摘要发送分别授权。规则按根目录到当前目录的顺序加入指令。缺失或空白文件可以跳过，受信任的规则文件超过单文件长度上限时返回 `CONTEXT_LIMIT`，避免截断后继续运行。技能目录只索引直接子级的 `.md` 文件，按给定上限读取首行作为可选数据。两个上限都按 UTF-16 单元计量。
+
+| 当前执行者的读取记录 | 生效规则 | 技能摘要 |
+| --- | --- | --- |
+| 尚未读取 | 根目录 | 仅根目录下获准的摘要 |
+| 读取 `order/OrderService.java` | 根目录和订单目录 | 根目录和订单目录 |
+| 改读 `tax/TaxService.java` | 根目录和税务目录 | 根目录和税务目录，移除订单摘要 |
+
+只有最近证据的表示形式为 `text`、资源路径和内容版本与快照匹配时，适配器才选择局部目录，否则只使用根目录。切换局部材料不会抹掉工具历史。业务需要限制旧正文继续发送时，仍需单独配置发送权限。
+
 ## 4. 一次读取怎样改变下一轮
 
 假设项目根目录有 `AGENTS.md` 和 `.skills/`，订单模块另有 `order/AGENTS.md` 和 `order/.skills/`。宿主已将这些规则来源列为可信。
@@ -186,12 +230,17 @@ flowchart TD
 
 ### 开关、授权与写入
 
+**同一个工具仍然可用，当前目标也可能已改变。** 例如在同一会话里从草稿 A 切换到 B，两个草稿都支持 `edit`。宿主用 `view.target("edit", key)` 为本轮工具绑定目标。标识取自业务状态，可包含资源标识、版本和业务阶段。需要识别离开后又回到原位置的情况时，加上随切换递增的序号。
+
+目标标识由宿主保存，不进入模型请求和输入轨迹。工具在审批前、审批后分别复核本轮标识。标识改变、增加或消失时，旧调用会得到 `DENIED` 观察。其他工具的目标变化不影响本次调用。审批、业务检查和处理器可以通过同一份 `invocation.target()` 取得原始标识。未绑定目标的工具返回 `Optional.empty()`。同一工具声明冲突的目标或给未知工具绑定目标时，本轮在调用模型之前返回 `RUNTIME_FAILED`。
+
 下面的宿主将修改目标固定为本次打开的一个文件。工具要求模型提交预期版本。业务服务提供当前阶段、版本和原子写入操作。每次构造视图只采样一次阶段。
 
 ```java
 context.contribute(view -> {
     boolean review = project.inReview();
     view.instruction("phase", review ? "只读评审" : "允许申请修改");
+    view.target("edit", project.version());
     if (review) view.disable("edit");
 });
 context.guard(i -> {
@@ -204,7 +253,7 @@ context.tool(new Tool(editSpec, context.communication()::approve,
         i -> project.saveIfAuthorizedAndCurrent(i)));
 ```
 
-工具参数通过校验后，Runtime 在 `Tool.authorize` 前后分别检查动态开关和 `guard`。这两处检查可能多次执行，应保持无副作用。交互审批只在 `authorize` 中发起一次。未配置审批逻辑的 `Communication.approve` 默认拒绝。业务需把批准绑定到当前用户、会话、操作、目标版本和本次改动。实际写入处仍需原子地核对版本和权限。
+工具参数通过校验后，Runtime 在 `Tool.authorize` 前后分别检查动态开关、目标和 `guard`。这些检查可能多次执行，应保持无副作用。交互审批只在 `authorize` 中发起一次。未配置审批逻辑的 `Communication.approve` 默认拒绝。业务需把批准绑定到当前用户、会话、操作、目标版本和本次改动。处理器应使用本次绑定的标识，实际写入处仍需原子地核对版本和权限。
 
 等待期间如果业务已单向切换到只读评审，旧调用收到 `DENIED` 观察，处理器不会执行。下一轮同时更新指令和工具列表。单向阶段由业务系统持久化，重新打开时读取最新状态。模型请求澄清时返回 `NEEDS_INPUT`。宿主把问题交给用户，并在下次运行时显式提供获准使用的答复和背景。普通澄清不能充当批准。
 
@@ -244,19 +293,19 @@ try (var session = team.open(new Address(userId, conversationId))) {
 
 独立写作使用 `writer`。作者和编辑协作使用 `team`，两者复用工作区定义。各阶段使用同一个任务且没有额外验收条件时，可以简写为 `HarnessRuntime.sequence(author, editor)`。每个阶段有独立的观察和调用 ID。交接只通过明确提交且可读的成果进行。返回值属于最后执行的阶段，阶段间耗尽轮次或取消时只返回停止状态。
 
-## 6. 实现与验收
+## 6. 验收与兼容性
+
+在仓库根目录执行 `mvn verify`，按[示例命令](#一个-ide-插件如何打开项目)核对以下三项行为。示例使用本地确定性模型。
+
+| 验收项 | 通过条件 | 验证依据 |
+| --- | --- | --- |
+| 接入与隔离 | 只提供模型即可运行。工作区在打开时绑定资源，两个会话访问同名资源互不干扰。工具重名或缺少必需能力时，首次模型调用前报错。关闭时释放会话资源 | [会话测试](../src/test/java/online/putl/harness/v2/HarnessTest.java) |
+| 资源与授权 | 从订单切换到税务时，下一轮保留根规则并替换局部材料。审批期间撤权或切换绑定目标，旧调用的写入次数为零。宿主拒绝发送历史时，不再请求模型 | [编程](../examples/v2/Coding.java)、[审批](../examples/v2/Approval.java)、[资源协作](../src/test/java/online/putl/harness/v2/WorkspaceCoordinationTest.java)、[快照选材](../src/test/java/online/putl/harness/v2/SnapshotResourcesTest.java)、[工具目标](../src/test/java/online/putl/harness/v2/ToolTargetTest.java) |
+| 跨业务复用 | 编程和写作共用 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java)。写作使用同一份工作区定义完成单人执行和作者、编辑串行交接。编辑只收到获准共享的草稿，无法读取作者的私有工具历史 | [写作](../examples/v2/Writing.java)、[运行方式测试](../src/test/java/online/putl/harness/v2/HarnessRuntimeTest.java) |
 
 首版 [Workspace](../src/main/java/online/putl/harness/Workspace.java) 继续管理内存成果和版本。V2 的 [Workspace](../src/main/java/online/putl/harness/v2/Workspace.java) 定义资源，[Session](../src/main/java/online/putl/harness/v2/Session.java) 管理本次打开的生命周期。[HarnessRuntime](../src/main/java/online/putl/harness/v2/HarnessRuntime.java) 指定单人或串行阶段，由已有的 [Workflow](../src/main/java/online/putl/harness/orchestration/Workflow.java) 执行。
 
-| 顺序 | 交付内容 | 验收条件 |
-| --- | --- | --- |
-| 1. 定义与打开 | 默认工作区、两种定义方式、能力查找。复用 [ToolCatalog](../src/main/java/online/putl/harness/runtime/tool/ToolCatalog.java) 的注册检查 | 只提供模型即可问答。重名或缺失必需能力时模型调用为零。并行打开两个项目，读取同名文件互不干扰 |
-| 2. 状态与通知 | 会话内的读取记录、订阅和关闭。沿用 [TextEvidence](../src/main/java/online/putl/harness/runtime/observation/TextEvidence.java) 对版本和区间的表达 | 失败读取不产生成功记录。重复访问不重复注入规则。关闭一个会话后，其订阅不再收到通知 |
-| 3. 上下文贡献 | 由 [RuntimeBinding](../src/main/java/online/putl/harness/RuntimeBinding.java) 取得统一视图，复用 [TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 的分类和预算机制 | 首轮只展示必要材料。访问订单目录后，下一轮出现适用规则和技能。撤销发送权限后不再发送旧正文 |
-| 4. 修改与授权 | 在 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 的授权回调返回后补充动态复核 | 审批期间关闭写入，审批请求 1 次，修改处理器执行 0 次。读取后文件变化时不覆盖新版本 |
-| 5. 跨业务与运行方式验证 | 提供编程与写作示例，复用 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 和已有交接能力 | 新增写作业务无需改动核心循环。切换单 Agent 和团队无需改写资源。不同执行者的私有历史相互隔离 |
-
-可运行的验收用例见[会话与生命周期](../src/test/java/online/putl/harness/v2/HarnessTest.java)、[资源与权限](../src/test/java/online/putl/harness/v2/WorkspaceCoordinationTest.java)和[单人与团队](../src/test/java/online/putl/harness/v2/HarnessRuntimeTest.java)。当前基础实现提供同步调用和串行交接。目录扫描策略、技能格式、业务阶段持久化、外部写入和聊天协议由接入方负责。
+**兼容提示**　`Tool.Invocation` 和 `AgentRuntime.View` 增加了目标字段，保留原来的构造器。使用 Java 记录模式解构、反射或序列化这两个类型的调用方，需要检查新增字段。宿主记录审批日志时应按业务要求处理目标标识。
 
 ## 设计参考
 

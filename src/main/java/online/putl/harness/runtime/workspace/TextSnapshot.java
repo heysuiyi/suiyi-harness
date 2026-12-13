@@ -74,6 +74,11 @@ public final class TextSnapshot {
         return files.keySet().stream().sorted().toList();
     }
 
+    /** Check a host-attested resource reference without extracting its contents. */
+    public boolean hasVersion(String path, String expectedVersion) {
+        return files.containsKey(path) && version(path).equals(expectedVersion);
+    }
+
     /** A stale version never returns text or applicable references. */
     public Read read(String path, String expectedVersion, Integer from, Integer to, int limit) {
         var page = select(path, expectedVersion, from, to, limit);

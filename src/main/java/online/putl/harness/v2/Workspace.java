@@ -21,6 +21,19 @@ public interface Workspace {
 
     static Builder builder() { return new Builder(); }
 
+    /** Reusable declaration. Allocate mutable resource state inside the initializer on each open. */
+    record Resource(String name, Consumer<WorkspaceContext> initialize, List<Class<?>> requires) {
+        public Resource {
+            if (name.isBlank()) throw new IllegalArgumentException("Empty resource name");
+            Objects.requireNonNull(initialize);
+            requires = List.copyOf(requires);
+        }
+
+        public Resource(String name, Consumer<WorkspaceContext> initialize, Class<?>... requires) {
+            this(name, initialize, List.of(requires));
+        }
+    }
+
     final class Builder {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
         private final List<Consumer<WorkspaceContext>> declarations = new ArrayList<>();
@@ -40,7 +53,11 @@ public interface Workspace {
 
         /** Initialize only after every required capability has been registered and checked. */
         public Builder resource(String name, Consumer<WorkspaceContext> initialize, Class<?>... requires) {
-            var resource = new WorkspaceContext.Resource(name, initialize, List.of(requires));
+            return resource(new Resource(name, initialize, requires));
+        }
+
+        public Builder resource(Resource resource) {
+            Objects.requireNonNull(resource);
             declarations.add(context -> context.resource(resource));
             return this;
         }

@@ -5,6 +5,7 @@ import online.putl.harness.runtime.observation.Observation.Output;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -41,7 +42,16 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) 
         }
     }
 
-    public record Invocation(Role role, Call call, BooleanSupplier cancelled) {}
+    /** A target is pinned by the host before the decision. It never comes from the model's arguments. */
+    public record Invocation(Role role, Call call, BooleanSupplier cancelled, Optional<String> target) {
+        public Invocation {
+            Objects.requireNonNull(target);
+        }
+
+        public Invocation(Role role, Call call, BooleanSupplier cancelled) {
+            this(role, call, cancelled, Optional.empty());
+        }
+    }
 
     /** One synchronous dispatch. Mark immediately before the handler may produce side effects. */
     public static final class Attempt implements AutoCloseable {

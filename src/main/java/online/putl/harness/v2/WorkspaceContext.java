@@ -8,6 +8,7 @@ import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolCatalog;
 import online.putl.harness.runtime.tool.ToolRegistry;
+import online.putl.harness.v2.Workspace.Resource;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -23,13 +24,6 @@ import java.util.function.Predicate;
 
 /** Session-local host facilities. Only the projected view crosses the model boundary. */
 public final class WorkspaceContext {
-    record Resource(String name, Consumer<WorkspaceContext> initialize, List<Class<?>> requires) {
-        Resource {
-            if (name.isBlank()) throw new IllegalArgumentException("Empty resource name");
-            Objects.requireNonNull(initialize);
-        }
-    }
-
     private enum Phase { REGISTERING, INITIALIZING, READY, FAILED, CLOSED }
 
     private List<Object> inputs;
@@ -68,12 +62,12 @@ public final class WorkspaceContext {
     }
 
     public void resource(String name, Consumer<WorkspaceContext> initialize, Class<?>... requires) {
-        resource(new Resource(name, initialize, List.of(requires)));
+        resource(new Resource(name, initialize, requires));
     }
 
-    void resource(Resource resource) {
+    public void resource(Resource resource) {
         require(Phase.REGISTERING);
-        resources.add(resource);
+        resources.add(Objects.requireNonNull(resource));
     }
 
     public <T> T get(Class<T> type) {
@@ -172,7 +166,7 @@ public final class WorkspaceContext {
         require(Phase.READY);
         var view = new WorkspaceView(role, task);
         views.forEach(source -> source.accept(view));
-        return view.snapshot();
+        return view.snapshot(tools.keySet());
     }
 
     void record(Role role, TextEvidence span) {

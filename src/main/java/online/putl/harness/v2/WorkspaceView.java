@@ -17,6 +17,7 @@ public final class WorkspaceView {
     private final Map<String, Environment.Instruction> instructions = new LinkedHashMap<>();
     private final Map<String, String> facts = new LinkedHashMap<>();
     private final Set<String> disabled = new HashSet<>();
+    private final Map<String, String> targets = new LinkedHashMap<>();
     private String location = "";
 
     WorkspaceView(Role role, String task) {
@@ -40,13 +41,23 @@ public final class WorkspaceView {
 
     public void disable(String tool) { disabled.add(tool); }
 
+    /** Pin this tool to the current opaque business target or revision for this decision only. */
+    public void target(String tool, String key) {
+        if (key.isBlank()) throw new IllegalArgumentException("Empty tool target");
+        add(targets, tool, key);
+    }
+
     private static <T> void add(Map<String, T> entries, String source, T value) {
         if (source.isBlank() || value == null) throw new IllegalArgumentException("Invalid source");
         var existing = entries.putIfAbsent(source, value);
         if (existing != null && !existing.equals(value)) throw new IllegalStateException("Conflicting source: " + source);
     }
 
-    AgentRuntime.View snapshot() {
-        return new AgentRuntime.View(new Environment.Snapshot(location, facts, List.copyOf(instructions.values())), disabled);
+    AgentRuntime.View snapshot(Set<String> registeredTools) {
+        for (String tool : targets.keySet()) {
+            if (!registeredTools.contains(tool)) throw new IllegalStateException("Target for unknown tool: " + tool);
+        }
+        var environment = new Environment.Snapshot(location, facts, List.copyOf(instructions.values()));
+        return new AgentRuntime.View(environment, disabled, targets);
     }
 }

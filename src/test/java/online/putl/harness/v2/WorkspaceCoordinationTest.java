@@ -47,6 +47,7 @@ class WorkspaceCoordinationTest {
             c.tool(reader());
             c.on(TextEvidence.class, (actor, span) -> {
                 role.set(actor);
+                assertEquals(span, c.reads(actor).latest().orElseThrow());
                 assertTrue(c.reads(actor).covers(SOURCE, "v1", "text", 1, 4));
                 assertFalse(c.reads(actor).covers(SOURCE, "v1", "text", 0, 5));
                 assertFalse(c.reads(actor).covers(SOURCE, "v1", "summary", 0, 4));
@@ -79,6 +80,7 @@ class WorkspaceCoordinationTest {
             assertEquals(COMPLETED, a.run("repeat").status());
             var history = contexts.get(0).reads(role.get());
             a.close();
+            assertTrue(history.latest().isEmpty());
             assertFalse(history.covers(SOURCE, "v1", "text", 0, 4));
             assertThrows(IllegalStateException.class, () -> contexts.get(0).publish(role.get(), SPAN));
             assertEquals(COMPLETED, b.run("independent").status());
@@ -93,7 +95,10 @@ class WorkspaceCoordinationTest {
             var harness = Harness.builder().workspace(c -> {
                 c.tool(tool);
                 c.on(TextEvidence.class, (actor, event) -> fail());
-                c.contribute(view -> assertFalse(c.reads(view.role()).covers(SOURCE, "v1", "text", 0, 4)));
+                c.contribute(view -> {
+                    assertTrue(c.reads(view.role()).latest().isEmpty());
+                    assertFalse(c.reads(view.role()).covers(SOURCE, "v1", "text", 0, 4));
+                });
             }).model(r -> {
                 if (r.turn() == 1) return USE_READ;
                 assertNotEquals(Observation.Status.SUCCESS, r.observations().get(0).status());

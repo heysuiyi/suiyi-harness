@@ -10,6 +10,9 @@ import java.util.function.BooleanSupplier;
 
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
 public interface TurnRuntime {
+    /** Bind request preparation and action dispatch to the same decision-local host state. */
+    default TurnRuntime forTurn() { return this; }
+
     ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled);
 
     void checkVersion(long expected);
