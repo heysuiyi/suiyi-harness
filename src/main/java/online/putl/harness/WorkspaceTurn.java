@@ -2,6 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.port.TurnRuntime;
+import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
@@ -11,6 +12,7 @@ import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -57,6 +59,11 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
     public void observed(Observation result) {
         result.evidence().forEach(onRead);
         resources.observed(result);
+    }
+
+    @Override
+    public Optional<Citation> citation(String sourceId) {
+        return resources.citation(sourceId);
     }
 
     @Override

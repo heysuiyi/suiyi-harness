@@ -215,7 +215,10 @@ public final class AgentLoop {
                 run.recordMetadata(decision);
             }
             if (decision instanceof Decision.Ask ask) return run.stop(NEEDS_INPUT, ask.question());
-            var finish = (Decision.Finish) decision;
+            var resolved = ((Decision.Finish) decision).resolveCitations(turn::citation);
+            checkCancellation(stop);
+            if (resolved.isEmpty()) return run.stop(REJECTED, "Invalid completion source");
+            var finish = resolved.get();
             boolean accepted = acceptance.test(request, finish);
             checkCancellation(stop);
             if (!accepted) {
@@ -223,7 +226,7 @@ public final class AgentLoop {
             }
             long committed = turn.commit(version, finish.changes());
             return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), run.trace, run.history,
-                    run.details(finish.data().value()));
+                    run.details(finish));
         }
         return run.stop(TURN_LIMIT, "Turn limit reached");
     }
@@ -311,11 +314,14 @@ public final class AgentLoop {
             return new RunResult(status, message, OptionalLong.empty(), trace, history, details(null));
         }
 
-        RunResult.Details details(Object value) {
-            if (value == null && reference == null && failure == null && metadata.isEmpty()) {
+        RunResult.Details details(Decision.Finish finish) {
+            var value = finish == null ? null : finish.data().value();
+            if (value == null && reference == null && failure == null && metadata.isEmpty()
+                    && (finish == null || finish.citations().isEmpty())) {
                 return RunResult.Details.EMPTY;
             }
-            return new RunResult.Details(value, reference, metadata, failure);
+            return new RunResult.Details(value, reference, metadata, failure,
+                    finish == null ? List.of() : finish.citations());
         }
     }
 }

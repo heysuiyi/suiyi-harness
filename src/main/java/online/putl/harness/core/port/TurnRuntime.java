@@ -1,11 +1,13 @@
 package online.putl.harness.core.port;
 
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
@@ -19,6 +21,9 @@ public interface TurnRuntime {
 
     /** Called after the completed exchange is in the run history, before another decision. */
     default void observed(Observation result) {}
+
+    /** Resolve against this decision's selected inputs only. Unknown tokens fail closed. */
+    default Optional<Citation> citation(String sourceId) { return Optional.empty(); }
 
     long commit(long version, Map<String, String> changes);
 }

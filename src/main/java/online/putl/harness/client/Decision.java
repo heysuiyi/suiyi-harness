@@ -1,10 +1,15 @@
 package online.putl.harness.client;
 
+import online.putl.harness.resource.Citation;
+import online.putl.harness.resource.ResourceRef;
 import online.putl.harness.runtime.tool.Tool;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 /** Normalized, single action from a model or a deterministic policy. */
 public sealed interface Decision {
@@ -13,17 +18,25 @@ public sealed interface Decision {
         private static final Data EMPTY = new Data(null, null);
         private final Object value;
         private final Object metadata;
+        private final List<String> sourceIds;
+        private final List<Citation> citations;
 
         private Data(Object value, Object metadata) {
+            this(value, metadata, List.of(), List.of());
+        }
+
+        private Data(Object value, Object metadata, List<String> sourceIds, List<Citation> citations) {
             this.value = value;
             this.metadata = metadata;
+            this.sourceIds = sourceIds;
+            this.citations = citations;
         }
 
         public Object value() { return value; }
         public Object metadata() { return metadata; }
 
         private Data withMetadata(Object metadata) {
-            return new Data(value, Objects.requireNonNull(metadata));
+            return new Data(value, Objects.requireNonNull(metadata), sourceIds, citations);
         }
 
         @Override public String toString() { return "[redacted]"; }
@@ -72,7 +85,31 @@ public sealed interface Decision {
         }
 
         public Finish withValue(Object value) {
-            return new Finish(answer, changes, new Data(Objects.requireNonNull(value), data.metadata()));
+            return new Finish(answer, changes, new Data(Objects.requireNonNull(value), data.metadata(),
+                    data.sourceIds, data.citations));
+        }
+
+        /** The model selects source tokens, never physical identities. */
+        public Finish citing(String... sourceIds) {
+            return new Finish(answer, changes, new Data(data.value, data.metadata, List.of(sourceIds), List.of()));
+        }
+
+        public List<String> sourceIds() { return data.sourceIds; }
+
+        /** The runtime resolves fresh copies for stage acceptance and successful delivery. */
+        public List<Citation> citations() { return data.citations; }
+
+        public Optional<Finish> resolveCitations(Function<String, Optional<Citation>> resolve) {
+            if (data.sourceIds.isEmpty()) return Optional.of(this);
+            var unique = new LinkedHashMap<ResourceRef, Citation>();
+            for (String id : data.sourceIds) {
+                var result = resolve.apply(id);
+                if (result.isEmpty()) return Optional.empty();
+                var citation = result.get();
+                unique.putIfAbsent(citation.ref(), citation);
+            }
+            return Optional.of(new Finish(answer, changes, new Data(data.value, data.metadata,
+                    data.sourceIds, List.copyOf(unique.values()))));
         }
 
         public <T> Optional<T> value(Class<T> type) {

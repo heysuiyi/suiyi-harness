@@ -25,3 +25,7 @@
 ### 04 资源操作与发现
 
 `WorkspaceContext.resourceTools()` 创建普通工具。`on` 只接收本轮获准的目标，审批前后复核身份和范围。`discoveryTool` 隔离查询和翻页代号。成功取用和发现通过 `ResourceEvent` 反馈，`ResourceToolsTest` 验证授权、错误来源、同名候选和跨用户隔离。
+
+### 05 来源核验与最终交付
+
+`Decision.Finish.citing` 选择来源，运行时仅对最后一次请求实际包含的成功反馈复核展示权限。阶段验收读取 `finish.citations()`，只有验收和成果提交都通过后才交付 `RunResult.citations()`。`ResourceCitationTest` 覆盖伪造、预算裁剪、跨阶段重放、直接完成及撤权。

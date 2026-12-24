@@ -1,6 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.observability.InputTrace;
+import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
 
 import java.util.ArrayList;
@@ -37,17 +38,19 @@ public record RunResult(Status status, String message, OptionalLong committedVer
 
     /** Private data is deliberately excluded from record rendering and observation history. */
     public static final class Details {
-        static final Details EMPTY = new Details(null, null, List.of(), null);
+        static final Details EMPTY = new Details(null, null, List.of(), null, List.of());
         private final Object value;
         private final String reference;
         private final List<Object> metadata;
         private final Failure failure;
+        private final List<Citation> citations;
 
-        Details(Object value, String reference, List<Object> metadata, Failure failure) {
+        Details(Object value, String reference, List<Object> metadata, Failure failure, List<Citation> citations) {
             this.value = value;
             this.reference = reference;
             this.metadata = List.copyOf(metadata);
             this.failure = failure;
+            this.citations = List.copyOf(citations);
         }
 
         @Override public String toString() { return "[redacted]"; }
@@ -64,6 +67,11 @@ public record RunResult(Status status, String message, OptionalLong committedVer
 
     public Optional<Failure> failure() { return Optional.ofNullable(details.failure); }
 
+    /** Recheck current user access when following these locations. */
+    public List<Citation> citations() {
+        return status == Status.COMPLETED ? details.citations : List.of();
+    }
+
     public <T> List<T> metadata(Class<T> type) {
         return details.metadata.stream().filter(type::isInstance).map(type::cast).toList();
     }
@@ -74,6 +82,6 @@ public record RunResult(Status status, String message, OptionalLong committedVer
         var all = new ArrayList<Object>(earlier);
         all.addAll(details.metadata);
         return new RunResult(status, message, committedVersion, trace, observations,
-                new Details(details.value, details.reference, all, details.failure));
+                new Details(details.value, details.reference, all, details.failure, details.citations));
     }
 }

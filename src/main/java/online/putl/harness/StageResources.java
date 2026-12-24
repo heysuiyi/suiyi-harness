@@ -160,6 +160,13 @@ final class StageResources {
                 : new ResourceDescriptor(descriptor.type(), descriptor.name(), ""));
     }
 
+    Optional<Citation> citation(String sourceId) {
+        var citation = sources.get(sourceId);
+        if (citation == null) return Optional.empty();
+        directory.resolve(role, CITE, citation.ref()).orElseThrow(SecurityException::new);
+        return Optional.of(citation);
+    }
+
     /** Rebuild the live grant set from exactly the blocks selected by this budget pass. */
     ModelRequest select(ModelRequest request) {
         if (pinned.isEmpty() && pages.isEmpty() && reads.isEmpty()) return request;
