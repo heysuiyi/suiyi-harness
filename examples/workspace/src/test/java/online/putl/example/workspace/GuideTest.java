@@ -1,0 +1,76 @@
+package online.putl.example.workspace;
+
+import online.putl.harness.resource.ResourceEvent.Kind;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static online.putl.harness.core.RunResult.Status.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class GuideTest {
+    private static Guide fixture() {
+        var manual = new Manual(Map.of("notes.md", """
+                ## 原理
+                第一行
+                第二行
+                ```text
+                ## 代码里的标题
+                ```
+                ## 使用方法
+                步骤一
+                ## 使用限制
+                步骤二
+                """, "hidden.md", "## 使用秘密\n不应出现"));
+        return new Guide(manual, new Manual.Reader(Set.of("notes.md")));
+    }
+
+    @Test void selectionAndCitationsStayBoundToTheSameSection() {
+        try (var guide = fixture()) {
+            var all = guide.browse();
+            assertEquals(3, all.size());
+            var first = all.get(0);
+            var answer = guide.ask("这里讲了什么？", first.key());
+            assertEquals(COMPLETED, answer.status());
+            assertEquals(2, answer.turns());
+            assertEquals("第一行\n\n第二行", answer.message());
+            assertEquals(List.of(Kind.OBSERVED), answer.activity());
+            assertEquals(first, guide.open(answer.citations().get(0).key()));
+            assertThrows(SecurityException.class, () -> guide.ask("摘录选中章节", "hidden.md"));
+        }
+    }
+
+    @Test void searchUsesTaskEvenWithAnActiveSelectionAndAsksBeforeAmbiguousReads() {
+        try (var guide = fixture()) {
+            var current = guide.browse().get(0);
+            var answer = guide.ask("查找 方法", current.key());
+            assertEquals(3, answer.turns());
+            assertEquals(COMPLETED, answer.status());
+            assertEquals(List.of(Kind.DISCOVERED, Kind.OBSERVED), answer.activity());
+            assertEquals("步骤一", answer.message());
+            var ambiguous = guide.ask("使用", "");
+            assertEquals(NEEDS_INPUT, ambiguous.status());
+            assertEquals(2, ambiguous.choices().size());
+            assertEquals(List.of(Kind.DISCOVERED), ambiguous.activity());
+            assertTrue(ambiguous.citations().isEmpty());
+            assertEquals("步骤二", guide.ask("摘录选中章节", ambiguous.choices().get(1).key()).message());
+            assertTrue(guide.ask("秘密", "").choices().isEmpty());
+            assertEquals(NEEDS_INPUT, guide.ask("这里讲了什么？", "").status());
+        }
+    }
+
+    @Test void everyPackagedSectionHasAWorkingRoundTrip() throws Exception {
+        try (var guide = new Guide(Manual.load(), new Manual.Reader(Set.copyOf(Manual.FILES)))) {
+            var sections = guide.browse();
+            assertEquals(4, sections.stream().map(Manual.Section::file).distinct().count());
+            for (var section : sections) {
+                var reply = guide.ask("摘录选中章节", section.key());
+                assertEquals(COMPLETED, reply.status(), section.title());
+                assertEquals(List.of(section), reply.citations());
+                assertEquals(section.excerpt(), reply.message());
+            }
+        }
+    }
+}
