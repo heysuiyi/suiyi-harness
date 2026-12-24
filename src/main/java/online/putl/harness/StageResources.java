@@ -166,7 +166,8 @@ final class StageResources {
         var descriptor = resource.descriptor();
         var allowed = authorized.computeIfAbsent(resource.ref(), this::authorizeSend).descriptor();
         if (!descriptor.type().equals(allowed.type()) || !descriptor.name().equals(allowed.name())
-                || includeDetail && !descriptor.description().equals(allowed.description())) {
+                || includeDetail && !descriptor.description().isEmpty()
+                && !descriptor.description().equals(allowed.description())) {
             throw new SecurityException("Resource projection changed");
         }
         return new ModelResources.Target(alias, includeDetail ? descriptor

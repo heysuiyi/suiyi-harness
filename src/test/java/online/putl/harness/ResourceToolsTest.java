@@ -145,6 +145,31 @@ class ResourceToolsTest {
     }
 
     @Test
+    void compactSearchResultsCanOmitDetailsWithoutAddingTheFullDescription() {
+        var compact = new Discoverable() {
+            @Override public Optional<Resource> resolve(ResourceAccess access, ResourceRef ref) {
+                return Optional.of(new Resource(ref, new ResourceDescriptor("section", "Overview", "private notes")));
+            }
+
+            @Override public ResourcePage discover(ResourceAccess access, ResourceQuery query) {
+                var heading = new Resource(a, new ResourceDescriptor("section", "Overview", ""));
+                return new ResourcePage(List.of(heading), Optional.empty());
+            }
+        };
+        var app = Harness.builder().workspace(Workspace.builder().provider("main", binding -> compact)
+                .resource("tools", c -> c.tool(c.resourceTools().discoveryTool("find", "main"))).build())
+                .model(r -> {
+                    if (r.turn() == 1) return find("list", "Overview", "");
+                    assertEquals("", r.resources().targets().get(0).descriptor().description());
+                    assertFalse(r.toString().contains("private notes"));
+                    return new Decision.Finish("ok");
+                }).build();
+        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
+            assertEquals(COMPLETED, s.run("look up a heading").status());
+        }
+    }
+
+    @Test
     void repeatedPagesReuseStageLocalAliasesAndAllowRepetitionDetection() {
         var app = app(call -> true, call -> fail()).stopOnRepetition(2, Set.of("find")).model(r -> {
             if (r.turn() > 1) {
