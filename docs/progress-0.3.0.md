@@ -80,7 +80,7 @@
 | 14 | 初始化失败逆序清理自有对象，活跃会话和用户访问会阻止关闭句柄 | [WorkspaceHandleTest](../src/test/java/online/putl/harness/WorkspaceHandleTest.java) |
 | 15 | 独立 Maven 项目通过公开 API 跑通控制台选择、发现、引用跳转和宿主审批 | [SharedWorkspace](../examples/inspection/src/main/java/online/putl/example/SharedWorkspace.java)、[ConfirmedUpdate](../examples/inspection/src/main/java/online/putl/example/ConfirmedUpdate.java) |
 
-## 最终验证
+## 首轮验证
 
 - 在空白构建目录仅复制 `pom.xml` 和 `src/`，执行 `mvn --offline verify`。179 项测试中 178 项通过，失败和错误均为 0，跳过 1 项。相对基线新增的 34 项测试全部通过。
 - [ProjectEnvironmentTest](../src/test/java/online/putl/harness/runtime/environment/ProjectEnvironmentTest.java) 的 `rejectsSymbolicLinksForBothDirectoriesAndRules` 在当前 Windows 账户下缺少创建符号链接的特权。沙箱外单独复核仍跳过，未变更系统权限或放宽断言。
@@ -90,6 +90,8 @@
 本次未连接外部模型和生产数据源，未发布远程制品。业务成员资格验证、服务端数据过滤、真实事务以及回执的持久化由应用实现。
 
 ## 工作区示例与接入复核
+
+参见[本机启动、验收步骤与接入边界](../examples/workspace/README.md)。业务页面、文档解析和决策规则全部位于独立示例中。核心库的依赖仍只有 `java.base`。
 
 ### 精简搜索结果
 
@@ -114,3 +116,9 @@
 ### 同名章节消歧
 
 同一文件内的多个同名标题原先显示为相同选项。现在目录、候选、输入框和已发送的请求都用行号区分。新增回归测试并在桌面及手机尺寸下用两处同名「附注」验证，选择第二处后，摘录和来源都指向第 3 行。
+
+### 示例接入后的验证结果
+
+- 核心库执行 `mvn --offline verify`，181 项中 180 项通过，1 项因 Windows 符号链接权限跳过，失败与错误均为 0。`jdeps --print-module-deps` 输出 `java.base`。
+- 通过隔离的 Maven 本地仓库构建两个独立消费端。`examples/workspace` 的 5 项测试全部通过，覆盖 4 份文档中全部 25 节的摘录和来源。`examples/inspection` 的三个入口均运行成功。
+- Chrome 桌面与手机尺寸的交互检查均通过。使用确定性规则模型及随示例打包的文档快照，未验证真实模型与生产身份服务。

@@ -38,6 +38,8 @@ try (var session = coding.open(projectPath)) {
 
 ## 让用户和 Agent 指向同一对象
 
+先运行[交互式文档工作区](examples/workspace/README.md)，在右侧选中章节并发送「摘录这里」。换到另一节后，点击回答下的来源，可以回到刚才读取的原文。也可以输入「查找 工作区」，体验多个候选时的追问。
+
 在 `Workspace.builder()` 上通过 `provider(name, factory)` 接入业务数据源，通过 `context.resourceTools()` 注册需要向模型开放的操作。由宿主验证用户身份和成员资格，再调用 `openWorkspace`。用户可以先浏览，选定对象后再开启会话。
 
 ```java
@@ -73,6 +75,7 @@ java -cp target/classes examples/Writing.java
 
 | 示例 | 可以验证的行为 |
 | --- | --- |
+| [交互式文档工作区](examples/workspace/README.md) | 在浏览器中选取章节、检索标题、处理同名候选并从回答回到原文 |
 | [编程](examples/Coding.java) | 打开项目，读取订单与税务模块，按访问范围切换规则和技能 |
 | [审批](examples/Approval.java) | 审批期间切换草稿，拒绝旧写入，按新目标重新申请 |
 | [跨请求确认](examples/Proposal.java) | 两轮内读稿并创建提案，64,000 字符的私有计划只交给工具，宿主取得待确认引用 |
