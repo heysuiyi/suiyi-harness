@@ -2,6 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.resource.ResourceRef;
+import online.putl.harness.resource.ResourceTools;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
@@ -17,6 +18,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Session-local host facilities. Only the projected view crosses the model boundary. */
 public final class WorkspaceContext {
@@ -34,7 +36,6 @@ public final class WorkspaceContext {
     private ResourceDirectory directory;
     private Phase phase = Phase.REGISTERING;
     private Communication channel;
-    private ToolRegistry registry;
     private ContextAssembler assembler;
     private Predicate<Tool.Invocation> permitted = invocation -> true;
     private Predicate<ModelRequest> send = request -> true;
@@ -79,6 +80,12 @@ public final class WorkspaceContext {
     public void tool(Tool tool) {
         configuring();
         ToolRegistry.register(tools, tool);
+    }
+
+    public ResourceTools resourceTools() {
+        configuring();
+        if (directory == null) throw new IllegalStateException("Resource tools require openWorkspace");
+        return new ResourceAdapters(directory);
     }
 
     public void communication(Communication channel) {
@@ -156,30 +163,31 @@ public final class WorkspaceContext {
         phase = Phase.INITIALIZING;
         resources.forEach(resource -> resource.initialize().accept(this));
         resources.clear();
-        registry = new ToolRegistry(List.copyOf(tools.values()));
         assembler = new ContextAssembler(budget, block -> block.text().length(), data);
-        tools.clear();
         data.clear();
         phase = Phase.READY;
     }
 
     private WorkspaceView view(Role role, String task) {
         require(Phase.READY);
-        var view = new WorkspaceView(role, task, registry.names());
+        var view = new WorkspaceView(role, task, tools.keySet());
         views.forEach(source -> source.accept(view));
         return view;
     }
 
-    StageResources stageResources(Role role, List<ResourceRef> targets) {
-        return new StageResources(directory, role, targets);
-    }
-
-    WorkspaceTurn turn(Role role, String task, ArtifactStore artifacts, StageResources stage) {
-        var presented = view(role, task);
-        var tools = registry.forTurn(presented.targets(), invocation -> view(role, task)
-                .permits(invocation.call().name(), invocation.target().orElse(null)) && permitted.test(invocation));
-        return new WorkspaceTurn(artifacts, assembler, role, presented.environment(), presented.disabled(),
-                tools, ObservationRenderer.full(), span -> record(role, span), stage);
+    Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, List<ResourceRef> targets) {
+        var stage = new StageResources(directory, role, targets, event -> publish(role, event));
+        var registry = new ToolRegistry(tools.values().stream().map(tool -> ResourceAdapters.bind(tool, stage)).toList());
+        return () -> {
+            var presented = view(role, task);
+            var current = registry.forTurn(presented.targets(), invocation -> {
+                var call = invocation.call();
+                return view(role, task).permits(call.name(), invocation.target().orElse(null))
+                        && permitted.test(invocation) && ResourceAdapters.permits(tools.get(call.name()), stage, call);
+            });
+            return new WorkspaceTurn(artifacts, assembler, role, presented.environment(), presented.disabled(),
+                    current, ObservationRenderer.full(), span -> record(role, span), stage);
+        };
     }
 
     private void record(Role role, TextEvidence span) {
@@ -187,7 +195,7 @@ public final class WorkspaceContext {
         publish(role, span);
     }
 
-    Set<String> toolNames() { return registry.names(); }
+    Set<String> toolNames() { return Set.copyOf(tools.keySet()); }
     boolean canSend(ModelRequest request) { return send.test(request); }
 
     void close() {
@@ -206,7 +214,6 @@ public final class WorkspaceContext {
         views.clear();
         data.clear();
         channel = null;
-        registry = null;
         assembler = null;
         if (error != null) throw error;
     }

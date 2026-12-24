@@ -24,7 +24,7 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
                   Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
                   ObservationRenderer renderer, Consumer<TextEvidence> onRead) {
         this(artifacts, assembler, role, environment, disabled, tools, renderer, onRead,
-                new StageResources(null, role, List.of()));
+                new StageResources(null, role, List.of(), ignored -> {}));
     }
 
     @Override
@@ -32,7 +32,7 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
         var view = artifacts.view(role);
         if (!history.isEmpty()) checkVersion(history.get(0).version());
         var visible = tools.visible(role).stream().filter(t -> !disabled.contains(t.name())).toList();
-        var inputs = new TurnInputs(environment, visible, history, renderer);
+        var inputs = new TurnInputs(environment, visible, resources.project(history), renderer);
         var request = inputs.assemble(assembler, view, role, task, turn, maxTurns, cancelled, resources.inputs());
         return resources.select(request);
     }
@@ -56,6 +56,7 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
     @Override
     public void observed(Observation result) {
         result.evidence().forEach(onRead);
+        resources.observed(result);
     }
 
     @Override

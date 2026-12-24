@@ -74,9 +74,9 @@ public final class HarnessRuntime {
             }
             var stage = stages.next();
             var role = stage.role();
-            var resources = workspace.stageResources(role, targets);
+            var turns = workspace.stage(role, stage.task(), artifacts, targets);
             targets = List.of();
-            var loop = configure.apply(new AgentLoop(() -> workspace.turn(role, stage.task(), artifacts, resources), model))
+            var loop = configure.apply(new AgentLoop(turns, model))
                     .authorizingRequests(workspace::canSend)
                     .requiring(stage.acceptance());
             var result = channel == Communication.NONE

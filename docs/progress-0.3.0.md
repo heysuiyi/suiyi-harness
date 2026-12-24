@@ -21,3 +21,7 @@
 ### 03 任务目标与预算
 
 `Session.run(TaskRequest)` 只向首阶段提供目标，按角色解析并固定版本。模型通过 `ModelRequest.resources().targets()` 获取代号与预算内描述，每轮复核发送权限。`TaskTargetsTest` 验证优先级、跨阶段隔离、无效范围、撤权、版本冲突和可选描述裁剪。
+
+### 04 资源操作与发现
+
+`WorkspaceContext.resourceTools()` 创建普通工具。`on` 只接收本轮获准的目标，审批前后复核身份和范围。`discoveryTool` 隔离查询和翻页代号。成功取用和发现通过 `ResourceEvent` 反馈，`ResourceToolsTest` 验证授权、错误来源、同名候选和跨用户隔离。
