@@ -58,11 +58,16 @@ public final class WorkspaceExample implements AutoCloseable {
                 } else if (path.startsWith("/api/sections/")) {
                     var section = guide.open(path.substring("/api/sections/".length()));
                     send(exchange, 200, "application/json", "{\"text\":" + quote(section.text()) + "}");
-                } else if (Set.of("/", "/app.js", "/style.css").contains(path)) {
+                } else if (Set.of("/", "/app.js", "/style.css", "/icon.svg").contains(path)) {
                     var file = path.equals("/") ? "/index.html" : path;
                     try (var input = WorkspaceExample.class.getResourceAsStream("/web" + file)) {
                         if (input == null) throw new IOException("Missing web asset");
-                        var type = path.equals("/") ? "text/html" : path.endsWith(".css") ? "text/css" : "text/javascript";
+                        var type = switch (path) {
+                            case "/" -> "text/html";
+                            case "/style.css" -> "text/css";
+                            case "/icon.svg" -> "image/svg+xml";
+                            default -> "text/javascript";
+                        };
                         send(exchange, 200, type, new String(input.readAllBytes(), UTF_8));
                     }
                 } else {

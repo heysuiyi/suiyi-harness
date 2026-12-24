@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>suiyi · 文档工作区</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true"><defs>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M3 5q5-1 9 2 4-3 9-2v14q-5-1-9 2-4-3-9-2ZM12 7v14"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14q0 2 2 2h12q2 0 2-2V10ZM13 3v7h7M8 14h8M8 17h5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6 6 6-6-6-6"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7 7-7-7 7-7"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M4 20h16q2 0 2-2V8q0-2-2-2h-8L9 3H4Q2 3 2 5v13q0 2 2 2ZM2 10h20"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  </defs></svg>
+  <header class="top">
+    <span class="mark"><svg><use href="#book"/></svg></span><strong>suiyi</strong>
+    <span class="slash">/</span><span>文档工作区</span><small>0.3.0</small>
+    <span class="offline">本地运行 · 规则模型</span>
+    <button id="resetChat" title="清空对话" aria-label="清空对话"><svg><use href="#reset"/></svg></button>
+    <button id="drawer" aria-controls="workspace"><svg><use href="#folder"/></svg>工作区</button>
+  </header>
+  <main>
+    <section id="chat" aria-label="对话">
+      <div id="feed">
+        <div id="intro">
+          <svg class="art" viewBox="0 0 132 94" fill="none" aria-hidden="true">
+            <ellipse cx="64" cy="84" rx="52" ry="6" fill="#e2ede7"/>
+            <g stroke-linejoin="round" stroke-linecap="round" stroke-width="2">
+              <rect width="52" height="59" x="43" y="10" rx="6" transform="rotate(10 43 10)" stroke="#6c9388" fill="#d1e9de"/>
+              <g transform="rotate(-10 48 47)" stroke="#215e50">
+                <rect x="24" y="17" width="55" height="64" rx="6" fill="#fbfdfb"/>
+                <path d="M35 31h17M35 42h32M35 50h28M35 58h21" stroke="#7ca69a"/>
+                <path d="M35 31h17" stroke-width="3"/>
+              </g>
+              <path d="M74 35h31a12 12 0 0 1 12 12v10a12 12 0 0 1-12 12H87L75 79V69a12 12 0 0 1-13-12V47a12 12 0 0 1 12-12Z" fill="#237762" stroke="#175f4e"/>
+              <path d="M106 16v10M101 21h10M13 28v6M10 31h6" stroke="#d59846"/>
+            </g>
+            <g fill="white"><circle cx="79" cy="52" r="2.4"/><circle cx="90" cy="52" r="2.4"/><circle cx="101" cy="52" r="2.4"/></g>
+          </svg>
+          <h1>你想读哪一节？</h1>
+          <p>选中章节摘录原文，或输入标题关键词查找。</p>
+          <div id="prompts"></div>
+        </div>
+        <div id="messages" role="log" aria-live="polite"></div>
+      </div>
+      <div class="composer">
+        <form id="ask">
+          <div id="context" hidden>
+            <button type="button" id="focused"></button>
+            <button type="button" id="remove" title="移除选中章节" aria-label="移除选中章节"><svg><use href="#x"/></svg></button>
+          </div>
+          <textarea id="question" aria-label="输入请求" maxlength="300" rows="2" placeholder="查找标题关键词，或输入「摘录这里」"></textarea>
+          <div class="actions">
+            <button type="button" id="pick"><svg><use href="#folder"/></svg>选取章节</button>
+            <span class="keyhint">Enter 发送</span>
+            <button id="send" disabled aria-label="发送"><svg><use href="#up"/></svg></button>
+          </div>
+        </form>
+        <p class="notice">仅检索标题、摘录原文，不调用外部模型。</p>
+      </div>
+    </section>
+    <aside id="workspace" aria-label="工作区">
+      <div class="bar">
+        <svg><use href="#folder"/></svg><b>工作区</b><span id="count"></span>
+        <button id="closePanel" aria-label="返回对话"><svg><use href="#x"/></svg></button>
+      </div>
+      <section id="browser">
+        <label class="filter"><svg><use href="#search"/></svg><input type="search" id="filter" placeholder="筛选文件或章节" aria-label="筛选文件或章节"></label>
+        <div class="directory">suiyi-harness <span>/</span> docs</div>
+        <div id="tree"></div>
+      </section>
+      <section id="preview" hidden>
+        <button id="list"><svg><use href="#back"/></svg>返回目录</button>
+        <div id="location"></div>
+        <h2 id="heading"></h2>
+        <article id="body"></article>
+        <div class="fixed"><button id="extract"><svg><use href="#book"/></svg>摘录这一节</button></div>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>
