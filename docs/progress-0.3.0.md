@@ -57,3 +57,34 @@
 ### 12 验收负例 · 撤权与越界
 
 补测发现后撤销使用权限、伪造候选为来源、提供者擅自扩大选区以及替换工作区。分别确认业务函数未运行、来源验收拒绝、选区冲突和跨工作区拒绝。
+
+## 验收对照
+
+编号与[设计稿第 9 节](design-0.3.0.md#9-验收标准)一致。测试使用确定性模型。业务状态、授权与确认记录由宿主或测试替身提供。
+
+| 编号 | 验证结果 | 对应测试或独立示例 |
+| --- | --- | --- |
+| 01 | 旧普通工具、对话与会话回归通过。用 0.2.1 编译的独立类在新 JAR 下正常运行 | [HarnessTest](../src/test/java/online/putl/harness/HarnessTest.java)、[Inspection](../examples/inspection/src/main/java/online/putl/example/Inspection.java) |
+| 02 | UI 在无会话、无模型调用的情况下获取候选和资源描述 | [WorkspaceHandleTest](../src/test/java/online/putl/harness/WorkspaceHandleTest.java) |
+| 03 | 同一提供者处理两种无版本、无搜索的非文本对象 | [WorkspaceResourceFlowTest](../src/test/java/online/putl/harness/WorkspaceResourceFlowTest.java) |
+| 04 | 两个会话并发访问不同目标，关闭其中一个后另一个仍可运行 | [WorkspaceResourceFlowTest](../src/test/java/online/putl/harness/WorkspaceResourceFlowTest.java)、[WorkspaceCoordinationTest](../src/test/java/online/putl/harness/WorkspaceCoordinationTest.java) |
+| 05 | 消息显式附加的对象优先于界面焦点，实时目标失配时工具拒绝执行 | [ResourceContractTest](../src/test/java/online/putl/harness/ResourceContractTest.java)、[WorkspaceResourceFlowTest](../src/test/java/online/putl/harness/WorkspaceResourceFlowTest.java) |
+| 06 | 同名候选按代号区分，翻页不能跨查询或跨用户，重复搜索不制造重复目标 | [ResourceToolsTest](../src/test/java/online/putl/harness/ResourceToolsTest.java) |
+| 07 | 越界引用、旧代号、原始主键及扩大选区都无法派发 | [ResourceToolsTest](../src/test/java/online/putl/harness/ResourceToolsTest.java)、[WorkspaceResourceFlowTest](../src/test/java/online/putl/harness/WorkspaceResourceFlowTest.java) |
+| 08 | 发现后撤权、审批中切换目标、观察后禁止外发分别在下一检查点被拦截 | [ResourceToolsTest](../src/test/java/online/putl/harness/ResourceToolsTest.java)、[WorkspaceResourceFlowTest](../src/test/java/online/putl/harness/WorkspaceResourceFlowTest.java) |
+| 09 | 解析旧版本得到新版本时报告冲突。实际返回对象不符时无来源、无错误内容外发 | [WorkspaceHandleTest](../src/test/java/online/putl/harness/WorkspaceHandleTest.java)、[ResourceToolsTest](../src/test/java/online/putl/harness/ResourceToolsTest.java) |
+| 10 | 描述按数据处理，可选说明按预算移除，必需目标过大时停止 | [TaskTargetsTest](../src/test/java/online/putl/harness/TaskTargetsTest.java) |
+| 11 | 拒绝仅发现、伪造、截断、已裁掉、跨阶段或直接完成前不可见的来源 | [ResourceCitationTest](../src/test/java/online/putl/harness/ResourceCitationTest.java)、[ResourceToolsTest](../src/test/java/online/putl/harness/ResourceToolsTest.java) |
+| 12 | 来源可在改名后定位。版本变化时报告冲突，撤权后返回不可用 | [WorkspaceResourceFlowTest](../src/test/java/online/putl/harness/WorkspaceResourceFlowTest.java) |
+| 13 | 重复确认仅写一次，取消后核对回执，输出失败不重放 | [ConfirmedUpdate](../examples/inspection/src/main/java/online/putl/example/ConfirmedUpdate.java)、[ToolOutcomeTest](../src/test/java/online/putl/harness/ToolOutcomeTest.java)、[StreamingToolTest](../src/test/java/online/putl/harness/core/StreamingToolTest.java) |
+| 14 | 初始化失败逆序清理自有对象，活跃会话和用户访问会阻止关闭句柄 | [WorkspaceHandleTest](../src/test/java/online/putl/harness/WorkspaceHandleTest.java) |
+| 15 | 独立 Maven 项目通过公开 API 跑通控制台选择、发现、引用跳转和宿主审批 | [SharedWorkspace](../examples/inspection/src/main/java/online/putl/example/SharedWorkspace.java)、[ConfirmedUpdate](../examples/inspection/src/main/java/online/putl/example/ConfirmedUpdate.java) |
+
+## 最终验证
+
+- 在空白构建目录仅复制 `pom.xml` 和 `src/`，执行 `mvn --offline verify`。179 项测试中 178 项通过，失败和错误均为 0，跳过 1 项。相对基线新增的 34 项测试全部通过。
+- [ProjectEnvironmentTest](../src/test/java/online/putl/harness/runtime/environment/ProjectEnvironmentTest.java) 的 `rejectsSymbolicLinksForBothDirectoriesAndRules` 在当前 Windows 账户下缺少创建符号链接的特权。沙箱外单独复核仍跳过，未变更系统权限或放宽断言。
+- 全新构建与工作目录中的 `target/suiyi-harness-0.3.0.jar` 包含的 135 个类文件逐字节一致。`jdeps --print-module-deps` 输出 `java.base`。
+- 通过工作目录内隔离的 Maven 本地仓库验证 [examples/inspection](../examples/inspection/) 能独立解析 0.3.0 并运行。旧版编译的 `Inspection` 使用新 JAR 运行得到 90 秒、2 轮。复现新消费端见[构建与运行](../README.md#用于其他项目)。
+
+本次未连接外部模型和生产数据源，未发布远程制品。业务成员资格验证、服务端数据过滤、真实事务以及回执的持久化由应用实现。
