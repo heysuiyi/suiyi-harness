@@ -16,7 +16,10 @@ public final class Session implements AutoCloseable {
     }
 
     public RunResult run(String task) {
-        if (task.isBlank()) throw new IllegalArgumentException("Empty task");
+        return run(new TaskRequest(task));
+    }
+
+    public RunResult run(TaskRequest task) {
         synchronized (this) {
             if (context == null || running) throw new IllegalStateException("Session is closed or busy");
             running = true;

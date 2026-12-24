@@ -58,8 +58,9 @@ public final class HarnessRuntime {
         return (task, tools) -> order.stream().map(role -> new Stage(role, task)).toList();
     }
 
-    RunResult run(WorkspaceContext workspace, String task) {
-        var stages = List.copyOf(plan.stages(task, workspace.toolNames())).iterator();
+    RunResult run(WorkspaceContext workspace, TaskRequest task) {
+        var stages = List.copyOf(plan.stages(task.text(), workspace.toolNames())).iterator();
+        var targets = task.targets();
         if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
         var channel = workspace.communication();
         var artifacts = new ArtifactStore(Map.of());
@@ -73,7 +74,9 @@ public final class HarnessRuntime {
             }
             var stage = stages.next();
             var role = stage.role();
-            var loop = configure.apply(new AgentLoop(() -> workspace.turn(role, stage.task(), artifacts), model))
+            var resources = workspace.stageResources(role, targets);
+            targets = List.of();
+            var loop = configure.apply(new AgentLoop(() -> workspace.turn(role, stage.task(), artifacts, resources), model))
                     .authorizingRequests(workspace::canSend)
                     .requiring(stage.acceptance());
             var result = channel == Communication.NONE

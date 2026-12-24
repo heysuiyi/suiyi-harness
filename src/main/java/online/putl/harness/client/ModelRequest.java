@@ -10,13 +10,19 @@ import java.util.function.BooleanSupplier;
 
 /** Structured tools and observations are projections of the budgeted context, not extra inputs. */
 public record ModelRequest(int turn, ContextAssembler.Context context, List<Tool.Spec> tools,
-                           List<Observation> observations, BooleanSupplier cancelled) {
+                           List<Observation> observations, BooleanSupplier cancelled, ModelResources resources) {
     public ModelRequest {
         if (turn < 1) throw new IllegalArgumentException("Invalid turn");
         Objects.requireNonNull(context);
         tools = List.copyOf(tools);
         observations = List.copyOf(observations);
         Objects.requireNonNull(cancelled);
+        Objects.requireNonNull(resources);
+    }
+
+    public ModelRequest(int turn, ContextAssembler.Context context, List<Tool.Spec> tools,
+                        List<Observation> observations, BooleanSupplier cancelled) {
+        this(turn, context, tools, observations, cancelled, ModelResources.EMPTY);
     }
 
     /** Use alongside native tool definitions and exchanges to avoid sending them twice. */

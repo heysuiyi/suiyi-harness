@@ -18,14 +18,23 @@ import java.util.function.Consumer;
 /** The input and the tool dispatch share this decision's snapshot and host bindings. */
 record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
                      Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
-                     ObservationRenderer renderer, Consumer<TextEvidence> onRead) implements TurnRuntime {
+                     ObservationRenderer renderer, Consumer<TextEvidence> onRead,
+                     StageResources resources) implements TurnRuntime {
+    WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
+                  Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
+                  ObservationRenderer renderer, Consumer<TextEvidence> onRead) {
+        this(artifacts, assembler, role, environment, disabled, tools, renderer, onRead,
+                new StageResources(null, role, List.of()));
+    }
+
     @Override
     public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
         var view = artifacts.view(role);
         if (!history.isEmpty()) checkVersion(history.get(0).version());
         var visible = tools.visible(role).stream().filter(t -> !disabled.contains(t.name())).toList();
         var inputs = new TurnInputs(environment, visible, history, renderer);
-        return inputs.assemble(assembler, view, role, task, turn, maxTurns, cancelled);
+        var request = inputs.assemble(assembler, view, role, task, turn, maxTurns, cancelled, resources.inputs());
+        return resources.select(request);
     }
 
     @Override

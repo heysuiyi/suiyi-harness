@@ -1,6 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.resource.ResourceRef;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
@@ -169,12 +170,16 @@ public final class WorkspaceContext {
         return view;
     }
 
-    WorkspaceTurn turn(Role role, String task, ArtifactStore artifacts) {
+    StageResources stageResources(Role role, List<ResourceRef> targets) {
+        return new StageResources(directory, role, targets);
+    }
+
+    WorkspaceTurn turn(Role role, String task, ArtifactStore artifacts, StageResources stage) {
         var presented = view(role, task);
         var tools = registry.forTurn(presented.targets(), invocation -> view(role, task)
                 .permits(invocation.call().name(), invocation.target().orElse(null)) && permitted.test(invocation));
         return new WorkspaceTurn(artifacts, assembler, role, presented.environment(), presented.disabled(),
-                tools, ObservationRenderer.full(), span -> record(role, span));
+                tools, ObservationRenderer.full(), span -> record(role, span), stage);
     }
 
     private void record(Role role, TextEvidence span) {
