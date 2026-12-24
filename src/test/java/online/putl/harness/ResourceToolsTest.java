@@ -205,6 +205,26 @@ class ResourceToolsTest {
     }
 
     @Test
+    void revocationAfterDiscoveryBlocksDispatchAndCandidatesCannotSubstituteForEvidence() {
+        var app = app(call -> fail("No approval after revocation"), call -> fail()).model(r -> {
+            if (r.turn() == 1) return find("search", "same", "");
+            if (r.turn() == 2) {
+                revoked.set(true);
+                return inspect("denied", first(r));
+            }
+            assertEquals(Observation.Status.DENIED, r.observations().get(1).status());
+            return new Decision.Finish("unverified").citing(first(r));
+        }).build();
+        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
+            var result = s.run("find");
+            assertEquals(REJECTED, result.status());
+            assertTrue(result.citations().isEmpty());
+        }
+        assertEquals(0, executions.get());
+        assertEquals(List.of(ResourceEvent.Kind.DISCOVERED), events.stream().map(ResourceEvent::kind).toList());
+    }
+
+    @Test
     void checksUseAgainAfterSingleApproval() {
         var approvals = new AtomicInteger();
         var app = app(call -> {

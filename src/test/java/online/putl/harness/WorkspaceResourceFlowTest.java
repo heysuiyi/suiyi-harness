@@ -78,6 +78,22 @@ class WorkspaceResourceFlowTest {
     }
 
     @Test
+    void providerCannotBroadenTheSelectionOrSubstituteAnotherWorkspace() {
+        var part = new ResourceRef("w", a.id(), Optional.empty(), Optional.of(new Selector("part", "3")));
+        var foreign = new ResourceRef("different", a.id(), Optional.empty(), part.selector());
+        for (var substituted : List.of(a, foreign)) {
+            var app = Harness.builder().model(r -> fail("Invalid target reached the model"))
+                    .workspace(Workspace.builder().provider("main", binding ->
+                            (actor, ref) -> provider.resolve(actor, substituted)).build()).build();
+            try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
+                var result = s.run(request(part));
+                assertEquals(substituted == a ? CONFLICT : DENIED, result.status());
+                assertTrue(result.trace().isEmpty());
+            }
+        }
+    }
+
+    @Test
     void submissionRemainsFixedAcrossUiChangesButALiveTargetRejectsSwitchDuringApproval() {
         for (boolean live : List.of(false, true)) {
             var active = new AtomicReference<>(a);
@@ -94,7 +110,7 @@ class WorkspaceResourceFlowTest {
                             return call.observed(call.ref(), "done");
                         }));
                     }).build()).model(r -> {
-                        if (!live) active.set(b);
+                        if (!live) active.set(new ResourceRef("w", new ResourceId("main", "c")));
                         if (r.turn() == 2 && live) {
                             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
                             return new Decision.Ask("Confirm the new selection");
