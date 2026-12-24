@@ -40,17 +40,22 @@ function searchOnly(text) {
 function syncContext() {
   $('context').hidden = !ui.current || searchOnly($('question').value.trim());
 }
+function sectionLabel(item) {
+  const repeated = ui.sections.some(other => other.file === item.file &&
+    other.title === item.title && other.line !== item.line);
+  return repeated ? 'L' + item.line + ' · ' + item.title : item.title;
+}
 function select(item) {
   ui.current = item;
   syncContext();
   $('focused').replaceChildren();
   if (item) {
     ui.openFiles.add(item.file);
-    $('focused').append(icon('doc'), node('span', '', item.title));
+    $('focused').append(icon('doc'), node('span', '', sectionLabel(item)));
     $('focused').title = item.file + ' · L' + item.line;
   }
   const suggestions = [];
-  if (item) suggestions.push(['book', '摘录「' + item.title + '」', () => ask('摘录选中章节', item)]);
+  if (item) suggestions.push(['book', '摘录「' + sectionLabel(item) + '」', () => ask('摘录选中章节', item)]);
   else suggestions.push(['folder', '从工作区选取章节', showList]);
   suggestions.push(['search', '查找 核心抽象', () => ask('查找 核心抽象', null)]);
   suggestions.push(['search', '查找 工作区', () => ask('查找 工作区', null)]);
@@ -81,7 +86,7 @@ function renderTree() {
     if (!expanded) continue;
     const list = node('div', 'branches');
     for (const item of items) {
-      const row = button('section', null, item.title, () => preview(item));
+      const row = button('section', null, sectionLabel(item), () => preview(item));
       if (ui.current?.key === item.key) {
         row.setAttribute('aria-current', 'true');
         row.append(icon('check'));
@@ -161,7 +166,7 @@ async function ask(text, item) {
   setDrawer(false);
   $('intro').hidden = true;
   const msg = node('div', 'bubble', text);
-  if (item) msg.prepend(button('attachment', 'doc', item.title, () => preview(item)));
+  if (item) msg.prepend(button('attachment', 'doc', sectionLabel(item), () => preview(item)));
   $('messages').append(msg);
   const reply = assistant();
   const status = node('small', 'status', '正在查阅…');
@@ -181,7 +186,7 @@ async function ask(text, item) {
     }
     reply.append(node('p', 'answer', plain(response.message)));
     for (const choice of response.choices) {
-      const option = button('option', 'doc', choice.title + ' · ' + choice.file, () => {
+      const option = button('option', 'doc', sectionLabel(choice) + ' · ' + choice.file, () => {
         if (ui.sending) return;
         $('filter').value = '';
         select(choice);

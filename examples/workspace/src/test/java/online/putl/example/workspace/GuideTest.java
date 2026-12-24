@@ -61,6 +61,20 @@ class GuideTest {
         }
     }
 
+    @Test void sameTitleInOneFileKeepsItsLineAndIdentityAfterSelection() {
+        var manual = new Manual(Map.of("notes.md", "## 附注\n第一处\n## 附注\n第二处"));
+        try (var guide = new Guide(manual, new Manual.Reader(Set.of("notes.md")))) {
+            var reply = guide.ask("查找 附注", "");
+            assertEquals(NEEDS_INPUT, reply.status());
+            assertEquals(List.of(1, 3), reply.choices().stream().map(Manual.Section::line).toList());
+            var second = reply.choices().get(1);
+            assertNotEquals(reply.choices().get(0).key(), second.key());
+            var answer = guide.ask("摘录这里", second.key());
+            assertEquals("第二处", answer.message());
+            assertEquals(second, guide.open(answer.citations().get(0).key()));
+        }
+    }
+
     @Test void everyPackagedSectionHasAWorkingRoundTrip() throws Exception {
         try (var guide = new Guide(Manual.load(), new Manual.Reader(Set.copyOf(Manual.FILES)))) {
             var sections = guide.browse();
