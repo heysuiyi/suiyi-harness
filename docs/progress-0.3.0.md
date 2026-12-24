@@ -29,3 +29,7 @@
 ### 05 来源核验与最终交付
 
 `Decision.Finish.citing` 选择来源，运行时仅对最后一次请求实际包含的成功反馈复核展示权限。阶段验收读取 `finish.citations()`，只有验收和成果提交都通过后才交付 `RunResult.citations()`。`ResourceCitationTest` 覆盖伪造、预算裁剪、跨阶段重放、直接完成及撤权。
+
+### 06 独立消费端
+
+`examples/inspection` 依赖本次构建的 0.3.0 JAR。新增 `SharedWorkspace` 控制台示例，用两个会话分别处理用户点选和模型发现的目标，再按来源打开原版本。独立 Maven 打包与运行通过，原有 `Inspection` 仍输出 90 秒。
