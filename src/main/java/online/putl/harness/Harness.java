@@ -5,6 +5,7 @@ import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.observability.RunEvent;
+import online.putl.harness.resource.WorkspaceHandle;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
@@ -37,11 +38,21 @@ public final class Harness {
     public static Builder builder() { return new Builder(); }
 
     public Session open(Object... inputs) {
-        var context = new WorkspaceContext(List.of(inputs), tools);
+        if (!workspace.providers().isEmpty()) throw new IllegalStateException("Use openWorkspace with a verified scope");
+        return openSession(null, () -> {}, inputs);
+    }
+
+    /** The host must verify membership and supply its own trusted scope before opening. */
+    public WorkspaceHandle openWorkspace(String workspaceId, Object verifiedScope) {
+        return new OpenWorkspace(this, workspaceId, verifiedScope, workspace.providers());
+    }
+
+    Session openSession(ResourceDirectory directory, Runnable release, Object[] inputs) {
+        var context = new WorkspaceContext(List.of(inputs), tools, directory);
         try {
             workspace.prepare(context);
             context.initialize(budget);
-            return new Session(context, runtime);
+            return new Session(context, runtime, release);
         } catch (RuntimeException | Error failure) {
             try {
                 context.close();

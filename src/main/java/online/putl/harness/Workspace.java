@@ -1,9 +1,12 @@
 package online.putl.harness;
 
+import online.putl.harness.resource.ResourceProvider;
+import online.putl.harness.resource.WorkspaceBinding;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,8 @@ public interface Workspace {
 
     /** Tools known without opening the workspace. Register scope-dependent tools in prepare. */
     default List<Tool> tools() { return List.of(); }
+
+    default Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() { return Map.of(); }
 
     static Builder builder() { return new Builder(); }
 
@@ -36,7 +41,17 @@ public interface Workspace {
 
     final class Builder {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final Map<String, Function<WorkspaceBinding, ResourceProvider>> providers = new LinkedHashMap<>();
         private final List<Consumer<WorkspaceContext>> declarations = new ArrayList<>();
+
+        /** One instance per open handle. Resource and tool components below still initialize per session. */
+        public Builder provider(String name, Function<WorkspaceBinding, ResourceProvider> factory) {
+            if (name.isBlank()) throw new IllegalArgumentException("Empty provider name");
+            if (providers.putIfAbsent(name, Objects.requireNonNull(factory)) != null) {
+                throw new IllegalStateException("Duplicate provider: " + name);
+            }
+            return this;
+        }
 
         public Builder tool(Tool tool) {
             ToolRegistry.register(tools, tool);
@@ -70,9 +85,13 @@ public interface Workspace {
 
         public Workspace build() {
             var registered = List.copyOf(tools.values());
+            var factories = Collections.unmodifiableMap(new LinkedHashMap<>(providers));
             var steps = List.copyOf(declarations);
             return new Workspace() {
                 @Override public List<Tool> tools() { return registered; }
+                @Override public Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() {
+                    return factories;
+                }
                 @Override public void prepare(WorkspaceContext context) {
                     steps.forEach(step -> step.accept(context));
                 }

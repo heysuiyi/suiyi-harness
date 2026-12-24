@@ -6,7 +6,6 @@ import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -30,7 +29,8 @@ public final class WorkspaceContext {
     private final List<ContextAssembler.Contributor> data = new ArrayList<>();
     private final Map<Role, ReadHistory> histories = new HashMap<>();
     private final Map<Class<?>, List<BiConsumer<Role, Object>>> listeners = new HashMap<>();
-    private final ArrayDeque<AutoCloseable> owned = new ArrayDeque<>();
+    private final OwnedResources owned = new OwnedResources();
+    private ResourceDirectory directory;
     private Phase phase = Phase.REGISTERING;
     private Communication channel;
     private ToolRegistry registry;
@@ -38,7 +38,8 @@ public final class WorkspaceContext {
     private Predicate<Tool.Invocation> permitted = invocation -> true;
     private Predicate<ModelRequest> send = request -> true;
 
-    WorkspaceContext(List<Object> inputs, Map<String, Tool> declared) {
+    WorkspaceContext(List<Object> inputs, Map<String, Tool> declared, ResourceDirectory directory) {
+        this.directory = directory;
         this.inputs = inputs;
         tools.putAll(declared);
     }
@@ -139,8 +140,7 @@ public final class WorkspaceContext {
     /** Only explicitly owned resources are closed, in reverse order, also on a failed open. */
     public <T extends AutoCloseable> T own(T resource) {
         configuring();
-        owned.push(resource);
-        return resource;
+        return owned.add(resource);
     }
 
     void initialize(int budget) {
@@ -190,16 +190,8 @@ public final class WorkspaceContext {
         listeners.clear();
         histories.values().forEach(ReadHistory::clear);
         histories.clear();
-        IllegalStateException error = null;
-        while (!owned.isEmpty()) {
-            try {
-                owned.pop().close();
-            } catch (Exception failure) {
-                if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-                if (error == null) error = new IllegalStateException("Workspace cleanup failed", failure);
-                else error.addSuppressed(failure);
-            }
-        }
+        var error = owned.release();
+        directory = null;
         bindings.clear();
         inputs = List.of();
         permitted = invocation -> false;

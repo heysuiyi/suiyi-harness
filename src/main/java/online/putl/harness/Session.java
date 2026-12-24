@@ -2,15 +2,17 @@ package online.putl.harness;
 
 import online.putl.harness.core.RunResult;
 
-/** One open workspace. Only the session owns its lifetime and excludes concurrent runs. */
+/** Serial runs share session bindings. A handle stays alive until its last session closes. */
 public final class Session implements AutoCloseable {
     private WorkspaceContext context;
     private final HarnessRuntime runtime;
     private boolean running;
+    private Runnable release;
 
-    Session(WorkspaceContext context, HarnessRuntime runtime) {
+    Session(WorkspaceContext context, HarnessRuntime runtime, Runnable release) {
         this.context = context;
         this.runtime = runtime;
+        this.release = release;
     }
 
     public RunResult run(String task) {
@@ -37,6 +39,11 @@ public final class Session implements AutoCloseable {
             closing = context;
             context = null;
         }
-        closing.close();
+        try {
+            closing.close();
+        } finally {
+            release.run();
+            release = null;
+        }
     }
 }
