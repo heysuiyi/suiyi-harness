@@ -119,6 +119,21 @@ class ResourceToolsTest {
     }
 
     @Test
+    void repeatedPagesReuseStageLocalAliasesAndAllowRepetitionDetection() {
+        var app = app(call -> true, call -> fail()).stopOnRepetition(2, Set.of("find")).model(r -> {
+            if (r.turn() > 1) {
+                assertEquals(2, r.resources().targets().size());
+                assertEquals(1, Set.copyOf(r.resources().cursors().values()).size());
+            }
+            return find("q" + r.turn(), "same", "");
+        }).build();
+        try (var h = app.openWorkspace("w", "owner"); var session = h.openSession()) {
+            assertEquals(NO_PROGRESS, session.run("find").status());
+            assertEquals(2, searches.size());
+        }
+    }
+
+    @Test
     void cursorMustBelongToThisQueryAndStageAndCannotBeSharedWithAnotherUser() {
         var old = new AtomicReference<String>();
         var app = app(request -> {

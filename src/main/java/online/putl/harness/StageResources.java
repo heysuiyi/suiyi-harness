@@ -25,6 +25,9 @@ final class StageResources {
     private final Role role;
     private final List<ResourceRef> submitted;
     private final Map<String, Resource> pinned = new LinkedHashMap<>();
+    // Stable names keep repeated queries deterministic. Only the per-request maps below grant access.
+    private final Map<ResourceRef, String> aliases = new HashMap<>();
+    private final Map<Continuation, Cursor> continuations = new HashMap<>();
     private final Consumer<ResourceEvent> events;
     private final Map<String, Page> pages = new HashMap<>();
     private final Map<String, Read> reads = new HashMap<>();
@@ -32,7 +35,8 @@ final class StageResources {
     private final Map<String, Cursor> cursors = new HashMap<>();
     private final Map<String, Citation> sources = new HashMap<>();
 
-    private record Cursor(String token, String tool, String query, String raw) {}
+    private record Continuation(String tool, String query, String raw) {}
+    private record Cursor(String token, Continuation value) {}
     private record Page(Map<String, Resource> items, Cursor cursor, String text) {}
     private record Read(ResourceRef ref, String source) {}
 
@@ -50,12 +54,14 @@ final class StageResources {
     /** Resolve inside the first turn so revocation and conflicts are ordinary run outcomes. */
     private void pin() {
         if (directory == null) throw new SecurityException("No resource scope");
-        var unique = new LinkedHashMap<ResourceRef, Resource>();
         for (var ref : submitted) {
             var resource = directory.resolve(role, DESCRIBE, ref).orElseThrow(SecurityException::new);
-            unique.putIfAbsent(resource.ref(), resource);
+            pinned.putIfAbsent(alias(resource.ref()), resource);
         }
-        unique.values().forEach(resource -> pinned.put(token("r"), resource));
+    }
+
+    private String alias(ResourceRef ref) {
+        return aliases.computeIfAbsent(ref, ignored -> token("r"));
     }
 
     List<Block> inputs() {
@@ -98,11 +104,12 @@ final class StageResources {
         String key = call.arguments().get("cursor");
         if (key.isEmpty()) return true;
         var cursor = cursors.get(key);
-        return cursor != null && call.name().equals(cursor.tool()) && call.arguments().get("text").equals(cursor.query());
+        return cursor != null && call.name().equals(cursor.value().tool())
+                && call.arguments().get("text").equals(cursor.value().query());
     }
 
     Tool.Result discover(String provider, Tool.Call call, int pageSize) {
-        var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(Cursor::raw);
+        var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(c -> c.value().raw());
         var query = new ResourceQuery(call.arguments().get("text"), pageSize, cursor);
         var page = directory.discover(role, provider, query);
         var results = new LinkedHashMap<String, Resource>();
@@ -112,11 +119,14 @@ final class StageResources {
             if (ref.revision().isEmpty()) {
                 ref = directory.resolve(role, DESCRIBE, ref).orElseThrow(SecurityException::new).ref();
             }
-            String alias = token("r");
-            results.put(alias, new Resource(ref, item.descriptor()));
+            String alias = alias(ref);
+            if (results.putIfAbsent(alias, new Resource(ref, item.descriptor())) != null) {
+                throw new IllegalStateException("Duplicate resolved candidate");
+            }
             text.add(describe(alias, item.descriptor()) + " " + item.descriptor().description());
         }
-        var next = page.nextCursor().map(raw -> new Cursor(token("p"), call.name(), query.text(), raw)).orElse(null);
+        var next = page.nextCursor().map(raw -> continuations.computeIfAbsent(
+                new Continuation(call.name(), query.text(), raw), key -> new Cursor(token("p"), key))).orElse(null);
         if (next != null) text.add("cursor=" + next.token());
         var projected = new Page(results, next, text.toString());
         pages.put(call.id(), projected);
@@ -148,9 +158,14 @@ final class StageResources {
         }).toList();
     }
 
-    private ModelResources.Target target(String alias, Resource resource, boolean includeDetail) {
+    private Resource authorizeSend(ResourceRef ref) {
+        return directory.resolve(role, SEND, ref).orElseThrow(SecurityException::new);
+    }
+
+    private ModelResources.Target target(String alias, Resource resource, boolean includeDetail,
+                                         Map<ResourceRef, Resource> authorized) {
         var descriptor = resource.descriptor();
-        var allowed = directory.resolve(role, SEND, resource.ref()).orElseThrow(SecurityException::new).descriptor();
+        var allowed = authorized.computeIfAbsent(resource.ref(), this::authorizeSend).descriptor();
         if (!descriptor.type().equals(allowed.type()) || !descriptor.name().equals(allowed.name())
                 || includeDetail && !descriptor.description().equals(allowed.description())) {
             throw new SecurityException("Resource projection changed");
@@ -173,17 +188,18 @@ final class StageResources {
         visible.clear();
         sources.clear();
         cursors.clear();
-        var targets = new ArrayList<ModelResources.Target>();
+        var authorized = new HashMap<ResourceRef, Resource>();
+        var targets = new LinkedHashMap<String, ModelResources.Target>();
         var selectedSources = new LinkedHashMap<String, String>();
         var selectedCursors = new LinkedHashMap<String, String>();
-        pinned.forEach((alias, resource) -> targets.add(target(alias, resource,
-                !request.context().omitted().contains(detail(alias)))));
+        pinned.forEach((alias, resource) -> targets.put(alias, target(alias, resource,
+                !request.context().omitted().contains(detail(alias)), authorized)));
         for (var observation : request.observations()) {
             if (observation.status() != Observation.Status.SUCCESS) continue;
             var id = observation.call().id();
             var page = pages.get(id);
             if (page != null && page.text().equals(observation.text())) {
-                page.items().forEach((alias, resource) -> targets.add(target(alias, resource, true)));
+                page.items().forEach((alias, resource) -> targets.put(alias, target(alias, resource, true, authorized)));
                 if (page.cursor() != null) {
                     cursors.put(page.cursor().token(), page.cursor());
                     selectedCursors.put(id, page.cursor().token());
@@ -191,13 +207,13 @@ final class StageResources {
             }
             var read = reads.get(id);
             if (read == null) continue;
-            directory.resolve(role, SEND, read.ref()).orElseThrow(SecurityException::new);
+            authorized.computeIfAbsent(read.ref(), this::authorizeSend);
             if (read.source() != null) {
                 sources.put(read.source(), new Citation(read.ref(), observation.call().name()));
                 selectedSources.put(id, read.source());
             }
         }
         return new ModelRequest(request.turn(), request.context(), request.tools(), request.observations(),
-                request.cancelled(), new ModelResources(targets, selectedSources, selectedCursors));
+                request.cancelled(), new ModelResources(List.copyOf(targets.values()), selectedSources, selectedCursors));
     }
 }
