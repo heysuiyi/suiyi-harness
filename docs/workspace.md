@@ -10,7 +10,17 @@
 
 通信支持进度、取消和同步审批。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。后者由工具通过 `Tool.Result.pause(reference)` 交回宿主引用，详见[跨请求确认示例](../examples/Proposal.java)。具体存储、目录扫描、技能格式及外部写入由业务负责。
 
-**[三项验收](#6-验收)通过即完成当前版本的功能开发。** 对话暂停与恢复、会话持久化、Web 和桌面端通信实现、并行协作或自主调度均在范围之外。
+本页保留[原有三项验收](#6-验收)。0.3.0 新增[共享工作区验收](design-0.3.0.md#9-验收标准)。持久化恢复、Web 和桌面端通信实现、并行协作或自主调度均由宿主按需提供。
+
+## 0.3.0 如何选择入口
+
+| 需求 | 入口 |
+| --- | --- |
+| 纯对话或仅用普通工具 | `harness.run(text)` |
+| 仅绑定会话组件、通信和订阅 | `harness.open(inputs...)` |
+| 用户需要浏览和定位资源，或让多个会话复用提供者 | `harness.openWorkspace(id, verifiedScope)`，随后用 `space.resources()` 和 `space.openSession(inputs...)` |
+
+注册 `Workspace.Builder.provider` 后必须通过句柄建立已验证的访问范围。`Workspace.Resource` 仍表示会话组件，业务对象使用 `online.putl.harness.resource.Resource`。每个会话独立提交 `TaskRequest`，关闭所有会话后再关闭句柄。详见[开发者接入指南](design-0.3.0.md#7-开发者接入指南)。
 
 ## 1. 使用者如何接入
 

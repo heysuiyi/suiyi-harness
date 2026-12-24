@@ -1,6 +1,6 @@
 # suiyi-harness
 
-**0.2.1** · Java 17+ · [补丁说明与迁移](docs/release-0.2.1.md)
+**0.3.0 源码版** · Java 17+ · [共享工作区设计](docs/design-0.3.0.md) · [开发者接入](docs/design-0.3.0.md#7-开发者接入指南) · [实现与验收](docs/progress-0.3.0.md)
 
 一个 Java 17 任务执行库。宿主提供模型、业务资源和权限。工作区为当前任务整理材料，模型决定下一步，运行时执行工具、检查结果并控制停止条件。
 
@@ -26,7 +26,7 @@ class ArticleAssistant {
 
 已有模型执行器的项目可以继续直接处理无工具、无交接的单次摘要和润色。需要按轮选择工具、限制资源范围或验收阶段成果时，再接入 Harness。
 
-用户选择项目或对话后再绑定资源时，用 `workspace(...)` 配置工作区，通过 `open(...)` 创建会话。同一份定义可以同时打开多个工作区域。
+仅使用会话组件时，用 `workspace(...)` 配置工作区，通过 `open(...)` 创建会话。同一份定义可以同时打开多个工作区域。
 
 ```java
 var coding = Harness.builder().model(modelClient).workspace(codingWorkspace).build();
@@ -36,7 +36,28 @@ try (var session = coding.open(projectPath)) {
 }
 ```
 
-[工作区与会话](docs/workspace.md) 介绍从首次打开项目到读取、审批和切换工作区域的完整过程。[模型接入与运行结果](docs/loop.md) 说明请求、停止状态和工具副作用。[设计与源码](docs/README.md) 说明各组件的分工。
+## 让用户和 Agent 指向同一对象
+
+在 `Workspace.builder()` 上通过 `provider(name, factory)` 接入业务数据源，通过 `context.resourceTools()` 注册需要向模型开放的操作。由宿主验证用户身份和成员资格，再调用 `openWorkspace`。用户可以先浏览，选定对象后再开启会话。
+
+```java
+try (var space = harness.openWorkspace(workspaceId, verifiedScope)) {
+    var ui = space.resources();
+    var page = ui.discover("main", new ResourceQuery(query, 20));
+    var selected = chooseInHost(page.items());
+    try (var session = space.openSession()) {
+        var task = new TaskRequest("看一下这里，说明依据。", List.of(selected.ref()), WorkspaceFocus.EMPTY);
+        var result = session.run(task);
+        if (result.status() == RunResult.Status.COMPLETED) {
+            result.citations().forEach(source -> ui.resolve(source.ref()).ifPresent(this::showSource));
+        }
+    }
+}
+```
+
+`chooseInHost` 和 `showSource` 代表应用的选择和展示逻辑。已有明确目标时可以直接附加引用，省去搜索。若用户稍后才点击来源，应使用届时有效的句柄重新鉴权。可运行的 [SharedWorkspace](examples/inspection/src/main/java/online/putl/example/SharedWorkspace.java) 包含提供者、角色、工具和模型适配器。
+
+[工作区与会话](docs/workspace.md) 介绍组件装配和生命周期。[模型接入与运行结果](docs/loop.md) 说明请求、来源、停止状态和工具副作用。[设计与源码](docs/README.md) 说明各组件的分工。
 
 ## 构建和运行
 
@@ -61,13 +82,13 @@ java -cp target/classes examples/Writing.java
 
 ## 用于其他项目
 
-通过有读取权限的 Nexus 聚合仓库 `maven-public` 获取正式版。在消费端的 `pom.xml` 中加入依赖。本地使用源码时，也可以先在仓库根目录执行 `mvn install`。
+本地验证 0.3.0 时，先在仓库根目录执行 `mvn install`，再在消费端的 `pom.xml` 中加入依赖。已发布版本的接入见 [0.2.1 补丁说明](docs/release-0.2.1.md)。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.2.1</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -75,8 +96,10 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "$HOME/.m2/repository/online/putl/suiyi-harness/0.2.1/suiyi-harness-0.2.1.jar"
+$jar = "$HOME/.m2/repository/online/putl/suiyi-harness/0.3.0/suiyi-harness-0.3.0.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
+java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
+java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 ```
 
-预期输出为 `Batch duration: 90 seconds (2 turns)`。
+`Inspection` 输出 `Batch duration: 90 seconds (2 turns)`。`SharedWorkspace` 分别回到 North v7 和 South v4。[ConfirmedUpdate](examples/inspection/src/main/java/online/putl/example/ConfirmedUpdate.java) 验证取消后核对回执、重复确认仅写入一次。

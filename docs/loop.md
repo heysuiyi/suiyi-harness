@@ -14,6 +14,12 @@
 
 渠道支持原生工具时，分别发送 `messages()`、`tools()` 和 `observations()`。保留调用 ID 和工具交换顺序。纯文本渠道可按 `context().blocks()` 的类型和来源渲染。两种方式选一种，避免重复发送。网关凭证、超时、错误处理和协议校验由宿主负责。
 
+### 工作区代号与来源
+
+`request.resources()` 是同一份预算结果的结构化视图。使用 `targets()` 获取可用目标的 `token()` 和 `descriptor()`。使用 `sources().get(callId)` 和 `cursors().get(callId)` 取得对应成功观察的来源和翻页代号。适配器按协议选用这些字段，避免把已包含在上下文中的数据重复发送。
+
+资源工具的 `ref` 参数只接受本轮目标代号。引用时用 `new Decision.Finish(answer).citing(sourceToken)`。运行时按最终请求核验来源，阶段验收可读 `finish.citations()`。只有 `COMPLETED` 才能交付 `result.citations()`。宿主点击时再按 `citation.ref()` 解析。禁止把代号当作下一阶段或下一次请求的输入凭据。
+
 ### 工具执行后如何结束本轮
 
 原有 `Tool.Handler`、`Reader` 和 `StreamingHandler` 继续返回观察。需要在工具执行后直接结束时，用 `Tool.responding(spec, authorize, handler)` 或 `Tool.bound(...)` 注册。
@@ -102,7 +108,7 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 | `NEEDS_INPUT` | 有 `pauseReference()` 时由宿主处理待确认记录，普通提问则展示问题并补齐信息 |
 | `REJECTED`、`DENIED` | 检查验收条件或请求权限。单次工具调用被拒绝时，模型可先收到 `DENIED` 观察并调整下一步 |
 | `TURN_LIMIT`、`CONTEXT_LIMIT` | 检查轮次和必需材料成本。最后一轮可能已经执行工具 |
-| `CONFLICT` | 核对成果版本及 `checkedArtifact` 指定的输入条件 |
+| `CONFLICT` | 核对成果版本、`checkedArtifact` 指定的输入条件及工作区引用的版本和选区 |
 | `DUPLICATE_CALL` | 同一阶段内复用了调用 ID，重复动作已被拦截 |
 | `NO_PROGRESS` | 启用重复检测的执行循环发现连续相同的成功读取 |
 | `CANCELLED` | 取消信号、线程中断或回调取消 |

@@ -1,6 +1,6 @@
 # suiyi-harness 0.3.0 详细设计 · 用户与 Agent 共享工作区
 
-**状态为设计草案，基线为 0.2.1，目标运行环境为 Java 17+。** 文中的新增类型、方法和 Java 片段用于说明拟议契约，尚未发布。当前用法见[工作区与会话](workspace.md)和[模型接入与运行结果](loop.md)。
+**0.3.0 已在本仓库实现，基线为 0.2.1，运行环境为 Java 17+。** 本文对应源码版，未发布到远程仓库。参见[实现与验收](progress-0.3.0.md)、[工作区与会话](workspace.md)和[模型接入与运行结果](loop.md)。
 
 **0.3.0 的目标是让用户和 Agent 能够指向同一份业务资源。** 用户从工作区找到对象，在对话中说明意图。Agent 在授权范围内找到并操作该对象。用户能从结果回到原对象，核对依据和实际变化。业务开发者只需对接自己的资源和操作，框架负责把这条路径贯通。
 
@@ -106,7 +106,7 @@ flowchart TB
 | `.provider(name, factory)`（新增） | 声明可解析业务资源的提供者 | 每次打开句柄时创建一次 |
 | `space.resources().resolve(ref)`（新增） | 查询当前用户可见的业务对象描述 | 按引用访问，按需执行 |
 
-文中称前两项为**组件装配**。新增的 `Resource` 为独立的顶层类型，建议与 `ResourceId`、`ResourceRef`、`ResourceProvider` 同放在 `online.putl.harness.resource` 包。保留旧嵌套类型及调用方式，导入冲突时显式写 `Workspace.Resource`。无须为每个业务对象注册一个组件或工具。
+文中称前两项为**组件装配**。新增的 `Resource` 为独立的顶层类型，与 `ResourceId`、`ResourceRef`、`ResourceProvider` 同放在 [online.putl.harness.resource](../src/main/java/online/putl/harness/resource/) 包。保留旧嵌套类型及调用方式，导入冲突时显式写 `Workspace.Resource`。无须为每个业务对象注册一个组件或工具。
 
 ### 3.2 打开和关闭的契约
 
@@ -154,13 +154,13 @@ public interface UserResources {
 }
 ```
 
-`UserResources` 仅供受信宿主调用。前端通过宿主接口取得过滤后的描述和引用。模型不能取得句柄、调用用户入口或选择自己的身份。宿主可以用同一引用实现预览和导航，无须通过模型执行工具。
+`WorkspaceBinding.scope` 和 `own` 只在工厂执行期间有效。提供者在实际访问时通过 `ResourceAccess` 取得当前身份、角色和用途。`UserResources` 仅供受信宿主调用。前端通过宿主接口取得过滤后的描述和引用。模型不能取得句柄、调用用户入口或选择自己的身份。宿主可以用同一引用实现预览和导航，无须通过模型执行工具。
 
 ## 4 资源身份与发现
 
 ### 4.1 最小资源模型
 
-一个业务对象只要能被稳定指向、能在授权后解释其含义，就可以作为资源。内容读取、搜索、层级、文本、写入和版本均为可选能力。以下为拟议的公共类型签名，省略包名、校验和防御性复制，各公开类型单独成文件。
+一个业务对象只要能被稳定指向、能在授权后解释其含义，就可以作为资源。内容读取、搜索、层级、文本、写入和版本均为可选能力。以下公共类型签名省略包名、校验、便捷构造器和防御性复制，各公开类型单独成文件。
 
 ```java
 public record ResourceId(String provider, String key) {}
@@ -302,11 +302,15 @@ sequenceDiagram
 
 开发者已经有业务服务时，界面可以直接调用该服务。需要让模型发起的那部分操作，开发者用 `Tool` 包装。一个资源可以支持多种操作，一个工具也可以处理多个类型的资源。无资源目标的工具保持原样。
 
-为避免接入方自己维护模型代号表，拟在 `WorkspaceContext.resourceTools()` 提供一组适配方法。以下接口中的 `on` 处理单目标操作，`discoveryTool` 面向可发现的提供者。二者返回的都是普通 [Tool](../src/main/java/online/putl/harness/runtime/tool/Tool.java)。
+`WorkspaceContext.resourceTools()` 提供一组适配方法，接入方无需自己维护模型代号表。以下接口中的 `on` 处理单目标操作，`discoveryTool` 面向可发现的提供者。二者返回的都是普通 [Tool](../src/main/java/online/putl/harness/runtime/tool/Tool.java)。
 
 ```java
 public interface ResourceTools {
-    Tool discoveryTool(String toolName, String provider);
+    default Tool discoveryTool(String toolName, String provider) {
+        return discoveryTool(toolName, provider, 20);
+    }
+
+    Tool discoveryTool(String toolName, String provider, int pageSize);
 
     Tool on(String provider, Tool.Spec spec,
             Predicate<ResourceCall> authorize,
@@ -346,7 +350,7 @@ public interface ResourceCall {
 
 `call.observed(actualRef, safeOutput)` 构造带来源的 `Tool.Result.next`。工具必须使用业务服务对**这次实际操作**返回的来源，不能用请求目标补造成功记录。运行时把来源与对应观察绑定，只有成功且内容可见时才把来源代号随反馈一起展示。发现候选、只解析描述、工具失败和普通字符串输出都不会自动取得来源代号。
 
-模型适配器把结构化来源选择映射为拟议的 `Decision.Finish.citing(...)`。框架按以下顺序处理。
+模型适配器把结构化来源选择映射为 `Decision.Finish.citing(...)`。框架按以下顺序处理。
 
 1. 校验所有来源代号均对应**最后一次模型请求实际包含的成功观察**，并属于本阶段。不能从正文中解析出「来源」，不能引用被预算裁掉的观察。`Tool.Result.complete` 也只能使用该次调用之前已经进入请求的来源。
 2. 以 `CITE` 用途检查来源的访问范围和展示权限。运行时从成功观察中构造 `Citation`，在交给 `Stage.acceptance` 的 `Finish` 副本中提供只读的 `citations()`。模型只能提交来源代号，无法设置该列表。开发者可按工具、版本或位置增加验收约束。通用核验只能证明来源参与过决策，无法证明回答中的推论正确。
@@ -357,7 +361,7 @@ public interface ResourceCall {
 
 ### 6.3 如何向用户展示过程
 
-宿主可在 `WorkspaceContext.on(ResourceEvent.class, ...)` 订阅拟议的资源事件。事件沿用会话内发布机制，由宿主关联当前会话和请求，在转发给前端前检查用户可见性。下面的名称表示事件含义。
+宿主可通过 `WorkspaceContext.on(ResourceEvent.class, ...)` 订阅资源事件。事件沿用会话内发布机制，由宿主关联当前会话和请求，在转发给前端前检查用户可见性。下面的名称表示事件含义。
 
 | UI 展示 | 依据 | 不应推断 |
 | --- | --- | --- |
@@ -386,7 +390,7 @@ public record Citation(ResourceRef ref, String tool) {}
 
 **三种版本相互独立。** `ResourceRef.revision` 由业务系统解释。`ModelRequest.context().version()` 和 `RunResult.committedVersion()` 对应任务内成果的一致性。审批回执的有效期、状态和幂等键由宿主管理。一次阶段成果提交无法提交或回滚外部业务事务。
 
-| 异常情况 | 拟议处理 |
+| 异常情况 | 运行时处理 |
 | --- | --- |
 | 必需引用不可用、选入材料已无权发送 | 本次运行返回 `DENIED`，不向模型泄露对象是否存在 |
 | 授权范围内已确定的目标版本或选区失效 | 在准备或派发检查点返回 `CONFLICT`，提示重新获取，不自动改用新目标 |
@@ -412,7 +416,7 @@ public record Citation(ResourceRef ref, String tool) {}
 | 回答能跳回依据 | 工具回传实际来源，模型适配器支持引用，宿主按引用重新打开 |
 | 允许更改业务状态 | 增加单独的操作工具，明确授权、确认、事务、幂等和结果核对方式 |
 
-下面用同一个 `BusinessService` 贯穿接入过程。`main`、`find`、`inspect`、`reader` 都是应用选择的名字。Java 片段展示 0.3.0 拟议接口，省略导入和参数校验，方法可放在同一个宿主装配类中。完整业务实现归应用或 Demo 所有。
+下面用同一个 `BusinessService` 贯穿接入过程。`main`、`find`、`inspect`、`reader` 都是应用选择的名字。Java 片段省略导入和参数校验，方法可放在同一个宿主装配类中。`TaskRequest` 属于 `online.putl.harness`，`WorkspaceFocus` 和资源契约属于 `online.putl.harness.resource`。完整示例见 [SharedWorkspace](../examples/inspection/src/main/java/online/putl/example/SharedWorkspace.java) 和 [ConfirmedUpdate](../examples/inspection/src/main/java/online/putl/example/ConfirmedUpdate.java)。
 
 ### 7.1 把已有对象投影成资源
 
@@ -468,7 +472,7 @@ record MyProvider(String name, BusinessService service) implements Discoverable 
 
 ### 7.2 在会话中安装工具并配置角色
 
-应用给每个会话提供独立的 `Conversation`。它沿用 [Communication](../src/main/java/online/putl/harness/Communication.java)，额外实现发送策略和经过过滤的活动展示。`ResourceEvent` 是第 6 节的拟议资源事件。
+应用给每个会话提供独立的 `Conversation`。它沿用 [Communication](../src/main/java/online/putl/harness/Communication.java)，额外实现发送策略和经过过滤的活动展示。`ResourceEvent` 是第 6 节的资源事件。
 
 ```java
 interface Conversation extends Communication {
@@ -548,7 +552,9 @@ static RunResult submit(Harness harness, Login login, String workspaceId,
 | 2 | 上一轮成功观察、反馈摘要和来源 `e1` | `new Decision.Finish("根据已取得的结果……").citing("e1")` |
 | 如需澄清 | 出现多个无法区分的候选 | `new Decision.Ask("请指定要处理的对象。")` |
 
-没有预选资源时，可以先调用 `find`。拟议通用发现工具使用必填字符串 `text` 和 `cursor`，首页游标传空字符串，页大小由宿主限制。它将授权后的候选转换成目标代号。后续 `inspect` 与上表相同。无需让模型学习主键格式、租户规则或原始分页协议。
+代号直接从 [ModelResources](../src/main/java/online/putl/harness/client/ModelResources.java) 取得。`request.resources().targets()` 返回本轮获准的目标列表，每项包含 `token()` 和 `descriptor()`。`request.resources().sources()` 与 `cursors()` 分别按工具调用 ID 索引来源与翻页代号。它们只投影预算内可用的材料。相同完整引用在同一阶段复用目标代号，失去可见性时立即失去操作权限。
+
+没有预选资源时，可以先调用 `find`。通用发现工具使用必填字符串 `text` 和 `cursor`，首页游标传空字符串，默认每页 20 个候选，可配置 1 至 100。它将授权后的候选转换成目标代号。后续 `inspect` 与上表相同。无需让模型学习主键格式、租户规则或原始分页协议。
 
 以具体的一次调用为例，宿主发来 `(w7, main, 42, v7, part=3)`。首轮 `r1` 只对应这个完整引用。工具返回实际处理的第 3 部分和摘要后，第二轮 `e1` 指向这次成功观察。模型选择 `e1`，宿主最终拿到的 `Citation.ref()` 仍是原来的完整引用。若工具错误返回对象 43 或不同版本，框架不能生成这条来源。
 
@@ -574,7 +580,7 @@ static RunResult submit(Harness harness, Login login, String workspaceId,
 
 ### 8.1 从 0.2.1 迁移
 
-本版以新增入口和适配器为主，保留原有语义。下表是兼容目标，需要在实现时通过回归测试确认。
+本版以新增入口和适配器为主。下表给出旧入口与新入口的兼容边界。
 
 | 0.2.1 入口 | 0.3.0 目标 |
 | --- | --- |
@@ -586,7 +592,7 @@ static RunResult submit(Harness harness, Login login, String workspaceId,
 | `Decision.Finish`、`RunResult` | 保留既有构造器与访问器。新增来源信息默认空，与 `withValue`、`withMetadata` 和暂停回执分开保存 |
 | `SnapshotResources`、`SnapshotReader`、`TextEvidence`、`ReadHistory` | 继续作为可选的文本支持，通用资源协议不依赖文本、目录、文件路径或区间 |
 
-已有应用可先保持原有工具和服务，只增加一个提供者和一个受限操作，验证 UI 选择与结果跳转。再按需要接入发现、审批和多阶段协作。若公开记录增加组件，需要单独核对记录解构、反射和序列化兼容性，优先使用配套访问器及现有私有数据容器。
+已有应用可先保持原有工具和服务，只增加一个提供者和一个受限操作，验证 UI 选择与结果跳转。再按需要接入发现、审批和多阶段协作。`ModelRequest` 增加 `resources` 记录组件，仍支持五参数构造器。使用记录模式解构、反射或整条记录序列化的应用需要核对组件和字段映射。建议按具名访问器显式组装模型请求。
 
 现有 `ProjectEnvironment` 和 `SnapshotResources` 中的目录、规则文件及技能摘要约定按兼容接口维护。新增通用协议和默认执行路径不引用这些约定。后续新增的业务约定只在应用或 `examples/` 演示，无须为每类业务增加一个框架模块。
 
@@ -600,13 +606,13 @@ static RunResult submit(Harness harness, Login login, String workspaceId,
 | 4 | `Observation` 投影、完成校验、`RunResult` 和资源事件 | 能从实际反馈产生可核验来源，用户可跳回对应对象 |
 | 5 | `examples/` 与兼容测试 | 独立消费端只调用公开 API，可替换业务实现并通过下节验收 |
 
-实现时把资源路由、访问范围和代号映射留在工作区及本阶段运行状态中。`AgentLoop` 通过 `TurnRuntime` 使用已准备好的输入、工具派发和完成检查，无需导入业务服务。可以在 `TurnRuntime` 增加默认的完成校验钩子，由工作区实现核对来源，原端口实现保持可用。上下文选择与来源投影共同使用一次预算结果。
+资源路由、访问范围和代号映射保留在工作区及阶段运行状态中。`AgentLoop` 通过 `TurnRuntime` 使用已准备好的输入、工具派发和完成检查，无需导入业务服务。新增的 `TurnRuntime.citation` 默认不认可任何来源代号，工作区实现负责按最终请求核对来源，原端口实现保持可用。上下文选择与来源投影共同使用一次预算结果。
 
 核心运行时依旧只依赖 `java.base`。框架测试使用内存中的假提供者和确定性 `ModelClient` 验证协议。具体对象类型、业务服务适配、界面、样例角色、提示词、业务工具和处理流程由开发者在应用或 `examples/` 中实现。Demo 不得通过包内接口、反射或特殊分支获得额外能力。
 
 ## 9 验收标准
 
-以下是拟议版本需要满足的测试条件，尚未代表已实现的能力。
+以下是 0.3.0 的验收条件。对应测试、独立消费端结果和环境限制见[实现记录](progress-0.3.0.md)。
 
 | 编号 | 验证操作 | 预期结果 |
 | --- | --- | --- |
