@@ -16,17 +16,19 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
+import java.util.function.UnaryOperator;
 
 /** Projects one role's environment and private run history into a single budget. */
 record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<Observation> history,
                   ObservationRenderer renderer) {
     ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled) {
-        return assemble(assembler, view, role, task, turn, maxTurns, cancelled, List.of());
+        return assemble(assembler, view, role, task, turn, maxTurns, cancelled, List.of(), UnaryOperator.identity());
     }
 
     ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
-                          String task, int turn, int maxTurns, BooleanSupplier cancelled, List<Block> targets) {
+                          String task, int turn, int maxTurns, BooleanSupplier cancelled, List<Block> targets,
+                          UnaryOperator<Observation> annotateIntact) {
         List<Block> instructions = environment.instructions().stream()
                 .map(i -> new Block(Kind.INSTRUCTION, "@rule/" + i.source(), i.text(), 0, true)).toList();
         var inputs = new ArrayList<>(targets);
@@ -46,8 +48,8 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
         for (var raw : history) {
             var output = renderer.project(raw, turn - raw.turn());
             boolean unchanged = raw.text().equals(output.text()) && raw.evidence().equals(output.evidence());
-            var observation = unchanged ? raw : new Observation(raw.turn(), raw.version(), raw.call(), raw.status(),
-                    output.text(), output.evidence());
+            var observation = unchanged ? annotateIntact.apply(raw)
+                    : new Observation(raw.turn(), raw.version(), raw.call(), raw.status(), output.text(), output.evidence());
             projected.add(observation);
             if (unchanged && raw.evidence().size() == 1 && assembler.canReplaceRead(raw.call().name())) {
                 coverage.reads.put(source(raw), raw);

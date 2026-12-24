@@ -119,6 +119,32 @@ class ResourceToolsTest {
     }
 
     @Test
+    void omittedDiscoveryRemovesPreviouslyVisibleTargetAndCursorGrants() {
+        var alias = new AtomicReference<String>();
+        var app = app(call -> true, call -> call.observed(call.ref(), "X".repeat(550)))
+                .contextBudget(1060).model(r -> {
+                    if (r.turn() == 1) return find("find", "same", "");
+                    if (r.turn() == 2) {
+                        alias.set(first(r));
+                        assertTrue(r.resources().cursors().containsKey("find"));
+                        return inspect("read", alias.get());
+                    }
+                    if (r.turn() == 3) {
+                        assertTrue(r.resources().targets().isEmpty());
+                        assertTrue(r.resources().cursors().isEmpty());
+                        return inspect("expired", alias.get());
+                    }
+                    assertTrue(r.observations().stream().anyMatch(o -> o.call().id().equals("expired")
+                            && o.status() == Observation.Status.DENIED));
+                    return new Decision.Finish("ok");
+                }).build();
+        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
+            assertEquals(COMPLETED, s.run("check").status());
+        }
+        assertEquals(1, executions.get());
+    }
+
+    @Test
     void repeatedPagesReuseStageLocalAliasesAndAllowRepetitionDetection() {
         var app = app(call -> true, call -> fail()).stopOnRepetition(2, Set.of("find")).model(r -> {
             if (r.turn() > 1) {

@@ -31,6 +31,7 @@ final class StageResources {
     private final Consumer<ResourceEvent> events;
     private final Map<String, Page> pages = new HashMap<>();
     private final Map<String, Read> reads = new HashMap<>();
+    private final Map<String, Observation> annotated = new HashMap<>();
     private final Map<String, ResourceRef> visible = new HashMap<>();
     private final Map<String, Cursor> cursors = new HashMap<>();
     private final Map<String, Citation> sources = new HashMap<>();
@@ -147,15 +148,13 @@ final class StageResources {
         }
     }
 
-    /** Project the source in the same block as its output. Raw execution history stays deterministic. */
-    List<Observation> project(List<Observation> history) {
-        if (reads.isEmpty()) return history;
-        return history.stream().map(raw -> {
-            var read = reads.get(raw.call().id());
-            if (read == null || read.source() == null || raw.status() != Observation.Status.SUCCESS) return raw;
-            return new Observation(raw.turn(), raw.version(), raw.call(), raw.status(),
-                    "source=" + read.source() + "\n" + raw.text(), raw.evidence());
-        }).toList();
+    /** Called after rendering only for intact exchanges, before the budget pass. */
+    Observation annotate(Observation raw) {
+        var id = raw.call().id();
+        var read = reads.get(id);
+        if (read == null || read.source() == null || raw.status() != Observation.Status.SUCCESS) return raw;
+        return annotated.computeIfAbsent(id, ignored -> new Observation(raw.turn(), raw.version(), raw.call(),
+                raw.status(), "source=" + read.source() + "\n" + raw.text(), raw.evidence()));
     }
 
     private Resource authorizeSend(ResourceRef ref) {
@@ -170,7 +169,6 @@ final class StageResources {
                 || includeDetail && !descriptor.description().equals(allowed.description())) {
             throw new SecurityException("Resource projection changed");
         }
-        visible.put(alias, resource.ref());
         return new ModelResources.Target(alias, includeDetail ? descriptor
                 : new ResourceDescriptor(descriptor.type(), descriptor.name(), ""));
     }
@@ -192,15 +190,24 @@ final class StageResources {
         var targets = new LinkedHashMap<String, ModelResources.Target>();
         var selectedSources = new LinkedHashMap<String, String>();
         var selectedCursors = new LinkedHashMap<String, String>();
-        pinned.forEach((alias, resource) -> targets.put(alias, target(alias, resource,
-                !request.context().omitted().contains(detail(alias)), authorized)));
+        pinned.forEach((alias, resource) -> {
+            targets.put(alias, target(alias, resource, !request.context().omitted().contains(detail(alias)), authorized));
+            visible.put(alias, resource.ref());
+        });
         for (var observation : request.observations()) {
             if (observation.status() != Observation.Status.SUCCESS) continue;
             var id = observation.call().id();
             var page = pages.get(id);
-            if (page != null && page.text().equals(observation.text())) {
-                page.items().forEach((alias, resource) -> targets.put(alias, target(alias, resource, true, authorized)));
-                if (page.cursor() != null) {
+            if (page != null) {
+                boolean intact = page.text().equals(observation.text());
+                page.items().forEach((alias, resource) -> {
+                    var projected = target(alias, resource, true, authorized);
+                    if (intact) {
+                        targets.put(alias, projected);
+                        visible.put(alias, resource.ref());
+                    }
+                });
+                if (intact && page.cursor() != null) {
                     cursors.put(page.cursor().token(), page.cursor());
                     selectedCursors.put(id, page.cursor().token());
                 }
@@ -208,7 +215,8 @@ final class StageResources {
             var read = reads.get(id);
             if (read == null) continue;
             authorized.computeIfAbsent(read.ref(), this::authorizeSend);
-            if (read.source() != null) {
+            // Only the exact annotation selected by TurnInputs carries provenance, never a parsed string.
+            if (annotated.get(id) == observation) {
                 sources.put(read.source(), new Citation(read.ref(), observation.call().name()));
                 selectedSources.put(id, read.source());
             }

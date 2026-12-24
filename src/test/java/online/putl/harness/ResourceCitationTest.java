@@ -4,7 +4,11 @@ import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.resource.*;
+import online.putl.harness.runtime.environment.Environment;
+import online.putl.harness.runtime.memory.ObservationRenderer;
+import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -96,6 +100,26 @@ class ResourceCitationTest {
                 : new Decision.Finish("done").citing(r.resources().sources().get("c1"))));
         assertEquals(DENIED, denied.status());
         assertTrue(denied.citations().isEmpty());
+    }
+
+    @Test
+    void rewritingAnObservationWithdrawsItsSourceEvenWhenTheExchangeStillFits() {
+        var directory = new ResourceDirectory("w", "owner", Map.of("main", (access, requested) ->
+                Optional.of(new Resource(ref, new ResourceDescriptor("type", "A", "")))));
+        var stage = new StageResources(directory, reader, List.of(ref), event -> {});
+        var assembler = new ContextAssembler(4000, b -> b.text().length(), List.of());
+        var turn = new WorkspaceTurn(new ArtifactStore(Map.of()), assembler, reader, Environment.empty().inspect(),
+                Set.of(), new ToolRegistry(List.of()), ObservationRenderer.excerpt(8, 8), e -> {}, stage);
+        var request = turn.prepare("read", 1, 3, List.of(), () -> false);
+        var call = ((Decision.Use) read(request)).call();
+        var bound = stage.call(new Tool.Invocation(reader, call, () -> false, Optional.empty()));
+        String text = "private middle of the observation";
+        stage.record(bound, bound.observed(ref, text));
+        var observation = new Observation(1, 0, call, Observation.Status.SUCCESS, text);
+        turn.observed(observation);
+        var next = turn.prepare("read", 2, 3, List.of(observation), () -> false);
+        assertEquals(1, next.observations().size());
+        assertTrue(next.resources().sources().isEmpty());
     }
 
     @Test
