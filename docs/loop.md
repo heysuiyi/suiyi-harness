@@ -16,6 +16,8 @@
 
 ### 工作区代号与来源
 
+多行文本和结构化内容可用 `request.sourceText(callId)` 获取。它只返回本轮完整保留且有来源的工具反馈正文，保留换行和正文中的同名字段。普通输出、失败观察和被裁掉的来源返回空。不要靠拆行猜测来源或取最后一行。
+
 `request.resources()` 是同一份预算结果的结构化视图。使用 `targets()` 获取可用目标的 `token()` 和 `descriptor()`。使用 `sources().get(callId)` 和 `cursors().get(callId)` 取得对应成功观察的来源和翻页代号。适配器按协议选用这些字段，避免把已包含在上下文中的数据重复发送。
 
 资源工具的 `ref` 参数只接受本轮目标代号。引用时用 `new Decision.Finish(answer).citing(sourceToken)`。运行时按最终请求核验来源，阶段验收可读 `finish.citations()`。只有 `COMPLETED` 才能交付 `result.citations()`。宿主点击时再按 `citation.ref()` 解析。禁止把代号当作下一阶段或下一次请求的输入凭据。

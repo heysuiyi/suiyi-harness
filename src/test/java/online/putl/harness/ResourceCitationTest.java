@@ -103,6 +103,18 @@ class ResourceCitationTest {
     }
 
     @Test
+    void sourceTextKeepsLineBreaksAndUserContentThatResemblesSourceMetadata() {
+        String payload = "source=not-a-token\n正文第一行\r\n正文第二行\n";
+        var result = run(app(payload).model(r -> {
+            if (r.turn() == 1) return read(r);
+            assertTrue(r.sourceText("unknown").isEmpty());
+            assertEquals(payload, r.sourceText("c1").orElseThrow());
+            return new Decision.Finish("ok").citing(r.resources().sources().get("c1"));
+        }));
+        assertEquals(COMPLETED, result.status());
+    }
+
+    @Test
     void rewritingAnObservationWithdrawsItsSourceEvenWhenTheExchangeStillFits() {
         var directory = new ResourceDirectory("w", "owner", Map.of("main", (access, requested) ->
                 Optional.of(new Resource(ref, new ResourceDescriptor("type", "A", "")))));
@@ -120,6 +132,7 @@ class ResourceCitationTest {
         var next = turn.prepare("read", 2, 3, List.of(observation), () -> false);
         assertEquals(1, next.observations().size());
         assertTrue(next.resources().sources().isEmpty());
+        assertTrue(next.sourceText("c1").isEmpty());
     }
 
     @Test

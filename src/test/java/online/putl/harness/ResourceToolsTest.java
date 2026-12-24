@@ -280,6 +280,7 @@ class ResourceToolsTest {
         }).model(r -> {
             assertFalse(r.toString().contains("never disclose"));
             assertTrue(r.resources().sources().isEmpty());
+            assertTrue(r.sourceText("discard").isEmpty());
             if (r.turn() == 1) return inspect("mismatch", first(r));
             if (r.turn() == 2) {
                 assertEquals(Observation.Status.FAILED, r.observations().get(0).status());

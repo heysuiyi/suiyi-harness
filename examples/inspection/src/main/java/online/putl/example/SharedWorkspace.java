@@ -1,5 +1,6 @@
 package online.putl.example;
 
+import online.putl.harness.ContextAssembler;
 import online.putl.harness.Harness;
 import online.putl.harness.HarnessRuntime;
 import online.putl.harness.Role;
@@ -63,12 +64,17 @@ public final class SharedWorkspace {
     private static Decision decide(ModelRequest request) {
         var resources = request.resources();
         if (resources.sources().containsKey("measure")) {
-            String value = request.observations().stream().filter(o -> o.call().id().equals("measure"))
-                    .findFirst().orElseThrow().text().lines().reduce((first, last) -> last).orElseThrow();
+            String value = request.sourceText("measure").orElseThrow();
             return new Decision.Finish(value).citing(resources.sources().get("measure"));
         }
         if (request.turn() == 1 && resources.targets().isEmpty()) {
-            return new Decision.Use(new Tool.Call("search", "find", Map.of("text", "South", "cursor", "")));
+            String task = request.messages().stream().filter(b -> b.kind() == ContextAssembler.Kind.TASK)
+                    .findFirst().orElseThrow().text();
+            String query = task.replaceFirst("(?i)^find and read ", "").strip();
+            return new Decision.Use(new Tool.Call("search", "find", Map.of("text", query, "cursor", "")));
+        }
+        if (request.observations().stream().anyMatch(o -> o.call().name().equals("inspect"))) {
+            return new Decision.Ask("Check station access and select again");
         }
         if (resources.targets().size() != 1 || resources.targets().get(0).token().isBlank()) {
             return new Decision.Ask("Select a single station");

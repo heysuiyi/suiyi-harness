@@ -6,6 +6,7 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
 /** Structured tools and observations are projections of the budgeted context, not extra inputs. */
@@ -30,5 +31,18 @@ public record ModelRequest(int turn, ContextAssembler.Context context, List<Tool
         return context.blocks().stream()
                 .filter(b -> !b.source().startsWith("@tool/") && !b.source().startsWith("@observation/"))
                 .toList();
+    }
+
+    /** Exact payload of an intact, selected resource read. Never infer provenance from tool text alone. */
+    public Optional<String> sourceText(String callId) {
+        String token = resources.sources().get(callId);
+        if (token == null) return Optional.empty();
+        String prefix = "source=" + token + "\n";
+        return observations.stream()
+                .filter(o -> o.call().id().equals(callId) && o.status() == Observation.Status.SUCCESS)
+                .map(Observation::text)
+                .filter(text -> text.startsWith(prefix))
+                .map(text -> text.substring(prefix.length()))
+                .findFirst();
     }
 }
