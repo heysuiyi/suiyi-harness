@@ -61,6 +61,21 @@ try (var space = harness.openWorkspace(workspaceId, verifiedScope)) {
 
 [工作区与会话](docs/workspace.md) 介绍组件装配和生命周期。[模型接入与运行结果](docs/loop.md) 说明请求、来源、停止状态和工具副作用。[设计与源码](docs/README.md) 说明各组件的分工。
 
+## 一轮读取多个对象
+
+用户在[文档工作区](examples/workspace/README.md)中点「多选」后可勾选最多 8 节。适配器一次发出全部读取，下一轮按选择顺序摘录并引用原文。宿主需同时开启批量调用并声明哪些工具允许并行。
+
+```java
+var agent = Harness.builder().model(modelClient)
+        .tool(readTool, ExecutionMode.PARALLEL)
+        .maxCallsPerTurn(8).maxToolCalls(64).maxConcurrency(4)
+        .build();
+```
+
+模型适配器收到完整响应后保留渠道的调用 ID 和原始顺序。一个调用返回 `new Decision.Use(call)`，多个调用返回 `Decision.batch(firstCall, secondCall)`。
+
+`ExecutionMode` 位于 `online.putl.harness.runtime.tool`。原有工具默认 `SINGLE`，每轮上限和并发度默认均为 1。可批量但须依次执行的工具用 `SERIAL`。需要前一步结果的调用放入下一轮。多会话写入由[业务服务原子校验版本和必要依赖](docs/design-0.3.1.md#6-工作区乐观并发)，冲突时可返回 `Tool.Result.conflict(safeMessage)`。
+
 ## 构建和运行
 
 安装 JDK 17 或更高版本和 Maven，在仓库根目录执行。示例使用本地模型替身，无需外部服务。
@@ -75,7 +90,8 @@ java -cp target/classes examples/Writing.java
 
 | 示例 | 可以验证的行为 |
 | --- | --- |
-| [交互式文档工作区](examples/workspace/README.md) | 在浏览器中选取章节、检索标题、处理同名候选并从回答回到原文 |
+| [交互式文档工作区](examples/workspace/README.md) | 多选章节、检索标题、处理同名候选并从回答逐项回到原文 |
+| [双会话写入](examples/workspace/README.md#两个会话同时提交) | 同版本并发提交只有一项生效，按业务键核验回执 |
 | [编程](examples/Coding.java) | 打开项目，读取订单与税务模块，按访问范围切换规则和技能 |
 | [审批](examples/Approval.java) | 审批期间切换草稿，拒绝旧写入，按新目标重新申请 |
 | [跨请求确认](examples/Proposal.java) | 两轮内读稿并创建提案，64,000 字符的私有计划只交给工具，宿主取得待确认引用 |

@@ -10,7 +10,7 @@
 
 通信支持进度、取消和同步审批。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。后者由工具通过 `Tool.Result.pause(reference)` 交回宿主引用，详见[跨请求确认示例](../examples/Proposal.java)。具体存储、目录扫描、技能格式及外部写入由业务负责。
 
-本页保留[原有三项验收](#6-验收)。0.3.0 新增[共享工作区验收](design-0.3.0.md#9-验收标准)。持久化恢复、Web 和桌面端通信实现、并行协作或自主调度均由宿主按需提供。
+本页保留[原有三项验收](#6-验收)。0.3.0 新增[共享工作区验收](design-0.3.0.md#9-验收标准)。持久化恢复、Web 和桌面端通信实现、多 Agent 并行协作或自主调度均由宿主按需提供。0.3.1 增加[同轮多工具调用](design-0.3.1.md)与有界调度。
 
 ## 0.3.0 如何选择入口
 
@@ -21,6 +21,16 @@
 | 用户需要浏览和定位资源，或让多个会话复用提供者 | `harness.openWorkspace(id, verifiedScope)`，随后用 `space.resources()` 和 `space.openSession(inputs...)` |
 
 注册 `Workspace.Builder.provider` 后必须通过句柄建立已验证的访问范围。`Workspace.Resource` 仍表示会话组件，业务对象使用 `online.putl.harness.resource.Resource`。每个会话独立提交 `TaskRequest`，关闭所有会话后再关闭句柄。详见[开发者接入指南](design-0.3.0.md#7-开发者接入指南)。
+
+### 共享资源与并发调用
+
+同一 `Session` 同时只运行一次任务。不同会话可以同时使用同一工作区，句柄只保护生命周期。模型推理、用户确认或业务请求期间不会锁住整个工作区。关闭句柄之前，需让进行中的资源访问结束并关闭所有会话。
+
+`context.tool(read, ExecutionMode.PARALLEL)` 允许独立读取并发执行。处理器和共享服务要支持并发访问，身份与目标使用已绑定的请求数据。授权、角色检查、读取历史更新和资源事件交付由控制线程负责。工具并发上限只在当前运行内有效，跨会话限流由宿主实现。
+
+用户侧 `space.resources().resolveAll(refs)` 按输入顺序返回可见项。提供者可覆盖 `ResourceProvider.resolveAll(access, refs)` 合并同一用途下的查询，用原请求引用作为键。默认逐项委托 `resolve`。派发时的 `USE` 仍单独复核，发送与引用权限分别在 `SEND`、`CITE` 核验。
+
+审批、暂停和直接完成保留 `SINGLE`。其他会话仍可能同时写入。业务服务在提交点原子验证操作主体、目标版本和必要依赖，将变更与幂等回执一起保存。无法确认写入是否生效时先查回执。参见[双会话示例](../examples/workspace/README.md#两个会话同时提交)。
 
 ## 1. 使用者如何接入
 

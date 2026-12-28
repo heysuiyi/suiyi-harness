@@ -1,6 +1,6 @@
 # suiyi-harness 0.3.1 详细设计 · 多工具调用、工具调度与工作区乐观并发
 
-**设计提案，待实现。** 基线为 [0.3.0 共享工作区](design-0.3.0.md)（`d341147`），目标环境为 Java 17+。本文以当前代码为起点，新增类型、配置、默认值和验收用例均为 0.3.1 的设计。现有接入方式见[模型与执行循环](loop.md)和[工作区与会话](workspace.md)。
+**0.3.1 源码版已实现。** 基线为 [0.3.0 共享工作区](design-0.3.0.md)（`d341147`），目标环境为 Java 17+。[实现与验收记录](progress-0.3.1.md)列出了验证结果和运行限制。接入方式见[模型与执行循环](loop.md)和[工作区与会话](workspace.md)。
 
 **一轮决策可以提出多项操作，每项操作独立授权，业务变更在提交时检查条件。** 模型决定需要哪些信息，框架在规定的容量内执行，业务服务判断基于旧信息提出的修改现在是否仍然有效。
 
@@ -81,7 +81,7 @@ Session B  读取 A@7 ── 条件写入成功，A 变为 v8 ─────→
 
 ### 3.1 一个决策与多项调用
 
-保留 [Decision](../src/main/java/online/putl/harness/client/Decision.java) 已有的 `Use`、`Ask`、`Finish`，新增 `Batch`。复用 `Tool.Call` 和 `Decision.Use`，每项独立携带公开参数及可选的 `withInput`。下面是拟议用法，`a`、`b`、`c` 是本轮 `request.resources().targets()` 中取得的代号。
+保留 [Decision](../src/main/java/online/putl/harness/client/Decision.java) 已有的 `Use`、`Ask`、`Finish`，新增 `Batch`。复用 `Tool.Call` 和 `Decision.Use`，每项独立携带公开参数及可选的 `withInput`。在下面的示例中，`a`、`b`、`c` 是本轮 `request.resources().targets()` 中取得的代号。
 
 ```java
 return Decision.batch(
@@ -118,7 +118,7 @@ return Decision.batch(
 `AgentLoop` 将 `Use` 视为长度为 1 的调用序列。模型响应进入调度器前，先在控制线程完成以下检查。整批被拒绝时不申请审批、不进入处理器、不创建虚假的工具反馈。
 
 1. 校验结构。批内 ID 重复或与本阶段此前调用重复，返回 `DUPLICATE_CALL`。
-2. 校验单轮上限和本次运行剩余调用数。整批放不下则返回拟新增的 `TOOL_LIMIT`，不截取前几项执行。
+2. 校验单轮上限和本次运行剩余调用数。整批放不下则返回 `TOOL_LIMIT`，不截取前几项执行。
 3. 仅根据本轮**可见**的注册信息检查组合。多项批次混有可见的 `SINGLE` 工具则整批 `REJECTED`。未知和不可见工具统一占一个拒绝位置，不能通过错误差异探测隐藏工具。
 4. 根据已完成的历史检查重复决策。通过后一次性登记 ID 并预留全部调用次数。此后被拒、参数错误、执行失败或取消的项均占已预留的额度。
 
@@ -136,7 +136,7 @@ return Decision.batch(
 | `SERIAL` | 是 | 等前组完成后独立执行，完成后才能开始下一组 | 接受批量请求，但同批内需要有序执行 |
 | `PARALLEL` | 是 | 与相邻的同模式调用一起执行，并发数有上限 | 处理器、依赖服务和私有输入可支持并发，调用可独立成功或失败 |
 
-`SERIAL` 和 `PARALLEL` 的工具只允许返回普通观察或显式业务冲突。需要 `approve`、`pause` 或 `complete` 的路径必须注册为 `SINGLE`。普通写入建议保留默认模式。只有业务能接受部分成功、每项独立校验条件并能按幂等键核对结果，且无交互审批时，才允许为变更显式选择批量模式。
+`SERIAL` 和 `PARALLEL` 的工具可以返回普通观察、业务拒绝或显式冲突。需要 `approve`、`pause` 或 `complete` 的路径必须注册为 `SINGLE`。框架可以检测违规的终止结果，授权回调内部是否主动触发交互审批由宿主控制。普通写入建议保留默认模式。只有业务能接受部分成功、每项独立校验条件并能按幂等键核对结果，且无交互审批时，才允许为变更显式选择批量模式。
 
 **三个模式都只约束当前决策。** `SINGLE` 不会阻止其他会话提交。即使标为 `SERIAL`，同一服务也可能被其他工作区句柄同时访问。共享的 [ResourceProvider](../src/main/java/online/putl/harness/resource/ResourceProvider.java) 仍须并发安全。
 
@@ -164,7 +164,7 @@ P 表示 `PARALLEL`，S 表示 `SERIAL`。连续 P 组成一组，每个 S 单�
 
 ### 4.3 哪些状态可以跨线程
 
-[StageResources](../src/main/java/online/putl/harness/StageResources.java) 当前在发现和读取回调内修改别名、游标与来源映射。[ResourceAdapters](../src/main/java/online/putl/harness/ResourceAdapters.java) 也会直接调用 `stage.record`。并行前要把这些写入移回控制线程。
+[StageResources](../src/main/java/online/putl/harness/StageResources.java) 在控制线程合并结果时更新别名、游标与来源映射。[ResourceAdapters](../src/main/java/online/putl/harness/ResourceAdapters.java) 为每次派发创建独立的 `Binding`。工作线程先保存原始结果，`ToolBatch` 等待处理器退出后才按位置调用 `merge`。
 
 | 控制线程独占 | 每个工作线程独占 | 可以共享 |
 | --- | --- | --- |
@@ -193,11 +193,11 @@ P 表示 `PARALLEL`，S 表示 `SERIAL`。连续 P 组成一组，每个 S 单�
 
 ### 5.2 上下文预算与证据
 
-[TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 目前用 `@observation/{turn}` 作为唯一来源。若直接增加多项观察，[ContextAssembler](../src/main/java/online/putl/harness/ContextAssembler.java) 会因来源重复而拒绝组装。0.3.1 采用以下规则。
+[TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 在 0.3.0 中用 `@observation/{turn}` 作为唯一来源。若直接增加多项观察，[ContextAssembler](../src/main/java/online/putl/harness/ContextAssembler.java) 会因来源重复而拒绝组装。0.3.1 采用以下规则。
 
 1. 单调用沿用旧标识。多调用使用 `@observation/{turn}/{index}`，例如 `@observation/2/0`。位置取自原始决策，过滤或裁剪后不重新编号。
 2. 最近一次工具决策的全部调用和对应反馈属于必需输入。超出 `contextBudget` 或实际渠道 `requestBudget` 时返回 `CONTEXT_LIMIT`，不发起不完整的模型请求。宿主可缩小批量上限或让工具分页返回。
-3. 更早的多调用批次按组计算预算，整组保留或整组省略，避免剩下无对应调用的结果。覆盖检测先在临时副本上计算，仅在整组入选后更新已覆盖范围。旧单调用保留原选择逻辑。
+3. 更早的多调用批次按组计算预算，整组保留或整组省略，避免剩下无对应调用的结果。先确认整组能放下，再检查覆盖范围。只有全部已被覆盖才丢弃整组，此时覆盖范围没有变化。旧单调用保留原选择逻辑。
 4. 每轮从实际选入的数据重建目标、来源和游标。只有本阶段成功、完整、未改写且准许 `SEND` 的观察能建立来源。裁剪、摘要、拒绝、冲突、失败和仅发现候选都不能生成可引用证据。
 5. `Finish.citing(...)` 只接受最终请求中可见的来源。运行时复核 `CITE`、按完整引用去重，再交给 `Stage.acceptance`。最终验收和成果提交均成功后才交付 `RunResult.citations()`。直接完成的工具不能引用其刚刚产生、尚未发给模型的反馈。
 
@@ -280,7 +280,7 @@ P 表示 `PARALLEL`，S 表示 `SERIAL`。连续 P 组成一组，每个 S 单�
 
 现有 [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 会把处理器抛出的普通异常转为 `FAILED`，取消与中断另行处理。在 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 的框架检查点发现版本变化则会停止为 `RunResult.Status.CONFLICT`。这两条路径有不同含义。
 
-0.3.1 提议为 `Tool.Result` 增加 `conflict(String safeMessage)`，对应新的 `Observation.Status.CONFLICT`。同时提供无参数 `denied()`，用于真实操作边界才发现权限不足的情况。二者互斥，均不能携带证据、提交成果、暂停或生成来源。不得通过解析异常文本猜测业务状态。
+0.3.1 为 `Tool.Result` 增加 `conflict(String safeMessage)`，对应新的 `Observation.Status.CONFLICT`。同时提供无参数 `denied()`，用于真实操作边界才发现权限不足的情况。二者互斥，均不能携带证据、提交成果、暂停或生成来源。不得通过解析异常文本猜测业务状态。
 
 | 发生位置或事实 | 单项反馈 | 整体处理 |
 | --- | --- | --- |
@@ -305,7 +305,7 @@ P 表示 `PARALLEL`，S 表示 `SERIAL`。连续 P 组成一组，每个 S 单�
 ```
 
 1. **重新核对发送条件。** 下一轮仍按 `SEND` 逐项复核。若首轮固定的 A@7 已无法解析，运行可能先返回 `CONFLICT`。若已撤权则返回 `DENIED`。此时应由宿主重新组织允许的请求，不能静默替换固定目标、继承旧批准或发送旧正文。
-2. **限制重新决策次数。** 拟增加 `maxConflictReplans(n)`，在一次 `run` 的全部阶段共享。默认允许 1 次冲突后的重新决策，设为 0 时在汇总发生冲突的批次后停止。一个批次即使有多个冲突也只计一次。额度用完且再次出现冲突时返回 `CONFLICT`。该额度不增加 `maxTurns` 或工具调用额度。
+2. **限制重新决策次数。** `maxConflictReplans(n)` 在一次 `run` 的全部阶段共享。默认允许 1 次冲突后的重新决策，设为 0 时在汇总发生冲突的批次后停止。一个批次即使有多个冲突也只计一次。额度用完且再次出现冲突时返回 `CONFLICT`。该额度不增加 `maxTurns` 或工具调用额度。
 3. **按业务目标验收。** 若目标是“修改成功”，必须核对该操作的有效回执。模型只能说明冲突时，不能凭一句“已完成”通过写入验收。`RunResult.Status.COMPLETED` 仅指阶段验收及成果提交完成，不替代外部业务回执。
 
 ### 7.3 取消、超时和部分完成
@@ -323,24 +323,24 @@ P 表示 `PARALLEL`，S 表示 `SERIAL`。连续 P 组成一组，每个 S 单�
 
 0.3.0 审核实验使用一个内存提供者，提交 N 个不同且已固定版本的引用，每个读取一次，最后一次性引用全部结果。模型逐个发起读取，`maxTurns` 设为 N + 1，全部观察在预算内。工具直接返回一段示例正文，计数只包含框架调用的 `ResourceProvider.resolve`。
 
-| N | 0.3.0 实测模型轮次 | 实测 DESCRIBE | 实测 USE | 实测 SEND | 实测 CITE | 实测合计 | 0.3.1 仅合并决策后推算，K = 8 | 0.3.1 再加批量解析后推算，K = 8 |
+| N | 0.3.0 实测模型轮次 | 实测 DESCRIBE | 实测 USE | 实测 SEND | 实测 CITE | 实测合计 | 0.3.1 仅合并决策实测，K = 8 | 0.3.1 再加批量解析实测，K = 8 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 2 | 1 | 2 | 2 | 1 | 6 | 6 | 6 |
 | 3 | 4 | 3 | 6 | 12 | 3 | 24 | 18 | 10 |
 | 10 | 11 | 10 | 20 | 110 | 10 | 150 | 70 | 25 |
 | 30 | 31 | 30 | 60 | 930 | 30 | 1050 | 270 | 67 |
 
-推算与基线使用相同的授权边界，K 是每轮实际可提交的上限，假设调用总预算足够，每次用满 K 直到最后一批。
+两组实验与基线使用相同的授权边界，K 是每轮实际可提交的上限，假设调用总预算足够，每次用满 K 直到最后一批。
 
 - 0.3.0 共 N + 1 轮。每轮重新复核 N 个目标，`SEND` 合计 N × (N + 1)。再加首次描述 N、派发前后 `USE` 复核 2N、最终引用 N，总计 N² + 5N。
 - 0.3.1 令 T = ⌈N / K⌉ + 1。用原逐项实现时，共 N × (T + 4) 次解析。并发度即便为 1，公式也不变。
 - 若提供者能在一次调用中解析本组全部引用，首次描述 1 次、每轮发送 T 次、最终引用 1 次，逐项 `USE` 仍有 2N 次，合计 2N + T + 2 次提供者入口调用。每个引用仍要逐项核验。
 
-**这些数字描述该实验下的调用量。** 最后两列未经 0.3.1 实测。真实数据库访问次数取决于提供者实现、分片、分页和缓存。延迟与吞吐需要单独测量。
+**这些数字描述该实验下的调用量。** 最后两列已用 [BulkResolutionTest](../src/test/java/online/putl/harness/BulkResolutionTest.java) 核对，模拟服务延迟见[实测记录](progress-0.3.1.md)。真实数据库访问次数取决于提供者实现、分片、分页和缓存。延迟与吞吐需要单独测量。
 
 ### 8.2 `ResourceProvider.resolveAll`
 
-保留 [ResourceProvider.resolve](../src/main/java/online/putl/harness/resource/ResourceProvider.java) 作为唯一抽象方法。新增默认方法，旧实现和 Lambda 可以继续使用。
+保留 [ResourceProvider.resolve](../src/main/java/online/putl/harness/resource/ResourceProvider.java) 作为唯一抽象方法。新增默认方法，旧实现和 Lambda 可以继续使用。用户侧入口为 `handle.resources().resolveAll(refs)`，按原顺序返回当前可见对象。
 
 ```java
 default Map<ResourceRef, Resource> resolveAll(ResourceAccess access, List<ResourceRef> refs) {
@@ -362,7 +362,7 @@ default Map<ResourceRef, Resource> resolveAll(ResourceAccess access, List<Resour
 
 ### 8.3 预算和容量
 
-| 配置 | 0.3.1 拟定默认值 | 计数范围和行为 |
+| 配置 | 0.3.1 默认值 | 计数范围和行为 |
 | --- | --- | --- |
 | `maxTurns` | 沿用 16 | 一次运行所有阶段共享，每次模型决策计 1，`Batch` 不按成员数加轮次 |
 | `maxCallsPerTurn` | 1 | 每轮最多可提出的调用数，显式调高才启用多调用 |
@@ -375,7 +375,7 @@ default Map<ResourceRef, Resource> resolveAll(ResourceAccess access, List<Resour
 
 ## 9 开发者接入路径
 
-以下片段展示拟议接口之间的连接关系。沿用 0.3.0 的 `ResourceTools.on`、`Role`、`TaskRequest` 和 `openWorkspace`。`service`、`verifiedScope`、`change`、`selection` 为接入方自己的对象，具体业务类型、异常映射和 UI 留在应用中。
+以下片段展示接入接口之间的连接关系。沿用 0.3.0 的 `ResourceTools.on`、`Role`、`TaskRequest` 和 `openWorkspace`。`service`、`verifiedScope`、`change`、`selection` 为接入方自己的对象，具体业务类型、异常映射和 UI 留在应用中。
 
 ### 9.1 先接入可并行的读取
 
@@ -473,11 +473,11 @@ ctx.tool(apply, ExecutionMode.SINGLE);
 
 - `ModelClient.decide` 和 `StreamingModelClient.stream` 继续每轮返回一个 `Decision`。既有 `Use`、`Ask`、`Finish`、单项结果、私有输入和默认工具注册方式保留。原生适配器应升级为可按轮分组后再打开批量能力。
 - `ResourceProvider.resolveAll` 使用默认逐项实现，保留函数式接口。`TurnRuntime` 原有单次 `execute` 保留。没有声明并发执行能力的自定义运行时只能走原有串行路径，框架不能把同一个旧实例直接交给多个线程。
-- 为 `StreamDelta` 和 `RunEvent.ToolFinished` 保留旧构造入口。旧调用对应工具位置 0，模型增量无位置。`RunResult.trace()` 继续表示最后实际执行阶段的模型轮次，不能用 `observations().size()` 推算剩余轮次。跨阶段的用量元数据继续按模型决策计数。
+- 为 `Tool`、`StreamDelta` 和 `RunEvent.ToolFinished` 保留旧构造入口。旧调用对应工具位置 0，模型增量无位置。`RunResult.trace()` 继续表示最后实际执行阶段的模型轮次，不能用 `observations().size()` 推算剩余轮次。跨阶段的用量元数据继续按模型决策计数。
 - 扩展密封类型 `Decision` 及状态枚举会影响穷举 `switch`。接入方需处理 `Batch`、`Observation.Status.CONFLICT` 和 `RunResult.Status.TOOL_LIMIT`，检查基于记录组件的解构、反射及事件序列化。发布前必须同时验证旧二进制调用和消费端重新编译，不能仅凭保留旧构造器宣称完全兼容。
 - 核心仍以 Java 17、`java.base` 为目标。业务实现、展示页面、特定存储事务和具体模型 SDK 不进入核心。当前 [0.3.0 验收记录](progress-0.3.0.md) 继续作为回归基线。
 
-### 10.2 建议交付顺序
+### 10.2 分步交付
 
 | 顺序 | 改造位置 | 可独立验证的交付物 |
 | --- | --- | --- |
@@ -492,7 +492,7 @@ ctx.tool(apply, ExecutionMode.SINGLE);
 
 ## 11 验收标准
 
-以下是待实现的验证目标。并发测试使用屏障、可控时钟、计数器和可切换权限的内存服务，设置测试超时避免挂起。禁止仅凭一次运行更快或固定睡眠推断并行正确。
+下表保留原设计目标，逐项结果见[验收记录](progress-0.3.1.md)。并发测试使用屏障、可控时钟、计数器和可切换权限的内存服务，设置测试超时避免挂起。禁止仅凭一次运行更快或固定睡眠推断并行正确。
 
 | 编号 | 验证操作 | 预期结果 |
 | --- | --- | --- |

@@ -9,10 +9,20 @@
 | 返回动作 | 运行时处理 |
 | --- | --- |
 | `Use(call)` | 核对本轮工具声明、调用 ID、参数、目标和权限。记录工具观察后，按工具结果继续、验收或暂停 |
+| `Batch(calls)` | 整批检查调用 ID、额度和组合，逐项授权，按原顺序交给下一轮 |
 | `Ask(question)` | 返回 `NEEDS_INPUT`，宿主收集答复并显式组织下一次请求 |
 | `Finish(answer, changes)` | 检查阶段验收条件，按角色权限和成果版本提交变更。只回答时使用 `Finish(answer)` |
 
 渠道支持原生工具时，分别发送 `messages()`、`tools()` 和 `observations()`。保留调用 ID 和工具交换顺序。纯文本渠道可按 `context().blocks()` 的类型和来源渲染。两种方式选一种，避免重复发送。网关凭证、超时、错误处理和协议校验由宿主负责。
+
+### 一次决策发出多个调用
+
+先通过 `maxCallsPerTurn(n)` 允许多个调用。模型适配器取到完整响应后，单项返回 `Use`，多项返回 `Decision.batch(a, b)`。需要私有输入时用 `new Decision.Batch(List.of(useA.withInput(dtoA), useB.withInput(dtoB)))`。用量只在最外层附加一次。断流或缺少结束信号时抛出适配异常，避免执行半份计划。
+
+- 默认工具为 `SINGLE`，必须独占本轮。`SERIAL` 按原序单独执行，相邻的 `PARALLEL` 调用在 `maxConcurrency(n)` 内并行。默认每轮和并发上限都是 1。并发度为 1 时仍可批量决策。
+- 每个模型决策耗一轮，所有阶段共享 `maxTurns`、`maxToolCalls` 和 `maxConflictReplans`。工具总额度默认跟随 `maxTurns`，通过整批检查后按项预留，拒绝和失败也消耗额度。启用多调用时，`@turn` 列出 `maxCalls` 与 `singleOnly`。
+- 原生工具协议按 `Observation.turn()` 分组，先还原一次完整调用列表，再按原序用 `call.id` 逐一配对反馈。同批不能依赖刚发现的目标、游标或刚产生的来源。
+- [多选摘录](../examples/workspace/README.md)演示了从选择对象到按原版本引用的完整流程。更多接入细节见[批量决策协议](design-0.3.1.md#3-多工具调用协议)。
 
 ### 工作区代号与来源
 
@@ -29,10 +39,12 @@
 | 处理器的返回值 | 运行时行为 |
 | --- | --- |
 | `Tool.Result.next(output)` | 保存正文和证据，仍有轮次时组装下一轮请求 |
+| `Tool.Result.conflict(safeMessage)` | 返回 `CONFLICT` 观察，仅用于可披露且确定没有写入的条件冲突 |
+| `Tool.Result.denied()` | 返回通用 `DENIED` 观察，不产生来源 |
 | `Tool.Result.complete(finish)` | 用本轮实际发送的请求执行阶段验收、权限检查和版本提交。验收通过后可进入下一阶段 |
 | `Tool.Result.pause(reference)` | 结束本次运行，返回 `NEEDS_INPUT` 和仅供宿主读取的 `pauseReference()`。后续阶段不启动 |
 
-后两种结果不占用额外决策轮次，成功的工具观察只记录公开调用和状态，正文为空。直接完成时，工具刚产生的结果不属于模型已经看到的证据。调用底层 `ToolRegistry.invoke` 派发响应式工具时，需要显式传入一次性的 `Tool.Attempt`，用 `takeResult()` 或 `takeFailure()` 取得返回值或异常。通过 Harness 运行时由循环处理。
+后两种结果仅适用于 `SINGLE` 工具，不占用额外决策轮次，成功的工具观察只记录公开调用和状态，正文为空。直接完成时，工具刚产生的结果不属于模型已经看到的证据。调用底层 `ToolRegistry.invoke` 派发响应式工具时，需要显式传入一次性的 `Tool.Attempt`，用 `takeResult()` 或 `takeFailure()` 取得返回值或异常。通过 Harness 运行时由循环处理。
 
 ### 公开参数与私有输入
 
@@ -52,7 +64,7 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 
 类型不匹配、缺失私有输入、校验器返回 `false` 或给普通工具传入私有输入时，运行时返回 `INVALID_ARGUMENTS` 观察，不调用授权策略或处理器。校验器应无副作用。需要回传摘要时，由工具显式构造 `Tool.Result.next(new Observation.Output(summary))`。身份、令牌和审批编号应保留在宿主。
 
-`stopOnRepetition(2, Set.of("read"))` 可用于确定性读取。连续两次成功且工具、公开参数、私有输入、版本、证据及完整正文相同后，拦截下一次相同调用。私有输入使用 Java 值相等判断，宿主应提供不可变快照并实现合适的 `equals`。同阶段复用调用 ID 仍优先触发 `DUPLICATE_CALL`。
+`stopOnRepetition(2, Set.of("read"))` 可用于确定性读取。连续两次成功且工具、公开参数、私有输入、版本、证据及完整正文相同后，拦截下一次相同调用。私有输入使用 Java 值相等判断，宿主应提供不可变快照并实现合适的 `equals`。批量模式下按连续的整批比较，所有成员都要在确定性工具集合内。同阶段复用调用 ID 仍优先触发 `DUPLICATE_CALL`。
 
 ### 类型化结果和调用元数据
 
@@ -64,7 +76,7 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 
 默认问答只有用户的 `task` 和轮次 `@turn`。工作区和角色可以提供可信指令、位置、事实、工具声明、可选资料和获准发送的历史。只有允许发布成果的角色才会在轮次信息中看到可写的成果键。文件内容、工具反馈以及技能摘要按数据处理。
 
-`contextBudget(...)` 限制一轮输入块的文本总长度，单位是 UTF-16 码元。必需材料优先，放不下时停止调用模型。可选数据按优先级选取，最近一次工具结果必须保留。`trace()` 记录实际尝试过的模型请求的成本与选材来源。真实渠道的 token 计量和输出预留需由接入方核对。
+`contextBudget(...)` 限制一轮输入块的文本总长度，单位是 UTF-16 码元。必需材料优先，放不下时停止调用模型。可选数据按优先级选取，最近一次决策的全部工具结果必须保留。单项使用 `@observation/{turn}`，同一轮的多项按原始位置使用 `@observation/{turn}/{index}`。较早的批次只能整组保留或省略。`trace()` 记录实际尝试过的模型请求的成本与选材来源。真实渠道的 token 计量和输出预留需由接入方核对。
 
 可同时设置 `requestBudget(window, reservedOutput, estimate)`。每轮选材并通过授权后，运行时调用宿主的 `estimate`，在模型调用前检查输入成本是否超过 `window - reservedOutput`。三个量需使用同一单位。估算应覆盖渠道模板、历史消息、完整工具协议和转义成本。超限返回 `CONTEXT_LIMIT`，不会重新裁剪证据。只有宿主能确定最终发送的请求与估算一致。
 
@@ -94,7 +106,7 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 
 [流式示例](../examples/streaming/Streaming.java) 实现 `StreamingModelClient`。适配器只向回调发送新增的可展示文本，正常结束后返回完整决策。工具用 `Tool.StreamingHandler` 报告进度，最终的 `Observation.Output` 才会进入历史。增量不消耗额外轮次，也不会成为下一阶段的输入。
 
-工作区通过 `context.communication(...)` 绑定宿主渠道。`progress(role, delta)` 根据角色和运行 ID 路由进度。回调同步执行，结束后的片段会被忽略。`cancelled()` 可接入宿主取消信号或 `Deadline`。协作式取消无法主动打断阻塞的网络请求，渠道应设置超时并清理连接。
+工作区通过 `context.communication(...)` 绑定宿主渠道。`progress(role, delta)` 根据角色和运行 ID 路由进度。同批用 `delta.turn()` 与 `delta.index()` 区分，工具位置从 0 开始，模型位置为空。进度按到达顺序串行交付，`RunEvent.ToolFinished.index()` 按输入顺序报告结果。结束后的片段会被忽略。`cancelled()` 可接入宿主取消信号或 `Deadline`。协作式取消无法主动打断阻塞的网络请求，渠道应设置超时并清理连接。
 
 在仓库根目录用 PowerShell 验证完整响应。删去结束标记可模拟断流。
 
@@ -109,8 +121,9 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 | `COMPLETED` | 使用 `message()`。`committedVersion()` 是本次任务的成果版本，外部文件和数据库有各自的版本 |
 | `NEEDS_INPUT` | 有 `pauseReference()` 时由宿主处理待确认记录，普通提问则展示问题并补齐信息 |
 | `REJECTED`、`DENIED` | 检查验收条件或请求权限。单次工具调用被拒绝时，模型可先收到 `DENIED` 观察并调整下一步 |
+| `TOOL_LIMIT` | 整批超过本轮或剩余调用上限，未派发任何成员。额度用完仍可提问或完成 |
 | `TURN_LIMIT`、`CONTEXT_LIMIT` | 检查轮次和必需材料成本。最后一轮可能已经执行工具 |
-| `CONFLICT` | 核对成果版本、`checkedArtifact` 指定的输入条件及工作区引用的版本和选区 |
+| `CONFLICT` | 核对成果版本、`checkedArtifact` 输入条件、引用的版本和选区，以及业务冲突重决策额度 |
 | `DUPLICATE_CALL` | 同一阶段内复用了调用 ID，重复动作已被拦截 |
 | `NO_PROGRESS` | 启用重复检测的执行循环发现连续相同的成功读取 |
 | `CANCELLED` | 取消信号、线程中断或回调取消 |
@@ -118,7 +131,7 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 
 **失败不会撤销已经发生的外部操作。** 运行时不会自动重放请求。宿主应按业务回执核对结果，避免重复写入。若工具创建提案后才收到取消，状态为 `CANCELLED`，保留 `pauseReference()` 供核对。此时不能直接当作等待审批或成功处理。
 
-默认情况下，模型可在下一轮处理脱敏的 `FAILED` 工具观察。开启 `stopOnToolFailure()` 后，授权或执行异常引起的 `FAILED` 会立即结束运行并返回 `RUNTIME_FAILED`，即使已到最后一轮。普通拒绝和参数校验不受影响。
+默认情况下，模型可在下一轮处理脱敏的 `FAILED` 工具观察。开启 `stopOnToolFailure()` 后，授权或执行异常引起的 `FAILED` 会停止新派发，等待已启动工具退出后返回 `RUNTIME_FAILED`，即使已到最后一轮。普通拒绝、参数错误和显式业务冲突不触发快速失败。每个含显式冲突的批次消耗一次重决策机会，默认 1 次，设为 0 则汇总后直接返回 `CONFLICT`。冲突不会触发自动重放。
 
 先检查 `status()`，再按需读取 `failure()`。默认允许工具失败后继续决策，因此成功运行也可能保留当前阶段的工具错误。宿主可按 `source()` 区分模型、工具授权、工具执行、输出交付和其他运行时异常，并通过 `cause()` 恢复业务错误码。输出交付失败优先于渠道包装异常，接收端异常细节不会返回。用 `observe(listener)` 记录 `RunEvent.ToolFinished`，区分工具未开始、已返回和已开始但结果未知。
 
