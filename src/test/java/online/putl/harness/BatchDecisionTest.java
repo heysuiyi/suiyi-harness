@@ -127,6 +127,30 @@ class BatchDecisionTest {
         assertEquals(4, entered.get());
     }
 
+    @Test void changingOnePrivateInputRestartsTheBatchRepetitionCount() {
+        var bound = Tool.bound(new Tool.Spec("private", "Read", Map.of()), String.class, x -> true,
+                (i, s) -> true, (i, s, out) -> {
+                    entered.incrementAndGet();
+                    assertEquals(i.call().id().startsWith("a") ? "secret1" :
+                            i.call().id().matches("b[12]") ? "secret2" : "secret3", s);
+                    return Tool.Result.next(new Observation.Output("same output"));
+                });
+        var agent = Harness.builder().tool(bound, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
+                .stopOnRepetition(2, Set.of("private")).model(r -> {
+                    int t = r.turn();
+                    assertFalse(r.toString().contains("secret"));
+                    var a = new Decision.Use(new Tool.Call("a" + t, "private", Map.of())).withInput("secret1");
+                    var b = new Decision.Use(new Tool.Call("b" + t, "private", Map.of()))
+                            .withInput(t <= 2 ? "secret2" : "secret3");
+                    return new Decision.Batch(List.of(a, b)).withMetadata(t);
+                }).build();
+        var result = agent.run("check");
+        assertEquals(NO_PROGRESS, result.status());
+        assertEquals(8, entered.get());
+        assertEquals(List.of(1, 2, 3, 4, 5), result.metadata(Integer.class));
+        assertFalse(result.observations().toString().contains("secret"));
+    }
+
     @Test void rejectsReusedIdsBeforeRepetitionAndStopsRepeatedBatches() {
         var builder = Harness.builder().tool(read, SERIAL).maxCallsPerTurn(2)
                 .stopOnRepetition(2, Set.of("read"));

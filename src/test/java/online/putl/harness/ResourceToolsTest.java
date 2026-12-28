@@ -6,13 +6,17 @@ import online.putl.harness.client.ModelRequest;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -75,7 +79,7 @@ class ResourceToolsTest {
     @Test void sameDecisionCannotConsumeNewDiscoveryAndCanUseItNextTurn() {
         var workspace = Workspace.builder().provider("main", b -> provider).resource("ops", c -> {
             var tools = c.resourceTools();
-            var mode = online.putl.harness.runtime.tool.ExecutionMode.SERIAL;
+            var mode = ExecutionMode.SERIAL;
             c.tool(tools.discoveryTool("find", "main"), mode);
             c.tool(tools.on("main", spec, call -> true, call -> call.observed(call.ref(), "found")), mode);
         }).build();
@@ -94,6 +98,70 @@ class ResourceToolsTest {
             assertEquals(COMPLETED, result.status());
             assertEquals(a, result.citations().get(0).ref());
             assertEquals(1, searches.size());
+        }
+    }
+
+    @Test @Timeout(12) void overlappingPagesAndOutOfOrderReadsKeepTheirOwnSources() {
+        var third = ref("private-C");
+        var owner = Thread.currentThread();
+        var left = new CompletableFuture<Void>();
+        var right = new CompletableFuture<Void>();
+        var pages = new Discoverable() {
+            public Optional<Resource> resolve(ResourceAccess access, ResourceRef ref) {
+                return Optional.of(item(ref));
+            }
+            public ResourcePage discover(ResourceAccess access, ResourceQuery query) {
+                assertNotSame(owner, Thread.currentThread());
+                if (!left.complete(null)) right.complete(null);
+                right.orTimeout(3, TimeUnit.SECONDS).join();
+                return new ResourcePage(List.of(item(a), item(b), item(third)), Optional.of("private-next"));
+            }
+        };
+        var afterC = new CompletableFuture<Void>();
+        var afterA = new CompletableFuture<Void>();
+        var order = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        var workspace = Workspace.builder().provider("main", binding -> pages).resource("ops", ctx -> {
+            ctx.on(ResourceEvent.class, (actor, event) -> {
+                assertSame(owner, Thread.currentThread());
+                events.add(event);
+            });
+            var tools = ctx.resourceTools();
+            ctx.tool(tools.discoveryTool("find", "main"), ExecutionMode.PARALLEL);
+            ctx.tool(tools.on("main", spec, call -> true, call -> {
+                var id = call.invocation().call().id();
+                if (id.equals("A")) afterC.orTimeout(3, TimeUnit.SECONDS).join();
+                if (id.equals("B")) afterA.orTimeout(3, TimeUnit.SECONDS).join();
+                var value = call.observed(call.ref(), "body-" + id);
+                order.add(id);
+                if (id.equals("C")) afterC.complete(null);
+                if (id.equals("A")) afterA.complete(null);
+                return value;
+            }), ExecutionMode.PARALLEL);
+        }).build();
+        var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(3).maxConcurrency(3).model(r -> {
+            assertFalse(r.toString().contains("private-"));
+            if (r.turn() == 1) return new Decision.Batch(List.of(find("q1", "x", ""), find("q2", "x", "")));
+            var targets = r.resources().targets();
+            assertEquals(3, targets.size());
+            assertEquals(2, r.resources().cursors().size());
+            assertEquals(r.resources().cursors().get("q1"), r.resources().cursors().get("q2"));
+            if (r.turn() == 2) {
+                assertEquals(r.observations().get(0).text(), r.observations().get(1).text());
+                return new Decision.Batch(List.of(inspect("A", targets.get(0).token()),
+                        inspect("B", targets.get(1).token()), inspect("C", targets.get(2).token())));
+            }
+            var ids = List.of("A", "B", "C");
+            for (var id : ids) assertEquals("body-" + id, r.sourceText(id).orElseThrow());
+            assertEquals(ids, r.observations().stream().skip(2).map(o -> o.call().id()).toList());
+            return new Decision.Finish("done").citing(ids.stream().map(r.resources().sources()::get)
+                    .toArray(String[]::new));
+        }).build();
+        try (var h = harness.openWorkspace("w", "owner"); var session = h.openSession()) {
+            var result = session.run("find");
+            assertEquals(COMPLETED, result.status());
+            assertEquals(List.of("C", "A", "B"), List.copyOf(order));
+            assertEquals(List.of(a, b, third), result.citations().stream().map(Citation::ref).toList());
+            assertEquals(List.of("q1", "q2", "A", "B", "C"), events.stream().map(ResourceEvent::callId).toList());
         }
     }
 
