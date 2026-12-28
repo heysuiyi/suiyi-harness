@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.ConcurrentModificationException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -97,7 +98,7 @@ public final class ContextAssembler {
     }
 
     Context assemble(ArtifactStore.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs,
-                     Predicate<Block> selectIfFits) {
+                     Map<String, Integer> groupSizes, Predicate<List<Block>> selectIfFits) {
         if (task.isBlank()) throw new IllegalArgumentException("Empty task");
         var candidates = new ArrayList<>(rules);
         if (!role.instructions().isBlank()) {
@@ -121,19 +122,27 @@ public final class ContextAssembler {
         var included = new ArrayList<Block>();
         var omitted = new ArrayList<String>();
         int used = 0;
-        for (var block : candidates) {
-            if (!sources.add(block.source())) throw new IllegalArgumentException("Duplicate source: " + block.source());
-            int cost = measure.applyAsInt(block);
-            if (cost < 0) throw new IllegalArgumentException("Negative block cost");
-            if (cost > budget - used) {
-                if (block.required()) throw new BudgetExceeded(block.source());
-                omitted.add(block.source());
-            } else if (selectIfFits.test(block) || block.required()) {
-                included.add(block);
-                used += cost;
-            } else {
-                omitted.add(block.source());
+        // Members of one decision have identical priority and remain adjacent after the stable sort.
+        for (int i = 0; i < candidates.size();) {
+            var first = candidates.get(i);
+            int end = i + groupSizes.getOrDefault(first.source(), 1);
+            var group = candidates.subList(i, end);
+            long cost = 0;
+            for (var block : group) {
+                if (!sources.add(block.source())) throw new IllegalArgumentException("Duplicate source: " + block.source());
+                int size = measure.applyAsInt(block);
+                if (size < 0) throw new IllegalArgumentException("Negative block cost");
+                cost += size;
             }
+            boolean fits = cost <= budget - used;
+            if (!fits && first.required()) throw new BudgetExceeded(first.source());
+            if (fits && (selectIfFits.test(group) || first.required())) {
+                included.addAll(group);
+                used += (int) cost;
+            } else {
+                group.forEach(block -> omitted.add(block.source()));
+            }
+            i = end;
         }
         return new Context(view.version(), role.id(), included, omitted, used);
     }

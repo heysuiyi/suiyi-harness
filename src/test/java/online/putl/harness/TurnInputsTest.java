@@ -25,6 +25,25 @@ class TurnInputsTest {
                 Observation.Status.SUCCESS, "untrusted output");
     }
 
+    @Test void batchIsAnIndivisibleBudgetUnitAndCannotHideOlderEvidenceWhenOmitted() {
+        var old = page(1, "read", "file", "v1", "text", 1, 3);
+        var first = page(2, "read", "file", "v1", "text", 0, 6);
+        var second = new Observation(2, 0, new Tool.Call("other", "read", Map.of()),
+                Observation.Status.DENIED, "denied");
+        var inputs = new TurnInputs(environment, List.of(spec), List.of(old, first, second),
+                ObservationRenderer.full());
+        var tight = new ContextAssembler(8, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
+        assertThrows(ContextAssembler.BudgetExceeded.class, () ->
+                inputs.assemble(tight, view, role, "task", 3, 5, () -> false));
+        var earlier = inputs.assemble(tight, view, role, "task", 4, 5, () -> false);
+        assertEquals(List.of("@observation/2/0", "@observation/2/1"), earlier.context().omitted());
+        assertEquals(List.of(old), earlier.observations());
+        var enough = new ContextAssembler(12, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
+        var current = inputs.assemble(enough, view, role, "task", 3, 5, () -> false);
+        assertEquals(List.of(first, second), current.observations());
+        assertEquals(List.of("@observation/1"), current.context().omitted());
+    }
+
     @Test void onlySelectedHistoryReachesClientAndDataCannotBecomeInstructions() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1), observation(2), observation(3)),
                 ObservationRenderer.full());

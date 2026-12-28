@@ -10,7 +10,7 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -43,28 +43,34 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
             inputs.add(Block.data("@tool/" + tool.name(), tool.describe(), 0, true));
         }
         // Selection prefers recent evidence. Native tool exchanges retain chronological order.
-        var projected = new ArrayList<Observation>(history.size());
+        var projected = new LinkedHashMap<String, Observation>();
+        var sizes = new HashMap<Integer, Integer>();
+        var groups = new HashMap<String, Integer>();
+        for (var raw : history) sizes.merge(raw.turn(), 1, Integer::sum);
         var coverage = new ReadCoverage();
+        int index = 0;
         for (var raw : history) {
+            int size = sizes.get(raw.turn());
+            String source = "@observation/" + raw.turn();
+            if (size > 1) {
+                source += "/" + index;
+                if (index == 0) groups.put(source, size);
+                index = (index + 1) % size;
+            }
             var output = renderer.project(raw, turn - raw.turn());
             boolean unchanged = raw.text().equals(output.text()) && raw.evidence().equals(output.evidence());
             var observation = unchanged ? annotateIntact.apply(raw)
                     : new Observation(raw.turn(), raw.version(), raw.call(), raw.status(), output.text(), output.evidence());
-            projected.add(observation);
+            projected.put(source, observation);
             if (unchanged && raw.evidence().size() == 1 && assembler.canReplaceRead(raw.call().name())) {
-                coverage.reads.put(source(raw), raw);
+                coverage.reads.put(source, raw);
             }
             boolean latest = observation.turn() == turn - 1;
-            inputs.add(Block.data(source(observation), observation.describe(), observation.turn(), latest));
+            inputs.add(Block.data(source, observation.describe(), observation.turn(), latest));
         }
-        var context = assembler.assemble(view, role, task, instructions, inputs, coverage::select);
-        var omitted = new HashSet<>(context.omitted());
-        var selected = projected.stream().filter(o -> !omitted.contains(source(o))).toList();
-        return new ModelRequest(turn, context, tools, selected, cancelled);
-    }
-
-    private static String source(Observation observation) {
-        return "@observation/" + observation.turn();
+        var context = assembler.assemble(view, role, task, instructions, inputs, groups, coverage::select);
+        context.omitted().forEach(projected::remove);
+        return new ModelRequest(turn, context, tools, List.copyOf(projected.values()), cancelled);
     }
 
     /** One budget pass, newest first. Only a selected, unmodified read can replace another. */
@@ -74,9 +80,17 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
         private final Map<String, Observation> reads = new HashMap<>();
         private final Map<Key, TreeMap<Integer, Integer>> selected = new HashMap<>();
 
-        boolean select(Block block) {
-            var read = reads.get(block.source());
-            if (read == null) return true;
+        boolean select(List<Block> group) {
+            // The group fits. Only discard it when every member is already covered.
+            boolean keep = false;
+            for (var block : group) {
+                var read = reads.get(block.source());
+                if (read == null || record(read)) keep = true;
+            }
+            return keep;
+        }
+
+        private boolean record(Observation read) {
             var span = read.evidence().get(0);
             var key = new Key(read.call().name(), span.resource(), span.version(), span.representation());
             var ranges = selected.computeIfAbsent(key, ignored -> new TreeMap<>());
