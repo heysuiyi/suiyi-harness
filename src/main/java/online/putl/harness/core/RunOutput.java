@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 final class RunOutput implements BooleanSupplier, AutoCloseable {
     private volatile Thread owner = Thread.currentThread();
     private final UUID runId;
-    private final BooleanSupplier cancelled;
+    private volatile BooleanSupplier cancelled;
     private Consumer<? super StreamDelta> receiver;
     private volatile RunResult.Status interruption;
 
@@ -33,6 +33,7 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
         // A retained ModelRequest still holds this cancellation signal.
         receiver = null;
         owner = null;
+        cancelled = () -> true;
     }
 
     boolean failed() {

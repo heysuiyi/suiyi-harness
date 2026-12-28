@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
+import java.util.function.BooleanSupplier;
 
 import static online.putl.harness.runtime.observation.Observation.Status.*;
 
@@ -24,23 +25,31 @@ final class ToolBatch {
     private final boolean failFast;
     private final List<Slot> slots = new ArrayList<>();
     private final Semaphore completed = new Semaphore(0);
-    private volatile boolean stopping;
+    private final Cancellation cancellation;
     private boolean interrupted;
 
     ToolBatch(TurnRuntime turn, ModelRequest request, RunOutput output, ToolRun run, boolean failFast) {
         this.turn = turn;
         this.request = request;
         this.output = output;
+        this.cancellation = new Cancellation(output);
         this.run = run;
         this.failFast = failFast;
     }
 
-    private boolean cancelled() { return stopping || output.getAsBoolean(); }
+    // A retained invocation must not retain the batch, other private inputs or the workspace.
+    private static final class Cancellation implements BooleanSupplier {
+        private final RunOutput output;
+        private volatile boolean stopping;
+
+        Cancellation(RunOutput output) { this.output = output; }
+        @Override public boolean getAsBoolean() { return stopping || output.getAsBoolean(); }
+    }
 
     List<Slot> execute(List<Decision.Use> calls, List<ExecutionMode> modes) {
         for (int i = 0; i < calls.size(); i++) slots.add(new Slot(i, modes.get(i)));
         for (var group : ToolScheduler.plan(modes, run.concurrency())) {
-            if (cancelled()) break;
+            if (cancellation.getAsBoolean()) break;
             executeGroup(group, calls);
         }
         if (interrupted) Thread.currentThread().interrupt();
@@ -55,11 +64,11 @@ final class ToolBatch {
                     completed.acquire();
                     active--;
                 }
-                if (cancelled()) break;
+                if (cancellation.getAsBoolean()) break;
                 var slot = slots.get(i);
                 try {
                     slot.bind(calls.get(i));
-                    if (cancelled()) {
+                    if (cancellation.getAsBoolean()) {
                         slot.close();
                         break;
                     }
@@ -75,14 +84,14 @@ final class ToolBatch {
                 } catch (RuntimeException | Error failure) {
                     slot.error = failure;
                     slot.close();
-                    stopping = true;
+                    cancellation.stopping = true;
                 }
             }
         } catch (InterruptedException stop) {
             interrupted = true;
-            stopping = true;
+            cancellation.stopping = true;
         } catch (RuntimeException | Error problem) {
-            stopping = true;
+            cancellation.stopping = true;
             throw problem;
         } finally {
             // Cancelling a Future cannot prove the worker has left the host handler.
@@ -99,7 +108,7 @@ final class ToolBatch {
         }
         // Cancellation of a sibling never replaces an explicit failure.
         for (var slot : slots) if (slot.stopsRun()) return;
-        if (stopping) throw new CancellationException();
+        if (cancellation.stopping) throw new CancellationException();
     }
 
     final class Slot {
@@ -123,19 +132,19 @@ final class ToolBatch {
             start = System.nanoTime();
             channel = output.enabled() ? output.openTool(request.turn(), index) : null;
             attempt = new Tool.Attempt(text -> {
-                if (channel != null && !stopping) channel.accept(text);
+                if (channel != null && !cancellation.stopping) channel.accept(text);
             }, use.data().value());
-            dispatch = turn.bind(request, use.call(), attempt, ToolBatch.this::cancelled);
+            dispatch = turn.bind(request, use.call(), attempt, cancellation);
         }
 
         private void execute() {
             try {
                 raw = dispatch.work().get();
                 result = attempt.takeResult().orElse(null);
-                if (stopsRun()) stopping = true;
+                if (stopsRun()) cancellation.stopping = true;
             } catch (RuntimeException | Error problem) {
                 error = problem;
-                stopping = true;
+                cancellation.stopping = true;
             } finally {
                 close();
             }

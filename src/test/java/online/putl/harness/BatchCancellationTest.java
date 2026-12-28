@@ -121,7 +121,23 @@ class BatchCancellationTest {
         assertSame(problem, result.failure().orElseThrow().cause().orElseThrow());
     }
 
+    @Test void retainedInvocationsSeeClosedSignalsAfterSuccessfulRun() {
+        var retained = new CopyOnWriteArrayList<Tool.Invocation>();
+        var work = new Tool(SPEC, i -> true, i -> {
+            retained.add(i);
+            assertFalse(i.cancelled().getAsBoolean());
+            return "ok";
+        });
+        var result = Harness.builder().tool(work, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
+                .model(r -> r.turn() == 1 ? Decision.batch(call(0), call(1)) : new Decision.Finish("ok"))
+                .build().run("test");
+        assertEquals(COMPLETED, result.status());
+        assertEquals(2, retained.size());
+        retained.forEach(i -> assertTrue(i.cancelled().getAsBoolean()));
+    }
+
     @Test void cancellationDrainsStartedHandlersBeforeReleasingTheSession() { check(Stop.CANCEL); }
+
     @Test void outputFailureTakesPriorityOverALateReadListenerError() {
         var reading = new CountDownLatch(1);
         var receiverFailed = new CountDownLatch(1);
