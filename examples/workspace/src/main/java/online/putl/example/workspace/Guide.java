@@ -7,12 +7,13 @@ import online.putl.harness.core.RunResult;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 /** One authorized reader. Each submission receives its own event channel and session. */
 final class Guide implements AutoCloseable {
@@ -39,42 +40,63 @@ final class Guide implements AutoCloseable {
                             call -> {
                                 var actual = manual.read(call);
                                 return call.observed(actual.ref(), actual.excerpt());
-                            }));
+                            }), ExecutionMode.PARALLEL);
                 }).build();
         var role = new Role("reader", "摘录原文并附上来源。匹配多个章节时请用户选择。", Set.of("find", "read"));
         var harness = Harness.builder().workspace(workspace).model(Guide::decide).maxTurns(3)
-                .runtime((text, names) -> List.of(new HarnessRuntime.Stage(role, text,
-                        (request, finish) -> finish.citations().size() == 1
-                                && finish.citations().get(0).tool().equals("read")
-                                && request.sourceText("excerpt").filter(finish.answer()::equals).isPresent())))
+                .maxCallsPerTurn(8).maxToolCalls(9).maxConcurrency(4)
+                .runtime((text, names) -> List.of(new HarnessRuntime.Stage(role, text, Guide::accept)))
                 .build();
         space = harness.openWorkspace(Manual.SPACE, reader);
     }
 
     List<Manual.Section> browse() {
         var ui = space.resources();
-        return ui.discover(Manual.PROVIDER, new ResourceQuery("", ResourceQuery.MAX_LIMIT)).items()
-                .stream().map(item -> manual.open(ui, item.ref())).toList();
+        return manual.open(ui, ui.discover(Manual.PROVIDER, new ResourceQuery("", ResourceQuery.MAX_LIMIT))
+                .items().stream().map(Resource::ref).toList());
     }
 
-    Manual.Section open(String key) { return manual.permitted(space.resources(), key); }
+    Manual.Section open(String key) { return manual.permitted(space.resources(), List.of(key)).get(0); }
 
     Reply ask(String text, String selection) {
         if (text.isBlank() || text.length() > 300) throw new IllegalArgumentException("Invalid request");
         boolean search = text.strip().matches("(?s)^(查找|搜索|找一下).*");
-        var focus = selection.isEmpty() || search ? WorkspaceFocus.EMPTY
-                : new WorkspaceFocus(Optional.of(open(selection).ref()), List.of(), List.of());
+        var keys = selection.isEmpty() || search ? List.<String>of() : List.of(selection.split(",", -1));
+        if (keys.size() > 8 || keys.stream().distinct().count() != keys.size()) {
+            throw new IllegalArgumentException("Select up to eight distinct sections");
+        }
+        var ui = space.resources();
+        var refs = manual.permitted(ui, keys).stream().map(Manual.Section::ref).toList();
         var activity = new Activity();
         try (var session = space.openSession(activity)) {
-            var result = session.run(new TaskRequest(text.strip(), List.of(), focus));
+            var result = session.run(new TaskRequest(text.strip(), refs, WorkspaceFocus.EMPTY));
             var choices = result.status() == RunResult.Status.NEEDS_INPUT
-                    ? activity.events.stream().filter(e -> e.kind() == ResourceEvent.Kind.DISCOVERED)
-                    .flatMap(e -> e.refs().stream()).map(ref -> manual.open(space.resources(), ref)).toList()
+                    ? manual.open(ui, activity.events.stream().filter(e -> e.kind() == ResourceEvent.Kind.DISCOVERED)
+                    .flatMap(e -> e.refs().stream()).toList())
                     : List.<Manual.Section>of();
-            var citations = result.citations().stream().map(c -> manual.open(space.resources(), c.ref())).toList();
+            var citations = manual.open(ui, result.citations().stream().map(Citation::ref).toList());
             return new Reply(result.status(), result.message(), result.trace().size(), choices, citations,
                     activity.events.stream().map(ResourceEvent::kind).toList());
         }
+    }
+
+    private static String answer(ModelRequest request) {
+        var targets = request.resources().targets();
+        var paragraphs = new ArrayList<String>();
+        for (int i = 0; i < targets.size(); i++) {
+            var text = request.sourceText("excerpt-" + i);
+            if (text.isEmpty()) return "";
+            String title = targets.size() == 1 ? "" : (i + 1) + ". " + targets.get(i).descriptor().name() + "\n";
+            paragraphs.add(title + text.get());
+        }
+        return String.join("\n\n", paragraphs);
+    }
+
+    private static boolean accept(ModelRequest request, Decision.Finish finish) {
+        return !finish.citations().isEmpty()
+                && finish.citations().size() == request.resources().targets().size()
+                && finish.citations().stream().allMatch(c -> c.tool().equals("read"))
+                && !finish.answer().isBlank() && finish.answer().equals(answer(request));
     }
 
     // Deterministic adapter. Only the budgeted request is available here.
@@ -82,11 +104,14 @@ final class Guide implements AutoCloseable {
         if (request.observations().stream().anyMatch(o -> o.status() != Observation.Status.SUCCESS)) {
             return new Decision.Ask("无法读取，请重新选择一个可用章节。");
         }
-        var content = request.sourceText("excerpt");
-        if (content.isPresent()) {
-            return new Decision.Finish(content.get()).citing(request.resources().sources().get("excerpt"));
-        }
         var targets = request.resources().targets();
+        if (request.observations().stream().anyMatch(o -> o.call().name().equals("read"))) {
+            var content = answer(request);
+            if (content.isBlank()) return new Decision.Ask("请缩小选择范围后再试。");
+            var sources = IntStream.range(0, targets.size()).mapToObj(i -> request.resources().sources()
+                    .get("excerpt-" + i)).toArray(String[]::new);
+            return new Decision.Finish(content).citing(sources);
+        }
         if (request.turn() == 1 && targets.isEmpty()) {
             var task = request.messages().stream().filter(b -> b.kind() == ContextAssembler.Kind.TASK)
                     .findFirst().orElseThrow().text();
@@ -97,8 +122,10 @@ final class Guide implements AutoCloseable {
             return new Decision.Use(new Tool.Call("lookup", "find", Map.of("text", term, "cursor", "")));
         }
         if (targets.isEmpty()) return new Decision.Ask("没有匹配的标题，请换一个关键词。");
-        if (targets.size() > 1) return new Decision.Ask("找到多个章节，请选择要读的一个。");
-        return new Decision.Use(new Tool.Call("excerpt", "read", Map.of("ref", targets.get(0).token())));
+        if (request.turn() > 1 && targets.size() > 1) return new Decision.Ask("找到多个章节，请选择要读的一个。");
+        var calls = IntStream.range(0, targets.size()).mapToObj(i -> new Tool.Call("excerpt-" + i,
+                "read", Map.of("ref", targets.get(i).token()))).toArray(Tool.Call[]::new);
+        return calls.length == 1 ? new Decision.Use(calls[0]) : Decision.batch(calls);
     }
 
     @Override public void close() { space.close(); }

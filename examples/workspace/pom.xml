@@ -30,6 +30,7 @@
         <targetPath>docs</targetPath>
         <includes>
           <include>design-0.3.0.md</include>
+          <include>design-0.3.1.md</include>
           <include>workspace.md</include>
           <include>loop.md</include>
           <include>README.md</include>

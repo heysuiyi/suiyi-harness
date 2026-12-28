@@ -18,7 +18,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class Manual implements Discoverable {
     static final String SPACE = "suiyi-harness";
     static final String PROVIDER = "manual";
-    static final List<String> FILES = List.of("design-0.3.0.md", "workspace.md", "loop.md", "README.md");
+    static final List<String> FILES = List.of("design-0.3.0.md", "design-0.3.1.md", "workspace.md", "loop.md", "README.md");
 
     record Reader(Set<String> files) {
         Reader { files = Set.copyOf(files); }
@@ -50,6 +50,8 @@ final class Manual implements Discoverable {
     }
 
     private final List<Section> sections;
+    private final Map<String, Section> byKey;
+    private final Map<ResourceRef, Section> byRef;
 
     static Manual load() throws IOException {
         var documents = new LinkedHashMap<String, String>();
@@ -86,6 +88,8 @@ final class Manual implements Discoverable {
             }
         });
         sections = List.copyOf(items);
+        byKey = sections.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Section::key, s -> s));
+        byRef = sections.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Section::ref, s -> s));
     }
 
     private boolean allowed(ResourceAccess access, Section section) {
@@ -94,6 +98,9 @@ final class Manual implements Discoverable {
     }
 
     @Override public Optional<Resource> resolve(ResourceAccess access, ResourceRef ref) {
+        if (!SPACE.equals(ref.workspaceId())) return Optional.empty();
+        var exact = byRef.get(ref);
+        if (exact != null) return allowed(access, exact) ? Optional.of(exact.describe(false)) : Optional.empty();
         return sections.stream().filter(s -> allowed(access, s) && s.ref().id().equals(ref.id())
                         && s.ref().selector().equals(ref.selector()))
                 .findFirst().map(s -> {
@@ -114,14 +121,16 @@ final class Manual implements Discoverable {
         return new ResourcePage(matches, Optional.empty());
     }
 
-    Section permitted(UserResources ui, String key) {
-        var section = sections.stream().filter(s -> s.key().equals(key)).findFirst().orElseThrow(SecurityException::new);
-        ui.resolve(section.ref()).orElseThrow(SecurityException::new);
-        return section;
+    List<Section> permitted(UserResources ui, List<String> keys) {
+        var refs = keys.stream().map(key -> Optional.ofNullable(byKey.get(key))
+                .orElseThrow(SecurityException::new).ref()).toList();
+        return open(ui, refs);
     }
 
-    Section open(UserResources ui, ResourceRef ref) {
-        return exact(ui.resolve(ref).orElseThrow(SecurityException::new).ref());
+    List<Section> open(UserResources ui, List<ResourceRef> refs) {
+        var authorized = ui.resolveAll(refs);
+        if (!authorized.keySet().containsAll(refs)) throw new SecurityException();
+        return refs.stream().map(ref -> exact(authorized.get(ref).ref())).toList();
     }
 
     Section read(ResourceCall call) {
@@ -129,6 +138,6 @@ final class Manual implements Discoverable {
     }
 
     private Section exact(ResourceRef ref) {
-        return sections.stream().filter(s -> s.ref().equals(ref)).findFirst().orElseThrow(ResourceConflictException::new);
+        return Optional.ofNullable(byRef.get(ref)).orElseThrow(ResourceConflictException::new);
     }
 }

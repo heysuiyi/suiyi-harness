@@ -75,10 +75,26 @@ class GuideTest {
         }
     }
 
+    @Test void explicitMultiSelectionExecutesOneBatchAndCitesEveryOriginalInOrder() {
+        try (var guide = fixture()) {
+            var all = guide.browse();
+            var ordered = List.of(all.get(2), all.get(0), all.get(1));
+            String keys = String.join(",", ordered.stream().map(Manual.Section::key).toList());
+            var reply = guide.ask("摘录这三节", keys);
+            assertEquals(COMPLETED, reply.status());
+            assertEquals(2, reply.turns());
+            assertEquals(List.of(Kind.OBSERVED, Kind.OBSERVED, Kind.OBSERVED), reply.activity());
+            assertEquals(ordered, reply.citations());
+            assertTrue(reply.message().startsWith("1. 使用限制\n步骤二\n\n2. 原理"));
+            assertThrows(SecurityException.class, () -> guide.ask("摘录", keys + ",unknown"));
+            assertThrows(IllegalArgumentException.class, () -> guide.ask("摘录", keys + "," + all.get(1).key()));
+        }
+    }
+
     @Test void everyPackagedSectionHasAWorkingRoundTrip() throws Exception {
         try (var guide = new Guide(Manual.load(), new Manual.Reader(Set.copyOf(Manual.FILES)))) {
             var sections = guide.browse();
-            assertEquals(4, sections.stream().map(Manual.Section::file).distinct().count());
+            assertEquals(5, sections.stream().map(Manual.Section::file).distinct().count());
             for (var section : sections) {
                 var reply = guide.ask("摘录选中章节", section.key());
                 assertEquals(COMPLETED, reply.status(), section.title());
