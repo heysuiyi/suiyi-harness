@@ -5,6 +5,7 @@ import online.putl.harness.core.RunResult;
 import online.putl.harness.core.StreamDelta;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
+import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -121,6 +122,39 @@ class BatchCancellationTest {
     }
 
     @Test void cancellationDrainsStartedHandlersBeforeReleasingTheSession() { check(Stop.CANCEL); }
+    @Test void outputFailureTakesPriorityOverALateReadListenerError() {
+        var reading = new CountDownLatch(1);
+        var receiverFailed = new CountDownLatch(1);
+        var listener = new AtomicBoolean();
+        var ws = Workspace.builder().resource("events", ctx -> {
+            ctx.communication(new Communication() {
+                @Override public void progress(Role actor, StreamDelta delta) {
+                    receiverFailed.countDown();
+                    throw new IllegalStateException("disconnected");
+                }
+            });
+            ctx.on(TextEvidence.class, (role, read) -> {
+                listener.set(true);
+                throw new IllegalStateException("listener failed");
+            });
+        }).build();
+        var work = new Tool(SPEC, i -> true, (Tool.StreamingHandler) (i, emit) -> {
+            if (i.call().id().equals("0")) {
+                reading.countDown();
+                assertTrue(receiverFailed.await(3, TimeUnit.SECONDS));
+                return new Observation.Output("body", List.of(new TextEvidence("doc", "1", "text", 0, 4, 0)));
+            }
+            assertTrue(reading.await(3, TimeUnit.SECONDS));
+            emit.accept("progress");
+            return fail();
+        });
+        var result = Harness.builder().workspace(ws).tool(work, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
+                .model(r -> Decision.batch(call(0), call(1))).build().run("test");
+        assertTrue(listener.get());
+        assertEquals(RUNTIME_FAILED, result.status());
+        assertEquals("body", result.observations().get(0).text());
+        assertEquals(RunResult.Failure.Source.OUTPUT, result.failure().orElseThrow().source());
+    }
     @Test void outputFailureIsPreserved() { check(Stop.OUTPUT); }
     @Test void fastFailurePreservesCauseInsteadOfSiblingCancellation() { check(Stop.FAIL); }
     @Test void conflictAtAdmissionDoesNotStartQueuedHandlers() { check(Stop.REVOKE); }

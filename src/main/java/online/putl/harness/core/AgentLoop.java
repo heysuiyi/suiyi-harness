@@ -312,7 +312,13 @@ public final class AgentLoop {
             }
             // A lower-index sibling may have stopped because another handler failed.
             if (failure == null && uncertain) failure = new Failure(Source.TOOL_EXECUTION, Optional.empty());
-            for (int i = first; i < history.size(); i++) current.observed(history.get(i));
+            try {
+                for (int i = first; i < history.size(); i++) current.observed(history.get(i));
+            } catch (RuntimeException listenerFailure) {
+                // A late listener error must not mask an earlier output failure or user cancellation.
+                checkCancellation(output);
+                throw listenerFailure;
+            }
             return completion;
         }
 
