@@ -47,6 +47,16 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 - **多行内容被截断。** 旧示例手动取反馈的最后一行，还固定搜索 South。现在从任务取词，通过 `ModelRequest.sourceText(callId)` 获取完整、带可信来源的读取正文。
 - **用户难以区分目标。** 同一文件内的同名标题要展示行号。选择候选时要同步更新选区和已打开的预览。来源始终从 `RunResult.citations()` 取得，不从回答文本解析。
 
+## 两个会话同时提交
+
+编译后在仓库根目录运行独立的内存写入示例。它不修改仓库文件或浏览器中的文档。
+
+```powershell
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" online.putl.example.workspace.ConcurrentEdits
+```
+
+[ConcurrentEdits](src/main/java/online/putl/example/workspace/ConcurrentEdits.java) 让两个会话在通过授权后同时提交标题和正文。两者共享文章版本，因此只有一个 `COMPLETED` 并收到 v2 回执，另一个是 `CONFLICT`。业务存储在提交的短临界区核对目标、规则版本和命令内容。更换无关背景不影响提交。重复确认使用同一份回执。示例只保障本进程内的一致性，生产接入需在持久化边界保证条件写入和幂等。
+
 ## 示例边界
 
 - 这是单用户、只读的本机演示。每次发送创建单独会话，聊天记录只在页面内保留。规则模型仅支持检索和摘录，无法回答任意自然语言问题。
