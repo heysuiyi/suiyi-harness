@@ -128,7 +128,7 @@ public final class AgentLoop {
 
     private RunResult execute(String task, int maxTurns, BooleanSupplier cancelled,
                               Consumer<? super StreamDelta> receiver) {
-        return runStage(task, maxTurns, cancelled, receiver, new ToolRun(new ToolRun.Limits(1, maxTurns)));
+        return runStage(task, maxTurns, cancelled, receiver, new ToolRun(new ToolRun.Limits(1, maxTurns, 1)));
     }
 
     public RunResult runStage(String task, int maxTurns, BooleanSupplier cancelled,
@@ -213,10 +213,12 @@ public final class AgentLoop {
                 }
                 run.budgets.reserve(calls.size());
                 Decision.Finish completion = null;
+                boolean conflict = false;
                 for (var use : calls) {
                     checkCancellation(stop);
                     var exchange = run.execute(turn, request, use);
                     var observation = exchange.observation();
+                    conflict |= observation.status() == Observation.Status.CONFLICT;
                     run.history.add(observation);
                     run.reference = exchange.result().flatMap(Tool.Result::pauseReference).orElse(null);
                     turn.observed(observation);
@@ -233,6 +235,7 @@ public final class AgentLoop {
                         if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
                     }
                 }
+                if (conflict && !run.budgets.allowReplan()) return run.stop(CONFLICT, "Tool conflict limit reached");
                 if (completion == null) continue;
                 // Only evidence selected before this call was actually visible to the model.
                 decision = completion;
@@ -317,7 +320,8 @@ public final class AgentLoop {
                 if (observer != null) {
                     var status = result == null ? null : result.status();
                     var outcome = attempt.started() ? ToolOutcome.UNCERTAIN : ToolOutcome.NOT_STARTED;
-                    if (status == Observation.Status.SUCCESS) outcome = ToolOutcome.RETURNED;
+                    if (status == Observation.Status.SUCCESS || status == Observation.Status.CONFLICT
+                            || status == Observation.Status.DENIED && attempt.started()) outcome = ToolOutcome.RETURNED;
                     emit(new RunEvent.ToolFinished(id, request.turn(), outcome,
                             Optional.ofNullable(status), System.nanoTime() - before));
                 }

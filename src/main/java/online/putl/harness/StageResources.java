@@ -97,6 +97,7 @@ final class StageResources {
     }
 
     void record(ResourceAdapters.Call call, Tool.Result result) {
+        if (result.status() != Observation.Status.SUCCESS) return;
         var actual = call.source(result);
         reads.put(call.invocation().call().id(), actual == null
                 ? new Read(call.ref(), null) : new Read(actual, token("e")));

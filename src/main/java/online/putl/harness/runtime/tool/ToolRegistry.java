@@ -113,16 +113,18 @@ public final class ToolRegistry {
         try (attempt) {
             attempt.markStarted();
             Observation.Output output;
+            var status = Status.SUCCESS;
             if (tool.handler() instanceof Tool.Responder responder) {
                 var result = responder.respond(invocation, attempt::report);
                 output = result.output();
+                status = result.status();
                 attempt.returned(result);
             } else {
                 output = tool.handler() instanceof Tool.StreamingHandler streaming
                         ? streaming.stream(invocation, attempt::report)
                         : tool.handler().output(invocation);
             }
-            return new Observation(turn, version, call, Status.SUCCESS, output.text(), output.evidence());
+            return new Observation(turn, version, call, status, output.text(), output.evidence());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new CancellationException("Tool interrupted");

@@ -9,7 +9,7 @@ import java.util.TreeMap;
 /** One tool exchange, associated with the workspace version used to request it. */
 public record Observation(int turn, long version, Tool.Call call, Status status, String text,
                           List<TextEvidence> evidence) {
-    public enum Status { SUCCESS, DENIED, INVALID_ARGUMENTS, FAILED }
+    public enum Status { SUCCESS, DENIED, INVALID_ARGUMENTS, FAILED, CONFLICT }
 
     /** Text and provenance travel together from the handler through projection. */
     public record Output(String text, List<TextEvidence> evidence) {

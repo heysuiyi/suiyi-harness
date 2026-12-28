@@ -3,6 +3,7 @@ package online.putl.harness.runtime.tool;
 import online.putl.harness.Role;
 import online.putl.harness.client.Decision;
 import online.putl.harness.runtime.observation.Observation.Output;
+import online.putl.harness.runtime.observation.Observation.Status;
 
 import java.util.Map;
 import java.util.Objects;
@@ -60,11 +61,17 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
 
     /** A handler may return a visible exchange, end the stage, or hand control back to the host. */
     public static final class Result {
+        private final Status status;
         private final Output output;
         private final Decision.Finish completion;
         private final String reference;
 
         private Result(Output output, Decision.Finish completion, String reference) {
+            this(Status.SUCCESS, output, completion, reference);
+        }
+
+        private Result(Status status, Output output, Decision.Finish completion, String reference) {
+            this.status = status;
             this.output = output;
             this.completion = completion;
             this.reference = reference;
@@ -83,6 +90,17 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
             return new Result(new Output(""), null, reference);
         }
 
+        /** Only for an authorized, known mismatch where the requested change did not take effect. */
+        public static Result conflict(String safeMessage) {
+            if (safeMessage.isBlank()) throw new IllegalArgumentException("Conflict requires a safe message");
+            return new Result(Status.CONFLICT, new Output(safeMessage), null, null);
+        }
+
+        public static Result denied() {
+            return new Result(Status.DENIED, new Output("Tool call denied"), null, null);
+        }
+
+        public Status status() { return status; }
         Output output() { return output; }
         public Optional<Decision.Finish> completion() { return Optional.ofNullable(completion); }
         public Optional<String> pauseReference() { return Optional.ofNullable(reference); }

@@ -19,3 +19,7 @@
 ### 按检查点批量解析与授权
 
 `ResourceProvider.resolveAll` 保留旧提供者的逐项回退，用户侧 `UserResources.resolveAll` 和模型侧按用途分别批查。`BulkResolutionTest` 实测每轮最多 8 项时，1、3、10、30 个资源的逐项解析次数是 6、18、70、270，批量实现为 6、10、25、67。两次 `USE` 仍逐项检查。全量 191 项，190 通过，1 跳过。
+
+### 业务条件冲突与拒绝
+
+新增 `Tool.Result.conflict`、`denied` 和跨阶段 `maxConflictReplans`。明确冲突按批计数，不重放写入。下一轮仍复核发送权限。`ToolConflictTest` 在两会话通过预检后同步放行，业务原子比较只提交一次，另一次收到冲突。包含审批和引用的 23 项测试通过。
