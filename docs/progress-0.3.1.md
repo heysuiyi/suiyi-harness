@@ -1,6 +1,8 @@
 # suiyi-harness 0.3.1 实现与验收
 
-[详细设计](design-0.3.1.md) · [设计首页](README.md)
+[详细设计](design-0.3.1.md) · [设计首页](README.md) · [逐项验收](#逐项验收) · [复核方法和限制](#复核方法和限制)
+
+0.3.1 在一次模型决策中支持多个工具调用。框架逐项授权，按工具声明和容量调度，按原始位置汇总。业务方决定并原子校验写入条件。保留原有默认行为，批量和并发分别通过 `maxCallsPerTurn`、`maxConcurrency` 开启。
 
 ## 基线
 
@@ -8,13 +10,15 @@
 
 ## 完成功能
 
+下文按提交顺序记录实现和补测。各小节中的数量为当时的验证范围，最终结果见文末。
+
 ### 按轮组织工具观察
 
 单项沿用原来源名，多项反馈使用轮次和原始位置。预算检查按整批取舍，未选中的读取不会淘汰旧证据。`TurnInputsTest` 覆盖整批超限、历史整组省略和按原序回传。
 
 ### 批量决策与调用预算
 
-新增 `Decision.Batch`、`Decision.batch` 和三种注册模式。按整批检查重复 ID、独占工具和预算，允许每项携带私有输入并只记录一次用量。`maxCallsPerTurn` 默认 1，`maxToolCalls` 默认等于总轮次，所有阶段共用。当前先按序派发。`BatchDecisionTest` 与重复检测、私有输入和多阶段测试共 22 项通过。
+新增 `Decision.Batch`、`Decision.batch` 和三种注册模式。按整批检查重复 ID、独占工具和预算，允许每项携带私有输入并只记录一次用量。`maxCallsPerTurn` 默认 1，`maxToolCalls` 默认等于总轮次，所有阶段共用。此步先按序派发，后续提交加入有界并发。`BatchDecisionTest` 与重复检测、私有输入和多阶段测试共 22 项通过。
 
 ### 按检查点批量解析与授权
 
@@ -101,3 +105,47 @@
 ### 验收修正 · 按业务键只读核对回执
 
 原示例能识别重复确认。补充独立的 `Store.receipt(actor, key)` 查询，模拟已生效但客户端丢失响应时直接查询，不再提交命令。另一个主体查不到回执，后续更新也不会改变历史回执。独立工作区示例 9 项通过。
+
+## 逐项验收
+
+按[设计第 11 节](design-0.3.1.md#11-验收标准)的原始编号核对。以下 20 项在本地测试和示例范围内全部通过。可按类名查阅[核心测试](../src/test/java/online/putl/harness/)和[独立示例测试](../examples/workspace/src/test/java/online/putl/example/workspace/)。
+
+| 编号 | 验证依据 | 实际结果 |
+| --- | --- | --- |
+| 01 | `HarnessTest`、`ToolOutcomeTest`、`HarnessRuntimeTest` 和旧二进制入口 | 未配置时保留单调用、审批、暂停、直接完成及阶段交接。默认容量 1，执行器仅在有并行工作时创建 |
+| 02 | `BulkResolutionTest`、`GuideTest`、浏览器多选 | 三个已选对象均用两轮得到三条有序反馈。并发峰值分别为 1、2，来源保留原版本和选区，页面可逐条回跳 |
+| 03 | `BatchDecisionTest`、`BoundToolTest` | 同名调用各自取得私有输入，元数据每个决策只记一次。观察不含私有参数，进度按位置关联 |
+| 04 | `BatchDecisionTest`、`StreamingModelTest`、流式示例 | 缺结束标记为 `MODEL_FAILED`，重复 ID 为 `DUPLICATE_CALL`，混入可见独占工具为 `REJECTED`，超额为 `TOOL_LIMIT`。违规决策不派发 |
+| 05 | `ToolSchedulingTest` | 三项并发、一个串行、两项并发，首组峰值为 2。前组全部退出后串行项开始，串行项完成才允许末组启动 |
+| 06 | `ToolSchedulingTest`、`ResourceToolsTest` | C、A、B 依次产生进度和读取结果，观察、事件和来源按 A、B、C 交付。重叠发现页复用目标代号及游标 |
+| 07 | `ResourceToolsTest` | 同批猜测新候选和游标被拒，下一轮可使用实际选入的代号，裁掉旧页会同时撤去授权 |
+| 08 | `ResourceToolsTest`、`BatchDecisionTest` | 混合批次依次收到拒绝、拒绝、参数错误和成功。只有完整获准的读取能被引用 |
+| 09 | `ToolSchedulingTest`、`ToolTargetTest`、`ToolConflictTest`、`ResourceCitationTest` | 排队撤权及审批中更换目标均阻止执行。发送撤权后不再发请求，引用撤权后无来源交付 |
+| 10 | `TurnInputsTest`、`HarnessRequestBudgetTest`、`ResourceCitationTest` | 必需反馈放不下时停止为 `CONTEXT_LIMIT`。旧批次整组取舍，丢弃的读取不影响覆盖范围，裁剪或伪造的来源无效 |
+| 11 | `BatchDecisionTest` | 连续相同成功结果达到阈值后，新 ID 仍会触发 `NO_PROGRESS`。只改变一项私有输入即可重启计数 |
+| 12 | `ToolConflictTest`、`ToolTargetTest` | 两会话通过 v7 预检后同时提交。版本只增至 v8，只有一个成功回执，另一项为 `CONFLICT`。未复用批准或重放写入 |
+| 13 | `ConcurrentEditsTest` | 无关背景更新不拦截提交，规则变化会阻止旧提案。标题和正文共用版本，不能相互覆盖 |
+| 14 | `ConcurrentEditsTest`、`ResourceCitationTest` | 无版本的受保护写入被拒。旧版失效后不再发送，仍可授权读取时引用保留原始 v7 |
+| 15 | `ToolConflictTest`、`BatchCancellationTest` | 显式拒绝和冲突保留状态。授权或处理器抛错按快速失败终止，重决策额度按批计数，耗尽返回 `CONFLICT` |
+| 16 | `BatchCancellationTest`、`DeadlineTest`、`StreamingToolTest` | 取消、超时和输出中断都停止新派发。区分 `RETURNED`、`UNCERTAIN` 和 `NOT_STARTED`，已启动处理器退出后才清理，晚到进度被丢弃 |
+| 17 | `ConcurrentEditsTest` | 两次并发确认只生效一次，丢失响应后通过主体与业务键只读核对同一回执。变更内容或主体无法复用该命令 |
+| 18 | `BulkResolutionTest`、`ResourceToolsTest` | 乱序映射恢复原序，不合并不同选区或提供者。缺项、额外键、跨域、版本或选区错配按约定拒绝或报冲突 |
+| 19 | `BatchDecisionTest`、`ToolConflictTest`、`WorkspaceHandleTest`、`ResourceCitationTest` | 多阶段共享工具次数和冲突额度，阶段代号隔离。两个会话同时等待写入时，提前关闭句柄被拒 |
+| 20 | `BulkResolutionTest` | 四种规模的轮次和各用途计数与设计一致。另测 8 项中 1 项失败时的并发峰值、延迟及 7 条有效引用，详见前文实测表 |
+
+## 复核方法和限制
+
+最终复核基于 `3af50c4` 的已跟踪源码，在新建目录中离线编译，隔离安装 0.3.1 后再编译两个消费端。常规本地复核可从仓库根目录执行以下命令。
+
+```powershell
+mvn install
+mvn -f examples/inspection/pom.xml verify
+mvn -f examples/workspace/pom.xml verify
+jdeps --print-module-deps target/suiyi-harness-0.3.1.jar
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" online.putl.example.workspace.ConcurrentEdits
+```
+
+- 核心 216 项，215 通过，0 失败，1 跳过。`ProjectEnvironmentTest.rejectsSymbolicLinksForBothDirectoriesAndRules` 在基线和新版均因 Windows 账户无法创建符号链接而跳过。沙箱外单独复测结果相同。工作区示例 9 项全部通过。另将调度、取消、截止时间、资源、冲突与决策相关的 39 项测试连续运行 5 次，全部通过。
+- JDK 21 编译出的目标类版本为 61（Java 17），核心依赖检查只列出 `java.base`。用旧 0.3.0 JAR 编译的 `Inspection`、`SharedWorkspace` 和 `ConfirmedUpdate` 直接加载新 JAR，输出与新编译的三个入口分别一致。升级方仍须检查穷举分支和基于记录组件的反射或序列化。
+- 编程、审批、提案、写作示例可运行。流式示例完整输入得到 `COMPLETED`，缺少结束标记得到 `MODEL_FAILED`。桌面与移动视口均重新验证 5 份文档、36 个章节的多选与回跳。
+- 实测使用本地模型替身与内存业务服务。生产环境的模型协议、跨会话服务容量、持久化条件写入和幂等回执由接入方验证。取消依赖处理器配合，宿主必须为外部请求设置超时。
