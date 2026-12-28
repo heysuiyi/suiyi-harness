@@ -9,6 +9,7 @@ import online.putl.harness.core.RunResult.Failure;
 import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.InputTrace;
+import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.ExecutionMode;
@@ -292,8 +293,10 @@ public final class AgentLoop {
             Decision.Finish completion = null;
             conflict = false;
             int first = history.size();
+            boolean uncertain = false;
             for (var slot : slots) {
                 var observation = slot.merge();
+                uncertain |= slot.outcome() == ToolOutcome.UNCERTAIN;
                 if (failure == null) failure = slot.failure();
                 if (observer != null) {
                     emit(new RunEvent.ToolFinished(id, turn, slot.outcome(),
@@ -307,6 +310,8 @@ public final class AgentLoop {
                     completion = slot.result.completion().orElse(null);
                 }
             }
+            // A lower-index sibling may have stopped because another handler failed.
+            if (failure == null && uncertain) failure = new Failure(Source.TOOL_EXECUTION, Optional.empty());
             for (int i = first; i < history.size(); i++) current.observed(history.get(i));
             return completion;
         }

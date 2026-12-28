@@ -10,7 +10,6 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
 
@@ -82,6 +81,9 @@ final class ToolBatch {
         } catch (InterruptedException stop) {
             interrupted = true;
             stopping = true;
+        } catch (RuntimeException | Error problem) {
+            stopping = true;
+            throw problem;
         } finally {
             // Cancelling a Future cannot prove the worker has left the host handler.
             if (active != 0) completed.acquireUninterruptibly(active);
@@ -168,9 +170,6 @@ final class ToolBatch {
             if (raw != null && raw.status() == FAILED) {
                 return new RunResult.Failure(attempt.started() ? RunResult.Failure.Source.TOOL_EXECUTION
                         : RunResult.Failure.Source.TOOL_AUTHORIZATION, attempt.takeFailure());
-            }
-            if (outcome() == ToolOutcome.UNCERTAIN) {
-                return new RunResult.Failure(RunResult.Failure.Source.TOOL_EXECUTION, Optional.empty());
             }
             return null;
         }
