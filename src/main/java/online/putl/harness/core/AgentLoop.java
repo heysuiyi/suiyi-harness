@@ -305,7 +305,8 @@ public final class AgentLoop {
             long before = observer == null ? 0 : System.nanoTime();
             Observation result = null;
             try (channel; attempt) {
-                result = current.execute(request, use.call(), attempt);
+                var dispatch = current.bind(request, use.call(), attempt, output);
+                result = dispatch.merge().apply(dispatch.work().get());
                 var error = attempt.takeFailure();
                 if (result.status() == Observation.Status.FAILED && failure == null) {
                     failure = new Failure(attempt.started() ? Source.TOOL_EXECUTION : Source.TOOL_AUTHORIZATION,

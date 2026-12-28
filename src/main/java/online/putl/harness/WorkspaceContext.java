@@ -182,7 +182,7 @@ public final class WorkspaceContext {
 
     Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, List<ResourceRef> targets) {
         var stage = new StageResources(directory, role, targets, event -> publish(role, event));
-        var registry = new ToolRegistry(tools.values().stream().map(tool -> ResourceAdapters.bind(tool, stage)).toList());
+        var registry = new ToolRegistry(List.copyOf(tools.values()));
         return () -> {
             var presented = view(role, task);
             var current = registry.forTurn(presented.targets(), invocation -> {

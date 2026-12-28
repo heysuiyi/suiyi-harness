@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Immutable declarations become ordinary tools bound to a single stage before dispatch. */
 final class ResourceAdapters implements ResourceTools {
@@ -19,15 +20,33 @@ final class ResourceAdapters implements ResourceTools {
 
     private interface Adapter extends Tool.Handler {
         boolean permits(StageResources stage, Tool.Call call);
-        Tool bind(StageResources stage, Tool.Spec spec);
+        Tool bind(Binding binding, Tool.Spec spec);
 
         @Override default String execute(Tool.Invocation invocation) {
             throw new IllegalStateException("A resource tool requires a workspace stage");
         }
     }
 
-    static Tool bind(Tool tool, StageResources stage) {
-        return tool.handler() instanceof Adapter adapter ? adapter.bind(stage, tool.spec()).withMode(tool.mode()) : tool;
+    /** Per-dispatch capture. The owner binds inputs, a worker fills the result, the owner publishes it. */
+    static final class Binding {
+        private final StageResources stage;
+        private Supplier<ResourcePage> query;
+        private ResourcePage page;
+        private Call operation;
+        private Tool.Result returned;
+
+        Binding(StageResources stage) { this.stage = stage; }
+
+        Tool bind(Tool tool) {
+            return tool.handler() instanceof Adapter adapter ? adapter.bind(this, tool.spec()) : tool;
+        }
+
+        Observation merge(Observation raw) {
+            if (raw.status() != Observation.Status.SUCCESS) return raw;
+            if (page != null) return stage.publish(raw, page);
+            if (operation != null) stage.record(operation, returned);
+            return raw;
+        }
     }
 
     static boolean permits(Tool tool, StageResources stage, Tool.Call call) {
@@ -55,9 +74,14 @@ final class ResourceAdapters implements ResourceTools {
             return stage.acceptsCursor(call);
         }
 
-        @Override public Tool bind(StageResources stage, Tool.Spec spec) {
-            return Tool.responding(spec, i -> true,
-                    (invocation, progress) -> stage.discover(provider, invocation.call(), pageSize));
+        @Override public Tool bind(Binding binding, Tool.Spec spec) {
+            return Tool.responding(spec, i -> {
+                binding.query = binding.stage.discovery(provider, i.call(), pageSize);
+                return true;
+            }, (invocation, progress) -> {
+                binding.page = binding.query.get();
+                return Tool.Result.next(new Observation.Output(""));
+            });
         }
     }
 
@@ -67,12 +91,14 @@ final class ResourceAdapters implements ResourceTools {
             return stage.canUse(provider, call);
         }
 
-        @Override public Tool bind(StageResources stage, Tool.Spec spec) {
-            return Tool.responding(spec, i -> authorize.test(stage.call(i)), (invocation, progress) -> {
-                var call = stage.call(invocation);
-                var result = Objects.requireNonNull(handler.apply(call));
-                stage.record(call, result);
-                return result;
+        @Override public Tool bind(Binding binding, Tool.Spec spec) {
+            return Tool.responding(spec, i -> {
+                if (!authorize.test(binding.stage.call(i))) return false;
+                binding.operation = binding.stage.call(i);
+                return true;
+            }, (invocation, progress) -> {
+                binding.returned = Objects.requireNonNull(handler.apply(binding.operation));
+                return binding.returned;
             });
         }
     }

@@ -190,7 +190,10 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
             return Optional.ofNullable(error);
         }
 
-        public synchronized void markStarted() { started = true; }
+        public synchronized void markStarted() {
+            if (started || progress == null) throw new IllegalStateException("Attempt already used or closed");
+            started = true;
+        }
         public synchronized boolean started() { return started; }
 
         /** Explicit host-facing updates only. The final output is returned separately. */

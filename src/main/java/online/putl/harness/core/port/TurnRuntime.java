@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
 public interface TurnRuntime {
@@ -27,6 +29,13 @@ public interface TurnRuntime {
 
     /** Mark the attempt immediately before handing control to the tool. */
     Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt);
+
+    /** Bind on the loop thread. Only work may run elsewhere. Merge once, in decision order. */
+    record Dispatch(Supplier<Observation> work, UnaryOperator<Observation> merge, boolean parallel) {}
+
+    default Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
+        return new Dispatch(() -> execute(request, call, attempt), UnaryOperator.identity(), false);
+    }
 
     /** Called after the completed exchange is in the run history, before another decision. */
     default void observed(Observation result) {}

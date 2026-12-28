@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static online.putl.harness.resource.ResourceAccess.Purpose.*;
 
@@ -111,12 +112,15 @@ final class StageResources {
                 && call.arguments().get("text").equals(cursor.value().query());
     }
 
-    Tool.Result discover(String provider, Tool.Call call, int pageSize) {
+    Supplier<ResourcePage> discovery(String provider, Tool.Call call, int pageSize) {
         var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(c -> c.value().raw());
         var query = new ResourceQuery(call.arguments().get("text"), pageSize, cursor);
+        return () -> fetch(directory, role, provider, query);
+    }
+
+    private static ResourcePage fetch(ResourceDirectory directory, Role role, String provider, ResourceQuery query) {
         var page = directory.discover(role, provider, query);
-        var results = new LinkedHashMap<String, Resource>();
-        var text = new StringJoiner("\n");
+        var results = new LinkedHashMap<ResourceRef, Resource>();
         var unresolved = page.items().stream().map(Resource::ref).filter(r -> r.revision().isEmpty()).toList();
         var descriptions = directory.requireAll(role, DESCRIBE, unresolved);
         for (var item : page.items()) {
@@ -124,18 +128,28 @@ final class StageResources {
             if (ref.revision().isEmpty()) {
                 ref = descriptions.get(ref).ref();
             }
-            String alias = alias(ref);
-            if (results.putIfAbsent(alias, new Resource(ref, item.descriptor())) != null) {
+            if (results.putIfAbsent(ref, new Resource(ref, item.descriptor())) != null) {
                 throw new IllegalStateException("Duplicate resolved candidate");
             }
+        }
+        return new ResourcePage(List.copyOf(results.values()), page.nextCursor());
+    }
+
+    Observation publish(Observation observation, ResourcePage page) {
+        var call = observation.call();
+        var results = new LinkedHashMap<String, Resource>();
+        var text = new StringJoiner("\n");
+        for (var item : page.items()) {
+            String alias = alias(item.ref());
+            results.put(alias, item);
             text.add(describe(alias, item.descriptor()) + " " + item.descriptor().description());
         }
         var next = page.nextCursor().map(raw -> continuations.computeIfAbsent(
-                new Continuation(call.name(), query.text(), raw), key -> new Cursor(token("p"), key))).orElse(null);
+                new Continuation(call.name(), call.arguments().get("text"), raw), key -> new Cursor(token("p"), key))).orElse(null);
         if (next != null) text.add("cursor=" + next.token());
         var projected = new Page(results, next, text.toString());
         pages.put(call.id(), projected);
-        return Tool.Result.next(new Observation.Output(projected.text()));
+        return new Observation(observation.turn(), observation.version(), call, observation.status(), projected.text());
     }
 
     void observed(Observation result) {

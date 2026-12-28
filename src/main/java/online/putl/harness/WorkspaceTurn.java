@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /** The input and the tool dispatch share this decision's snapshot and host bindings. */
 record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
@@ -59,13 +60,22 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
 
     @Override
     public Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
+        var dispatch = bind(request, call, attempt, request.cancelled());
+        return dispatch.merge().apply(dispatch.work().get());
+    }
+
+    @Override
+    public Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
         long version = request.context().version();
         artifacts.checkVersion(version);
         // A grant added after preparation only becomes visible on the next decision.
         if (request.tools().stream().noneMatch(spec -> spec.name().equals(call.name()))) {
-            return new Observation(request.turn(), version, call, Observation.Status.DENIED, "Tool call denied");
+            return new Dispatch(() -> new Observation(request.turn(), version, call, Observation.Status.DENIED,
+                    "Tool call denied"), UnaryOperator.identity(), false);
         }
-        return tools.invoke(role, request.turn(), version, call, request.cancelled(), attempt, artifacts::checkVersion);
+        var binding = new ResourceAdapters.Binding(resources);
+        var work = tools.prepare(role, request.turn(), version, call, stop, attempt, artifacts::checkVersion, binding::bind);
+        return new Dispatch(work, binding::merge, mode(call.name()) == ExecutionMode.PARALLEL);
     }
 
     @Override

@@ -21,6 +21,20 @@ class ToolRegistryTest {
     final Tool.Spec spec = new Tool.Spec("read", "Read an item", Map.of("key", "Item ID"));
     final Tool.Call call = new Tool.Call("1", "read", Map.of("key", "public"));
 
+    @Test void bindingDoesNotStartAHandlerAndCannotBeReplayed() {
+        var checks = new AtomicInteger();
+        var entered = new AtomicInteger();
+        var tool = new Tool(spec, i -> checks.incrementAndGet() == 1, i -> "" + entered.incrementAndGet());
+        var registry = new ToolRegistry(List.of(tool));
+        var work = registry.prepare(reader, 1, 0, call, () -> false, new Tool.Attempt(),
+                ignored -> {}, t -> t);
+        assertEquals(1, checks.get());
+        assertEquals(0, entered.get());
+        assertEquals(Status.SUCCESS, work.get().status());
+        assertEquals(Status.FAILED, work.get().status());
+        assertEquals(1, entered.get());
+    }
+
     @Test void directDispatchMustNotSilentlyLoseAPauseReference() {
         var calls = new AtomicInteger();
         var registry = new ToolRegistry(List.of(Tool.responding(spec, i -> true, (i, progress) -> {

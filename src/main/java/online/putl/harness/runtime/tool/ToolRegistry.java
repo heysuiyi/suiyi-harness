@@ -15,6 +15,8 @@ import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
@@ -72,44 +74,59 @@ public final class ToolRegistry {
     /** Recheck the originating version after host authorization, before the handler can run. */
     public Observation invoke(Role role, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled, Tool.Attempt attempt, LongConsumer checkVersion) {
+        return prepare(role, turn, version, call, cancelled, attempt, checkVersion, UnaryOperator.identity()).get();
+    }
+
+    /** Authorize synchronously. The returned work belongs to this attempt only. */
+    public Supplier<Observation> prepare(Role role, int turn, long version, Tool.Call call,
+                                         BooleanSupplier cancelled, Tool.Attempt attempt,
+                                         LongConsumer checkVersion, UnaryOperator<Tool> adapter) {
         Objects.requireNonNull(attempt);
         Objects.requireNonNull(checkVersion);
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
         Tool tool = tools.get(call.name());
         if (tool == null || !role.allowedTools().contains(call.name())) {
-            return denied(turn, version, call);
+            return () -> denied(turn, version, call);
         }
         if (!tool.spec().parameters().keySet().equals(call.arguments().keySet())) {
-            return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names");
+            return () -> new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names");
         }
+        tool = adapter.apply(tool);
         if (tool.handler() instanceof Tool.Binding<?> binding) {
             tool = binding.bind(tool, attempt.input());
         } else if (attempt.input() != null) {
             tool = null;
         }
         if (tool == null) {
-            return new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Invalid tool input");
+            return () -> new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Invalid tool input");
         }
         var invocation = new Tool.Invocation(role, call, cancelled, Optional.ofNullable(targets.get(call.name())));
-        if (!permitted.test(invocation)) return denied(turn, version, call);
+        if (!permitted.test(invocation)) return () -> denied(turn, version, call);
         checkCancellation(cancelled);
         try {
-            if (!tool.authorize().test(invocation)) return denied(turn, version, call);
+            if (!tool.authorize().test(invocation)) return () -> denied(turn, version, call);
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (RuntimeException failure) {
             attempt.failed(failure);
-            return failed(turn, version, call);
+            return () -> failed(turn, version, call);
         }
         checkCancellation(cancelled);
         // Approval may have waited for a user. Refresh the grant without asking twice.
         if (!permitted.test(invocation)) {
-            return denied(turn, version, call);
+            return () -> denied(turn, version, call);
         }
-        checkCancellation(cancelled);
-        // A stale dispatch is a run conflict, not an observation of a failed tool.
+        var authorized = tool;
+        return () -> execute(authorized, invocation, turn, version, attempt, checkVersion);
+    }
+
+    private static Observation execute(Tool tool, Tool.Invocation invocation, int turn, long version,
+                                       Tool.Attempt attempt, LongConsumer checkVersion) {
+        Tool.Call call = invocation.call();
+        checkCancellation(invocation.cancelled());
         checkVersion.accept(version);
+        checkCancellation(invocation.cancelled());
         try (attempt) {
             attempt.markStarted();
             Observation.Output output;

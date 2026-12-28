@@ -72,15 +72,40 @@ class ResourceToolsTest {
                 }).build());
     }
 
+    @Test void sameDecisionCannotConsumeNewDiscoveryAndCanUseItNextTurn() {
+        var workspace = Workspace.builder().provider("main", b -> provider).resource("ops", c -> {
+            var tools = c.resourceTools();
+            var mode = online.putl.harness.runtime.tool.ExecutionMode.SERIAL;
+            c.tool(tools.discoveryTool("find", "main"), mode);
+            c.tool(tools.on("main", spec, call -> true, call -> call.observed(call.ref(), "found")), mode);
+        }).build();
+        var h = Harness.builder().workspace(workspace).maxCallsPerTurn(3).model(r -> {
+            if (r.turn() == 1) return new Decision.Batch(List.of(find("q", "test", ""),
+                    inspect("bad", "private-A"), find("fake", "test", "private-cursor")));
+            if (r.turn() == 2) {
+                assertEquals(List.of(Observation.Status.SUCCESS, Observation.Status.DENIED, Observation.Status.DENIED),
+                        r.observations().stream().map(Observation::status).toList());
+                return inspect("ok", first(r));
+            }
+            return new Decision.Finish("done").citing(r.resources().sources().get("ok"));
+        }).build();
+        try (var handle = h.openWorkspace("w", "owner"); var session = handle.openSession()) {
+            var result = session.run("find");
+            assertEquals(COMPLETED, result.status());
+            assertEquals(a, result.citations().get(0).ref());
+            assertEquals(1, searches.size());
+        }
+    }
+
     private Harness app(ModelClient model) {
         return app(call -> true, call -> call.observed(call.ref(), "summary")).model(model).build();
     }
 
-    private static Decision find(String id, String text, String cursor) {
+    private static Decision.Use find(String id, String text, String cursor) {
         return new Decision.Use(new Tool.Call(id, "find", Map.of("text", text, "cursor", cursor)));
     }
 
-    private static Decision inspect(String id, String ref) {
+    private static Decision.Use inspect(String id, String ref) {
         return new Decision.Use(new Tool.Call(id, "inspect", Map.of("ref", ref)));
     }
 
