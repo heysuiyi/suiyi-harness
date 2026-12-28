@@ -49,7 +49,7 @@
             <g fill="white"><circle cx="79" cy="52" r="2.4"/><circle cx="90" cy="52" r="2.4"/><circle cx="101" cy="52" r="2.4"/></g>
           </svg>
           <h1>你想读哪一节？</h1>
-          <p>选中章节摘录原文，或输入标题关键词查找。</p>
+          <p>从工作区选取一节或多节，或输入标题关键词。</p>
           <div id="prompts"></div>
         </div>
         <div id="messages" role="log" aria-live="polite"></div>
@@ -77,8 +77,14 @@
       </div>
       <section id="browser">
         <label class="filter"><svg><use href="#search"/></svg><input type="search" id="filter" placeholder="筛选文件或章节" aria-label="筛选文件或章节"></label>
-        <div class="directory">suiyi-harness <span>/</span> docs</div>
+        <div class="directory">suiyi-harness <span>/</span> docs
+          <button type="button" id="multi" aria-pressed="false">多选</button>
+        </div>
         <div id="tree"></div>
+        <div class="batch" id="batchBar" hidden>
+          <span id="picked" aria-live="polite"></span>
+          <button type="button" id="batchRead" disabled>摘录所选章节</button>
+        </div>
       </section>
       <section id="preview" hidden>
         <button id="list"><svg><use href="#back"/></svg>返回目录</button>

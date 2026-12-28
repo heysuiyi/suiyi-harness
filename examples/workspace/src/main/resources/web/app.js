@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const ui = {
+  multiple: false, picks: new Map(),
   sections: [], current: null, sending: false, openFiles: new Set(['design-0.3.0.md']), preview: 0
 };
 function node(tag, cls = '', text = '') {
@@ -66,6 +67,25 @@ function select(item) {
   }));
   renderTree();
 }
+function multiSelect(enabled) {
+  ui.multiple = enabled;
+  ui.picks.clear();
+  $('multi').textContent = enabled ? '退出多选' : '多选';
+  $('multi').setAttribute('aria-pressed', String(enabled));
+  $('batchBar').hidden = !enabled;
+  renderTree();
+}
+function updateSelection() {
+  const keys = [...ui.picks.keys()];
+  for (const row of $('tree').querySelectorAll('[data-key]')) {
+    const index = keys.indexOf(row.dataset.key);
+    row.setAttribute('aria-pressed', String(index >= 0));
+    row.disabled = keys.length >= 8 && index < 0;
+    row.firstChild.textContent = index < 0 ? '' : String(index + 1);
+  }
+  $('picked').textContent = '已选 ' + keys.length + ' / 8 节';
+  $('batchRead').disabled = ui.sending || !keys.length;
+}
 function renderTree() {
   const filter = $('filter').value.trim().toLowerCase();
   const tree = $('tree');
@@ -86,8 +106,18 @@ function renderTree() {
     if (!expanded) continue;
     const list = node('div', 'branches');
     for (const item of items) {
-      const row = button('section', null, sectionLabel(item), () => preview(item));
-      if (ui.current?.key === item.key) {
+      const row = button('section', null, sectionLabel(item), () => {
+        if (!ui.multiple) return preview(item);
+        if (ui.picks.has(item.key)) ui.picks.delete(item.key);
+        else if (ui.picks.size < 8) ui.picks.set(item.key, item);
+        updateSelection();
+      });
+      if (ui.multiple) {
+        row.dataset.key = item.key;
+        const ordinal = node('span', 'ordinal');
+        ordinal.setAttribute('aria-hidden', 'true');
+        row.prepend(ordinal);
+      } else if (ui.current?.key === item.key) {
         row.setAttribute('aria-current', 'true');
         row.append(icon('check'));
       }
@@ -96,6 +126,7 @@ function renderTree() {
     tree.append(list);
   }
   if (!tree.childElementCount) tree.append(node('p', 'muted', '没有匹配的章节'));
+  if (ui.multiple) updateSelection();
 }
 function showList() {
   ui.preview++;
@@ -159,14 +190,15 @@ function sending(value) {
   syncContext();
   $('send').disabled = value || !$('question').value.trim();
   $('resetChat').disabled = value;
+  if (ui.multiple) updateSelection();
 }
 async function ask(text, item) {
   if (ui.sending || !text.trim()) return;
-  if (searchOnly(text)) item = null;
+  const selected = searchOnly(text) || !item ? [] : Array.isArray(item) ? item : [item];
   setDrawer(false);
   $('intro').hidden = true;
   const msg = node('div', 'bubble', text);
-  if (item) msg.prepend(button('attachment', 'doc', sectionLabel(item), () => preview(item)));
+  msg.prepend(...selected.map(entry => button('attachment', 'doc', sectionLabel(entry), () => preview(entry))));
   $('messages').append(msg);
   const reply = assistant();
   const status = node('small', 'status', '正在查阅…');
@@ -175,9 +207,12 @@ async function ask(text, item) {
   scrollFeed();
   try {
     const response = await api('ask', {
-      method: 'POST', headers: item ? {'X-Section': item.key} : {}, body: text
+      method: 'POST', headers: selected.length ? {'X-Section': selected.map(s => s.key).join(',')} : {}, body: text
     });
-    const steps = response.activity.map(e => e === 'OBSERVED' ? '已摘录' : '已查找');
+    const steps = [];
+    if (response.activity.includes('DISCOVERED')) steps.push('已查找');
+    const count = response.activity.filter(e => e === 'OBSERVED').length;
+    if (count) steps.push('已摘录 ' + count + ' 节');
     steps.push(response.turns + ' 轮');
     status.textContent = steps.join(' · ');
     if (!['COMPLETED','NEEDS_INPUT'].includes(response.status)) {
@@ -224,12 +259,20 @@ $('question').onkeydown = e => {
   }
 };
 $('filter').oninput = renderTree;
+$('multi').onclick = () => multiSelect(!ui.multiple);
+$('batchRead').onclick = () => {
+  const items = [...ui.picks.values()];
+  if (!items.length || ui.sending) return;
+  multiSelect(false);
+  ask('摘录所选的 ' + items.length + ' 节', items);
+};
 $('pick').onclick = $('list').onclick = $('drawer').onclick = showList;
 $('closePanel').onclick = () => setDrawer(false);
 $('remove').onclick = () => { select(null); showList(); setDrawer(false); $('question').focus(); };
 $('focused').onclick = () => preview(ui.current);
 $('extract').onclick = () => ask('摘录选中章节', ui.current);
 $('resetChat').onclick = () => {
+  multiSelect(false);
   $('messages').replaceChildren();
   $('intro').hidden = false;
   $('question').value = '';

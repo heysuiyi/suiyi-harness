@@ -21,6 +21,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 | 操作 | 应看到的结果 |
 | --- | --- |
 | 浏览目录、筛选文件并预览章节 | 只访问宿主的目录和预览接口，尚未调用模型 |
+| 点击目录右上方「多选」，依次选择三个章节，点「摘录所选章节」 | 2 轮完成，按选取顺序展示三段摘录和三个来源。逐一点击可回到对应章节 |
 | 点 `摘录「用户视角」` 或选中该节后输入 `摘录这里` | 直接读取，2 轮完成。点击来源回到 `design-0.3.0.md` 第 9 行 |
 | 保持原选区，输入 `查找 核心抽象` | 输入框隐藏原选区，先按标题检索再读取，3 轮完成 |
 | 输入 `查找 工作区` | 显示多个候选，等待选择。点任一项后才读取对应章节 |
@@ -34,7 +35,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 | 入口 | 本例负责的事 | 接入业务时的替换点 |
 | --- | --- | --- |
 | [Manual.java](src/main/java/online/putl/example/workspace/Manual.java) | 用文件名、文档版本和标题行号构造 `ResourceRef`。`discover` 返回授权标题，`resolve` 校验精确位置与版本 | 对接自己的数据源，在发现、解析和实际读取时检查身份和权限 |
-| [Guide.java](src/main/java/online/putl/example/workspace/Guide.java) | 打开工作区，注册 `find` 和 `read`。选中章节通过 `WorkspaceFocus` 进入任务，检索从空选区开始。`ResourceEvent` 给宿主提供候选引用 | 按业务定义工具、模型和验收条件。当前验收要求恰好一条读取来源，回答与实际摘录一致 |
+| [Guide.java](src/main/java/online/putl/example/workspace/Guide.java) | 打开工作区，注册 `find` 和 `read`。明确选择的章节由 `TaskRequest.references` 传入，最多 8 节，最多并发读取 4 节，检索从空选区开始。`ResourceEvent` 给宿主提供候选引用 | 按业务定义工具、模型和验收条件。当前验收要求每个目标都有一条读取来源，回答与实际摘录一致 |
 | [WorkspaceExample.java](src/main/java/online/putl/example/workspace/WorkspaceExample.java) | 浏览和来源回跳都经 `UserResources` 校验。浏览器只拿到宿主的临时章节键和展示数据 | 从已验证的登录态确定访问范围，为每个用户隔离工作区句柄 |
 | [app.js](src/main/resources/web/app.js) | 控制输入框选区、目录、候选和来源回跳 | 将选区和引用映射到自己的页面组件，保持用户能看清本次提交的对象 |
 
@@ -49,6 +50,6 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 ## 示例边界
 
 - 这是单用户、只读的本机演示。每次发送创建单独会话，聊天记录只在页面内保留。规则模型仅支持检索和摘录，无法回答任意自然语言问题。
-- [pom.xml](pom.xml) 在构建时从 [docs](../../docs/) 收录四份 Markdown。修改文档后需重新打包、重启并刷新页面。服务重启后旧页面中的临时章节键失效。
-- 示例只处理单页目录，最多 `ResourceQuery.MAX_LIMIT` 个章节，当前上限为 100。更大的数据源需要实现游标翻页。当前目录在内存中逐项解析，迁移到远程数据源时应避免逐条发起网络请求。
+- [pom.xml](pom.xml) 在构建时从 [docs](../../docs/) 收录五份 Markdown。修改文档后需重新打包、重启并刷新页面。服务重启后旧页面中的临时章节键失效。
+- 示例只处理单页目录，最多 `ResourceQuery.MAX_LIMIT` 个章节，当前上限为 100。更大的数据源需要实现游标翻页。目录通过 `UserResources.resolveAll` 解析，内存提供者按索引查找。接入远程数据源时可覆盖 `ResourceProvider.resolveAll`，在同一个检查点内合并查询。
 - 示例使用固定的授权范围。真实登录、动态撤权、历史版本存储和跨请求记忆需要宿主实现。更完整的契约见[共享工作区设计](../../docs/design-0.3.0.md)。
