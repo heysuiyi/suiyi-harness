@@ -239,7 +239,7 @@ public final class AgentLoop {
                 run.recordMetadata(decision);
             }
             if (decision instanceof Decision.Ask ask) return run.stop(NEEDS_INPUT, ask.question());
-            var resolved = ((Decision.Finish) decision).resolveCitations(turn::citation);
+            var resolved = turn.resolveCitations((Decision.Finish) decision);
             checkCancellation(stop);
             if (resolved.isEmpty()) return run.stop(REJECTED, "Invalid completion source");
             var finish = resolved.get();

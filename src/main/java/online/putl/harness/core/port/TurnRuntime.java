@@ -1,6 +1,7 @@
 package online.putl.harness.core.port;
 
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.Decision;
 import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -32,6 +33,10 @@ public interface TurnRuntime {
 
     /** Resolve against this decision's selected inputs only. Unknown tokens fail closed. */
     default Optional<Citation> citation(String sourceId) { return Optional.empty(); }
+
+    default Optional<Decision.Finish> resolveCitations(Decision.Finish finish) {
+        return finish.resolveCitations(this::citation);
+    }
 
     long commit(long version, Map<String, String> changes);
 }

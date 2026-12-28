@@ -3,6 +3,7 @@ package online.putl.harness;
 import online.putl.harness.resource.*;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -100,6 +101,15 @@ final class OpenWorkspace implements WorkspaceHandle, UserResources {
         var current = acquire();
         try {
             return current.resolve(null, DESCRIBE, ref);
+        } finally {
+            release();
+        }
+    }
+
+    @Override public Map<ResourceRef, Resource> resolveAll(List<ResourceRef> refs) {
+        var current = acquire();
+        try {
+            return current.resolveAll(null, DESCRIBE, refs);
         } finally {
             release();
         }

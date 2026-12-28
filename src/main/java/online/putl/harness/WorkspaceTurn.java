@@ -1,6 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.Decision;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.environment.Environment;
@@ -71,6 +72,10 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
     public void observed(Observation result) {
         result.evidence().forEach(onRead);
         resources.observed(result);
+    }
+
+    @Override public Optional<Decision.Finish> resolveCitations(Decision.Finish finish) {
+        return resources.resolveCitations(finish);
     }
 
     @Override

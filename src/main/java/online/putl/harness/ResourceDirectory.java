@@ -3,6 +3,11 @@ package online.putl.harness;
 import online.putl.harness.resource.*;
 
 import java.util.HashSet;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -44,6 +49,38 @@ final class ResourceDirectory {
         var resource = provider.resolve(access(actor, purpose), ref);
         resource.ifPresent(r -> checkReference(ref, r.ref()));
         return resource;
+    }
+
+    /** Keep the authorization scope local to this request. Never trust provider iteration order. */
+    Map<ResourceRef, Resource> resolveAll(Role actor, Purpose purpose, Collection<ResourceRef> refs) {
+        var requested = new LinkedHashSet<>(refs);
+        var groups = new LinkedHashMap<String, LinkedHashSet<ResourceRef>>();
+        for (var ref : requested) {
+            String name = ref.id().provider();
+            if (id.equals(ref.workspaceId()) && providers.containsKey(name)) {
+                groups.computeIfAbsent(name, ignored -> new LinkedHashSet<>()).add(ref);
+            }
+        }
+        var resolved = new LinkedHashMap<ResourceRef, Resource>();
+        groups.forEach((name, group) -> {
+            var page = providers.get(name).resolveAll(access(actor, purpose), List.copyOf(group));
+            page.forEach((key, value) -> {
+                if (!group.contains(key) || value == null) throw new SecurityException("Unexpected resource entry");
+                checkReference(key, value.ref());
+                resolved.put(key, value);
+            });
+        });
+        var ordered = new LinkedHashMap<ResourceRef, Resource>();
+        for (var ref : requested) {
+            if (resolved.containsKey(ref)) ordered.put(ref, resolved.get(ref));
+        }
+        return Collections.unmodifiableMap(ordered);
+    }
+
+    Map<ResourceRef, Resource> requireAll(Role actor, Purpose purpose, Collection<ResourceRef> refs) {
+        var result = resolveAll(actor, purpose, refs);
+        if (!result.keySet().containsAll(refs)) throw new SecurityException("Required resource unavailable");
+        return result;
     }
 
     static void checkReference(ResourceRef expected, ResourceRef actual) {

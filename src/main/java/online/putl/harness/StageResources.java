@@ -2,6 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.ContextAssembler.Block;
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelResources;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
@@ -10,6 +11,7 @@ import online.putl.harness.runtime.tool.Tool;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,8 +57,7 @@ final class StageResources {
     /** Resolve inside the first turn so revocation and conflicts are ordinary run outcomes. */
     private void pin() {
         if (directory == null) throw new SecurityException("No resource scope");
-        for (var ref : submitted) {
-            var resource = directory.resolve(role, DESCRIBE, ref).orElseThrow(SecurityException::new);
+        for (var resource : directory.requireAll(role, DESCRIBE, submitted).values()) {
             pinned.putIfAbsent(alias(resource.ref()), resource);
         }
     }
@@ -115,10 +116,12 @@ final class StageResources {
         var page = directory.discover(role, provider, query);
         var results = new LinkedHashMap<String, Resource>();
         var text = new StringJoiner("\n");
+        var unresolved = page.items().stream().map(Resource::ref).filter(r -> r.revision().isEmpty()).toList();
+        var descriptions = directory.requireAll(role, DESCRIBE, unresolved);
         for (var item : page.items()) {
             var ref = item.ref();
             if (ref.revision().isEmpty()) {
-                ref = directory.resolve(role, DESCRIBE, ref).orElseThrow(SecurityException::new).ref();
+                ref = descriptions.get(ref).ref();
             }
             String alias = alias(ref);
             if (results.putIfAbsent(alias, new Resource(ref, item.descriptor())) != null) {
@@ -157,14 +160,24 @@ final class StageResources {
                 raw.status(), "source=" + read.source() + "\n" + raw.text(), raw.evidence()));
     }
 
-    private Resource authorizeSend(ResourceRef ref) {
-        return directory.resolve(role, SEND, ref).orElseThrow(SecurityException::new);
+    private Map<ResourceRef, Resource> authorizeSend(ModelRequest request) {
+        var refs = new LinkedHashSet<ResourceRef>();
+        pinned.values().forEach(resource -> refs.add(resource.ref()));
+        for (var observation : request.observations()) {
+            if (observation.status() != Observation.Status.SUCCESS) continue;
+            var id = observation.call().id();
+            var page = pages.get(id);
+            if (page != null) page.items().values().forEach(item -> refs.add(item.ref()));
+            var read = reads.get(id);
+            if (read != null) refs.add(read.ref());
+        }
+        return directory.requireAll(role, SEND, refs);
     }
 
     private ModelResources.Target target(String alias, Resource resource, boolean includeDetail,
                                          Map<ResourceRef, Resource> authorized) {
         var descriptor = resource.descriptor();
-        var allowed = authorized.computeIfAbsent(resource.ref(), this::authorizeSend).descriptor();
+        var allowed = authorized.get(resource.ref()).descriptor();
         if (!descriptor.type().equals(allowed.type()) || !descriptor.name().equals(allowed.name())
                 || includeDetail && !descriptor.description().isEmpty()
                 && !descriptor.description().equals(allowed.description())) {
@@ -172,6 +185,14 @@ final class StageResources {
         }
         return new ModelResources.Target(alias, includeDetail ? descriptor
                 : new ResourceDescriptor(descriptor.type(), descriptor.name(), ""));
+    }
+
+    Optional<Decision.Finish> resolveCitations(Decision.Finish finish) {
+        var resolved = finish.resolveCitations(id -> Optional.ofNullable(sources.get(id)));
+        if (resolved.isPresent() && !resolved.get().citations().isEmpty()) {
+            directory.requireAll(role, CITE, resolved.get().citations().stream().map(Citation::ref).toList());
+        }
+        return resolved;
     }
 
     Optional<Citation> citation(String sourceId) {
@@ -187,7 +208,7 @@ final class StageResources {
         visible.clear();
         sources.clear();
         cursors.clear();
-        var authorized = new HashMap<ResourceRef, Resource>();
+        var authorized = authorizeSend(request);
         var targets = new LinkedHashMap<String, ModelResources.Target>();
         var selectedSources = new LinkedHashMap<String, String>();
         var selectedCursors = new LinkedHashMap<String, String>();
@@ -215,7 +236,6 @@ final class StageResources {
             }
             var read = reads.get(id);
             if (read == null) continue;
-            authorized.computeIfAbsent(read.ref(), this::authorizeSend);
             // Only the exact annotation selected by TurnInputs carries provenance, never a parsed string.
             if (annotated.get(id) == observation) {
                 sources.put(read.source(), new Citation(read.ref(), observation.call().name()));

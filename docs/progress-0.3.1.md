@@ -15,3 +15,7 @@
 ### 批量决策与调用预算
 
 新增 `Decision.Batch`、`Decision.batch` 和三种注册模式。按整批检查重复 ID、独占工具和预算，允许每项携带私有输入并只记录一次用量。`maxCallsPerTurn` 默认 1，`maxToolCalls` 默认等于总轮次，所有阶段共用。当前先按序派发。`BatchDecisionTest` 与重复检测、私有输入和多阶段测试共 22 项通过。
+
+### 按检查点批量解析与授权
+
+`ResourceProvider.resolveAll` 保留旧提供者的逐项回退，用户侧 `UserResources.resolveAll` 和模型侧按用途分别批查。`BulkResolutionTest` 实测每轮最多 8 项时，1、3、10、30 个资源的逐项解析次数是 6、18、70、270，批量实现为 6、10、25、67。两次 `USE` 仍逐项检查。全量 191 项，190 通过，1 跳过。
