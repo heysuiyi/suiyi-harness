@@ -34,7 +34,8 @@ public final class Harness {
         workspace.tools().forEach(tool -> ToolRegistry.register(collected, tool));
         tools = Map.copyOf(collected);
         var limits = new ToolRun.Limits(builder.maxCallsPerTurn,
-                builder.maxToolCalls == 0 ? builder.maxTurns : builder.maxToolCalls, builder.maxConflictReplans);
+                builder.maxToolCalls == 0 ? builder.maxTurns : builder.maxToolCalls, builder.maxConflictReplans,
+                builder.maxConcurrency);
         runtime = new HarnessRuntime(builder.model, builder.plan, builder.maxTurns, limits, builder.loopSettings());
         budget = builder.budget;
     }
@@ -83,6 +84,7 @@ public final class Harness {
         private int maxCallsPerTurn = 1;
         private int maxToolCalls;
         private int maxConflictReplans = 1;
+        private int maxConcurrency = 1;
         private int budget = 64 * 1024;
         private UnaryOperator<AgentLoop> requestBudget = UnaryOperator.identity();
         private UnaryOperator<AgentLoop> repetitions = UnaryOperator.identity();
@@ -110,6 +112,13 @@ public final class Harness {
 
         public Builder runtime(HarnessRuntime.Plan plan) {
             this.plan = Objects.requireNonNull(plan);
+            return this;
+        }
+
+        /** Per-run maximum for independent, explicitly parallel calls. */
+        public Builder maxConcurrency(int count) {
+            if (count < 1) throw new IllegalArgumentException("Invalid concurrency");
+            maxConcurrency = count;
             return this;
         }
 

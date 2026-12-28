@@ -9,10 +9,8 @@ import online.putl.harness.core.RunResult.Failure;
 import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.InputTrace;
-import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
-import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ExecutionMode;
 
 import java.util.ArrayList;
@@ -128,7 +126,9 @@ public final class AgentLoop {
 
     private RunResult execute(String task, int maxTurns, BooleanSupplier cancelled,
                               Consumer<? super StreamDelta> receiver) {
-        return runStage(task, maxTurns, cancelled, receiver, new ToolRun(new ToolRun.Limits(1, maxTurns, 1)));
+        try (var run = new ToolRun(new ToolRun.Limits(1, maxTurns, 1, 1))) {
+            return runStage(task, maxTurns, cancelled, receiver, run);
+        }
     }
 
     public RunResult runStage(String task, int maxTurns, BooleanSupplier cancelled,
@@ -204,39 +204,28 @@ public final class AgentLoop {
                     if (!seen.add(use.call().id())) return run.stop(DUPLICATE_CALL, "Call id already used");
                 }
                 if (calls.size() > run.budgets.available()) return run.stop(TOOL_LIMIT, "Tool call limit reached");
-                if (calls.size() > 1 && calls.stream().anyMatch(use -> request.tools().stream()
-                        .anyMatch(t -> t.name().equals(use.call().name()) && turn.mode(t.name()) == ExecutionMode.SINGLE))) {
+                var visible = new HashSet<String>();
+                request.tools().forEach(t -> visible.add(t.name()));
+                var modes = calls.stream().map(use -> visible.contains(use.call().name())
+                        ? turn.mode(use.call().name()) : ExecutionMode.SERIAL).toList();
+                if (calls.size() > 1 && modes.contains(ExecutionMode.SINGLE)) {
                     return run.stop(REJECTED, "Tool requires a separate decision");
                 }
                 if (repetitions != null && repetitions.matches(request, calls, run.history)) {
                     return run.stop(NO_PROGRESS, "Repeated tool call without progress");
                 }
                 run.budgets.reserve(calls.size());
-                Decision.Finish completion = null;
-                boolean conflict = false;
-                for (int index = 0; index < calls.size(); index++) {
-                    var use = calls.get(index);
-                    checkCancellation(stop);
-                    var exchange = run.execute(turn, request, use, index);
-                    var observation = exchange.observation();
-                    conflict |= observation.status() == Observation.Status.CONFLICT;
-                    run.history.add(observation);
-                    run.reference = exchange.result().flatMap(Tool.Result::pauseReference).orElse(null);
-                    turn.observed(observation);
-                    checkCancellation(stop);
-                    turn.checkVersion(observation.version());
-                    if (tools.stopOnFailure() && observation.status() == Observation.Status.FAILED) {
-                        return run.stop(RUNTIME_FAILED, "Tool failed");
-                    }
-                    completion = exchange.result().flatMap(Tool.Result::completion).orElse(null);
-                    if (run.reference != null || completion != null) {
-                        if (turn.mode(use.call().name()) != ExecutionMode.SINGLE) {
-                            return run.stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
-                        }
-                        if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
-                    }
+                var batch = new ToolBatch(turn, request, stop, run.budgets, tools.stopOnFailure());
+                var slots = batch.execute(calls, modes);
+                var completion = run.merge(turn, request.turn(), slots);
+                batch.checkTermination();
+                turn.checkVersion(version);
+                if (slots.stream().anyMatch(ToolBatch.Slot::terminalViolation)) {
+                    return run.stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
                 }
-                if (conflict && !run.budgets.allowReplan()) return run.stop(CONFLICT, "Tool conflict limit reached");
+                if (tools.stopOnFailure() && run.failure != null) return run.stop(RUNTIME_FAILED, "Tool failed");
+                if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
+                if (run.conflict && !run.budgets.allowReplan()) return run.stop(CONFLICT, "Tool conflict limit reached");
                 if (completion == null) continue;
                 // Only evidence selected before this call was actually visible to the model.
                 decision = completion;
@@ -272,14 +261,13 @@ public final class AgentLoop {
         if (stop.getAsBoolean()) throw new CancellationException();
     }
 
-    private record Exchange(Observation observation, Optional<Tool.Result> result) {}
-
     private static final class Execution {
         final List<Observation> history = new ArrayList<>();
         final List<InputTrace> trace = new ArrayList<>();
         final List<Object> metadata = new ArrayList<>();
         String reference;
         Failure failure;
+        boolean conflict;
         final RunOutput output;
         final ToolRun budgets;
         private final Consumer<? super RunEvent> observer;
@@ -300,34 +288,27 @@ public final class AgentLoop {
             if (decision.data().metadata() != null) metadata.add(decision.data().metadata());
         }
 
-        Exchange execute(TurnRuntime current, ModelRequest request, Decision.Use use, int index) {
-            var channel = output.enabled() ? output.openTool(request.turn(), index) : null;
-            var attempt = new Tool.Attempt(channel == null ? ignored -> {} : channel, use.data().value());
-            long before = observer == null ? 0 : System.nanoTime();
-            Observation result = null;
-            try (channel; attempt) {
-                var dispatch = current.bind(request, use.call(), attempt, output);
-                result = dispatch.merge().apply(dispatch.work().get());
-                var error = attempt.takeFailure();
-                if (result.status() == Observation.Status.FAILED && failure == null) {
-                    failure = new Failure(attempt.started() ? Source.TOOL_EXECUTION : Source.TOOL_AUTHORIZATION,
-                            error);
-                }
-                return new Exchange(result, result.status() == Observation.Status.SUCCESS
-                        ? attempt.takeResult() : Optional.empty());
-            } finally {
-                if (result == null && attempt.started()) {
-                    failure = new Failure(Source.TOOL_EXECUTION, Optional.empty());
-                }
+        Decision.Finish merge(TurnRuntime current, int turn, List<ToolBatch.Slot> slots) {
+            Decision.Finish completion = null;
+            conflict = false;
+            int first = history.size();
+            for (var slot : slots) {
+                var observation = slot.merge();
+                if (failure == null) failure = slot.failure();
                 if (observer != null) {
-                    var status = result == null ? null : result.status();
-                    var outcome = attempt.started() ? ToolOutcome.UNCERTAIN : ToolOutcome.NOT_STARTED;
-                    if (status == Observation.Status.SUCCESS || status == Observation.Status.CONFLICT
-                            || status == Observation.Status.DENIED && attempt.started()) outcome = ToolOutcome.RETURNED;
-                    emit(new RunEvent.ToolFinished(id, request.turn(), outcome,
-                            Optional.ofNullable(status), System.nanoTime() - before, index));
+                    emit(new RunEvent.ToolFinished(id, turn, slot.outcome(),
+                            Optional.ofNullable(observation).map(Observation::status), slot.elapsed, slot.index));
+                }
+                if (observation == null) continue;
+                history.add(observation);
+                conflict |= observation.status() == Observation.Status.CONFLICT;
+                if (slot.result != null && !slot.terminalViolation()) {
+                    reference = slot.result.pauseReference().orElse(null);
+                    completion = slot.result.completion().orElse(null);
                 }
             }
+            for (int i = first; i < history.size(); i++) current.observed(history.get(i));
+            return completion;
         }
 
         void finish(RunResult.Status status) {

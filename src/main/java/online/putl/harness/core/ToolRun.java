@@ -1,9 +1,14 @@
 package online.putl.harness.core;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 /** Shared by the serial stages of one run only. Budgets are reserved before any dispatch. */
-public final class ToolRun {
-    public record Limits(int perTurn, int total, int conflictReplans) {
+public final class ToolRun implements AutoCloseable {
+    public record Limits(int perTurn, int total, int conflictReplans, int concurrency) {
         public Limits {
+            if (concurrency < 1) throw new IllegalArgumentException("Invalid concurrency");
             if (perTurn < 1 || total < 1 || conflictReplans < 0) throw new IllegalArgumentException("Invalid call budget");
         }
     }
@@ -11,6 +16,7 @@ public final class ToolRun {
     private final Limits limits;
     private int remaining;
     private int replans;
+    private ExecutorService workers;
 
     public ToolRun(Limits limits) {
         this.limits = limits;
@@ -19,6 +25,26 @@ public final class ToolRun {
     }
 
     int available() { return Math.min(limits.perTurn(), remaining); }
+    int concurrency() { return limits.concurrency(); }
+
+    void submit(Runnable work) {
+        if (workers == null) workers = Executors.newFixedThreadPool(Math.min(limits.perTurn(), limits.concurrency()));
+        workers.execute(work);
+    }
+
+    @Override public void close() {
+        if (workers == null) return;
+        workers.shutdown();
+        boolean interrupted = false;
+        while (!workers.isTerminated()) {
+            try {
+                workers.awaitTermination(1, TimeUnit.DAYS);
+            } catch (InterruptedException stop) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
     int hint() { return limits.perTurn() == 1 ? -1 : available(); }
 
     boolean allowReplan() {

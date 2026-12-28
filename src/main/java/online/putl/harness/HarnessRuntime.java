@@ -62,12 +62,17 @@ public final class HarnessRuntime {
     }
 
     RunResult run(WorkspaceContext workspace, TaskRequest task) {
+        try (var toolRun = new ToolRun(limits)) {
+            return run(workspace, task, toolRun);
+        }
+    }
+
+    private RunResult run(WorkspaceContext workspace, TaskRequest task, ToolRun toolRun) {
         var stages = List.copyOf(plan.stages(task.text(), workspace.toolNames())).iterator();
         var targets = task.targets();
         if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
         var channel = workspace.communication();
         var artifacts = new ArtifactStore(Map.of());
-        var toolRun = new ToolRun(limits);
         var metadata = new ArrayList<>();
         int remaining = maxTurns;
         while (true) {
