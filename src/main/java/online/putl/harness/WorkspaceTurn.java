@@ -74,8 +74,8 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
                     "Tool call denied"), UnaryOperator.identity(), false);
         }
         var binding = new ResourceAdapters.Binding(resources);
-        var work = tools.prepare(role, request.turn(), version, call, stop, attempt, artifacts::checkVersion, binding::bind);
-        return new Dispatch(work, binding::merge, mode(call.name()) == ExecutionMode.PARALLEL);
+        var prepared = tools.prepare(role, request.turn(), version, call, stop, attempt, artifacts::checkVersion, binding::bind);
+        return new Dispatch(prepared.work(), binding::merge, prepared.authorized() && mode(call.name()) == ExecutionMode.PARALLEL);
     }
 
     @Override

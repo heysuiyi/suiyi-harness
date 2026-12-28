@@ -26,10 +26,12 @@ class ToolRegistryTest {
         var entered = new AtomicInteger();
         var tool = new Tool(spec, i -> checks.incrementAndGet() == 1, i -> "" + entered.incrementAndGet());
         var registry = new ToolRegistry(List.of(tool));
-        var work = registry.prepare(reader, 1, 0, call, () -> false, new Tool.Attempt(),
+        var prepared = registry.prepare(reader, 1, 0, call, () -> false, new Tool.Attempt(),
                 ignored -> {}, t -> t);
         assertEquals(1, checks.get());
         assertEquals(0, entered.get());
+        assertTrue(prepared.authorized());
+        var work = prepared.work();
         assertEquals(Status.SUCCESS, work.get().status());
         assertEquals(Status.FAILED, work.get().status());
         assertEquals(1, entered.get());

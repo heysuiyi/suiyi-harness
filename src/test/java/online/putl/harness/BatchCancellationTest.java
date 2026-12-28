@@ -104,6 +104,22 @@ class BatchCancellationTest {
 
     private static Tool.Call call(int i) { return new Tool.Call("" + i, "work", Map.of()); }
 
+    @Test void knownAuthorizationFailureStopsBeforeTheNextAdmission() {
+        var authorized = new ArrayList<String>();
+        var problem = new IllegalStateException("permission service down");
+        var work = new Tool(SPEC, i -> {
+            authorized.add(i.call().id());
+            throw problem;
+        }, i -> fail("not authorized"));
+        var result = Harness.builder().tool(work, PARALLEL).maxCallsPerTurn(2).maxConcurrency(2)
+                .stopOnToolFailure().model(r -> Decision.batch(call(0), call(1))).build().run("test");
+        assertEquals(RUNTIME_FAILED, result.status());
+        assertEquals(List.of("0"), authorized);
+        assertEquals(1, result.observations().size());
+        assertEquals(RunResult.Failure.Source.TOOL_AUTHORIZATION, result.failure().orElseThrow().source());
+        assertSame(problem, result.failure().orElseThrow().cause().orElseThrow());
+    }
+
     @Test void cancellationDrainsStartedHandlersBeforeReleasingTheSession() { check(Stop.CANCEL); }
     @Test void outputFailureIsPreserved() { check(Stop.OUTPUT); }
     @Test void fastFailurePreservesCauseInsteadOfSiblingCancellation() { check(Stop.FAIL); }
