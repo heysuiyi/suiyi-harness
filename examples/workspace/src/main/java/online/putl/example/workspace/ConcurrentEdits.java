@@ -54,6 +54,14 @@ public final class ConcurrentEdits {
         synchronized void changeBackground() { note = "Updated background"; }
         synchronized String background() { return note; }
 
+        // A client that lost its response can check the key without resubmitting the command.
+        synchronized Optional<Receipt> receipt(String actor, UUID key) {
+            var prior = committed.get(key);
+            if (prior == null || !prior.command().actor().equals(actor)
+                    || !allowed(actor, prior.command().target())) return Optional.empty();
+            return Optional.of(prior.receipt());
+        }
+
         // A production service must enforce the same conditions and key uniqueness in durable storage.
         synchronized Receipt commit(String actor, Edit edit) {
             if (!actor.equals(edit.actor()) || !allowed(actor, edit.target())) throw new SecurityException();

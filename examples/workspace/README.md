@@ -57,6 +57,8 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 
 [ConcurrentEdits](src/main/java/online/putl/example/workspace/ConcurrentEdits.java) 让两个会话在通过授权后同时提交标题和正文。两者共享文章版本，因此只有一个 `COMPLETED` 并收到 v2 回执，另一个是 `CONFLICT`。业务存储在提交的短临界区核对目标、规则版本和命令内容。更换无关背景不影响提交。重复确认使用同一份回执。示例只保障本进程内的一致性，生产接入需在持久化边界保证条件写入和幂等。
 
+若客户端没有收到提交响应，可先用 `store.receipt(actor, key)` 只读核对原回执，避免重发命令。未查到可见回执时仍需向业务系统确认最终状态。测试同时覆盖并发确认、变更内容不匹配及另一主体尝试读取回执。
+
 ## 示例边界
 
 - 这是单用户、只读的本机演示。每次发送创建单独会话，聊天记录只在页面内保留。规则模型仅支持检索和摘录，无法回答任意自然语言问题。
