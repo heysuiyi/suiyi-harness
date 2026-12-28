@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ToolConflictTest {
     private static final Tool.Spec APPLY = new Tool.Spec("apply", "Apply", Map.of());
     private static final ResourceRef FIRST = new ResourceRef("w", new ResourceId("docs", "a"),
-            Optional.of("1"), Optional.empty());
+            Optional.of("7"), Optional.empty());
     private static final TaskRequest TASK = new TaskRequest("apply", List.of(FIRST), WorkspaceFocus.EMPTY);
 
     private static Tool.Call call(String id) { return new Tool.Call(id, "apply", Map.of()); }
@@ -98,10 +98,14 @@ class ToolConflictTest {
     }
 
     @Test void twoSessionsPassPreflightAndOnlyOneConditionalWriteCommits() throws Exception {
-        var version = new AtomicInteger(1);
-        var gate = new CyclicBarrier(2);
+        var version = new AtomicInteger(7);
+        var ready = new CountDownLatch(2);
+        var gate = new CyclicBarrier(3);
         var harness = configure((access, ref) -> Optional.of(item()), call -> {
             int expected = Integer.parseInt(call.ref().revision().orElseThrow());
+            assertEquals(7, expected);
+            assertEquals(expected, version.get());
+            ready.countDown();
             try {
                 gate.await(5, TimeUnit.SECONDS);
             } catch (Exception e) { throw new AssertionError(e); }
@@ -113,8 +117,11 @@ class ToolConflictTest {
         try (var handle = harness.openWorkspace("w", "actor"); var a = handle.openSession(); var b = handle.openSession()) {
             var first = pool.submit(() -> a.run(TASK));
             var second = pool.submit(() -> b.run(TASK));
+            assertTrue(ready.await(3, TimeUnit.SECONDS));
+            assertThrows(IllegalStateException.class, handle::close);
+            gate.await(4, TimeUnit.SECONDS);
             var results = List.of(first.get(7, TimeUnit.SECONDS), second.get(7, TimeUnit.SECONDS));
-            assertEquals(2, version.get());
+            assertEquals(8, version.get());
             assertEquals(Set.of(CONFLICT, COMPLETED), Set.of(results.get(0).status(), results.get(1).status()));
             assertEquals(1, results.stream().filter(r -> r.value(Integer.class).isPresent()).count());
             assertTrue(results.stream().allMatch(r -> r.trace().size() == 1));

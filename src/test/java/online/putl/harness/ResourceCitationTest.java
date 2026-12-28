@@ -51,6 +51,31 @@ class ResourceCitationTest {
         }
     }
 
+    @Test void newRevisionDoesNotReplaceAnAuthorizedHistoricalCitation() {
+        for (boolean keepHistory : List.of(true, false)) {
+            var advanced = new AtomicBoolean();
+            var workspace = Workspace.builder().provider("main", b -> (access, requested) -> {
+                assertEquals(ref, requested);
+                if (advanced.get() && !keepHistory) throw new ResourceConflictException();
+                return Optional.of(new Resource(ref, new ResourceDescriptor("t", "A", "")));
+            }).resource("ops", c -> c.tool(c.resourceTools().on("main",
+                    new Tool.Spec("inspect", "inspect", Map.of("ref", "target")), call -> true, call -> {
+                        var read = call.observed(ref, "v7 content");
+                        advanced.set(true);
+                        return read;
+                    }))).build();
+            var result = run(Harness.builder().workspace(workspace).model(r -> {
+                if (r.turn() == 1) return read(r);
+                assertTrue(keepHistory);
+                assertEquals("v7 content", r.sourceText("c1").orElseThrow());
+                return new Decision.Finish("ok").citing(r.resources().sources().get("c1"));
+            }));
+            assertEquals(keepHistory ? COMPLETED : CONFLICT, result.status());
+            assertEquals(keepHistory ? 2 : 1, result.trace().size());
+            assertEquals(keepHistory ? List.of(new Citation(ref, "inspect")) : List.of(), result.citations());
+        }
+    }
+
     @Test
     void onlyVerifiedLocationsReachAcceptanceAndDeliveryAlongsideMetadataAndValues() {
         var expected = List.of(new Citation(ref, "inspect"));
