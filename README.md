@@ -4,7 +4,7 @@
 
 suiyi-harness 是一个可嵌入 Java 应用的 Agent 运行框架。你提供模型、业务资源和允许执行的操作。框架负责组装上下文、调用模型、执行工具，再把结果交回模型。你可以在多个业务场景中复用这套执行循环。
 
-**Java 17+** · **0.3.1 源码版** · 核心运行时仅依赖 `java.base`
+**Java 17+** · **[0.3.1 正式版](docs/release-0.3.1.md)** · 核心运行时仅依赖 `java.base`
 
 [快速开始](#快速开始) · [接入自己的业务](#接入自己的业务) · [示例](#构建和运行) · [开发文档](docs/README.md)
 
@@ -41,7 +41,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 
 ### 用于其他项目
 
-在仓库根目录执行一次 `mvn install`，将 0.3.1 安装到本地 Maven 仓库。如果已经运行过上面的示例，直接在你的 `pom.xml` 中加入依赖即可。
+已配置 Nexus 聚合仓库 `maven-public` 读取权限的项目可以直接在 `pom.xml` 中加入以下依赖。使用本地源码时，先在仓库根目录执行 `mvn install`。
 
 ```xml
 <dependency>
@@ -210,4 +210,4 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 
 - [工作区与会话](docs/workspace.md) · [模型接入与运行结果](docs/loop.md)
 - [共享工作区设计](docs/design-0.3.0.md) · [多工具调度与乐观并发](docs/design-0.3.1.md) · [0.3.1 实现与验收](docs/progress-0.3.1.md)
-- [已发布的 0.2.1 补丁说明](docs/release-0.2.1.md)
+- [0.3.1 版本说明与升级指南](docs/release-0.3.1.md) · [0.2.1 补丁说明](docs/release-0.2.1.md)
