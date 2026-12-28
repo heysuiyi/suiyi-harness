@@ -2,7 +2,7 @@
 
 试着在右侧选一节，发出「摘录这里」，再切换到另一章，点击第一条回答下的来源。页面会重新打开第一次读取的那个版本、那个位置。手机上点「工作区」可以打开同一份目录。
 
-示例使用本仓库的设计文档和接入说明，演示如何让用户和 Agent 操作同一个对象。它调用 0.3.0 的公开 API，用本地规则决定何时检索、读取或追问。运行时无需模型密钥和外部服务。
+示例使用本仓库的设计文档和接入说明，演示如何让用户和 Agent 操作同一个对象。它调用 0.3.1 的公开 API，用本地规则决定何时检索、读取或追问。运行时无需模型密钥和外部服务。
 
 ## 启动
 
@@ -11,7 +11,7 @@
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml package
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.0.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址。服务仅监听 `127.0.0.1`，默认分配空闲端口。在类名后加 `8080` 可以指定端口。按 `Ctrl+C` 停止服务。macOS 和 Linux 的 classpath 分隔符用 `:`。

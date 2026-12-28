@@ -1,6 +1,6 @@
 # suiyi-harness
 
-**0.3.0 源码版** · Java 17+ · [共享工作区设计](docs/design-0.3.0.md) · [开发者接入](docs/design-0.3.0.md#7-开发者接入指南) · [实现与验收](docs/progress-0.3.0.md)
+**0.3.1 源码版** · Java 17+ · [共享工作区设计](docs/design-0.3.0.md) · [多工具调度与乐观并发](docs/design-0.3.1.md) · [实现与验收](docs/progress-0.3.1.md)
 
 一个 Java 17 任务执行库。宿主提供模型、业务资源和权限。工作区为当前任务整理材料，模型决定下一步，运行时执行工具、检查结果并控制停止条件。
 
@@ -85,13 +85,13 @@ java -cp target/classes examples/Writing.java
 
 ## 用于其他项目
 
-本地验证 0.3.0 时，先在仓库根目录执行 `mvn install`，再在消费端的 `pom.xml` 中加入依赖。已发布版本的接入见 [0.2.1 补丁说明](docs/release-0.2.1.md)。
+本地验证 0.3.1 时，先在仓库根目录执行 `mvn install`，再在消费端的 `pom.xml` 中加入依赖。已发布版本的接入见 [0.2.1 补丁说明](docs/release-0.2.1.md)。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.3.0</version>
+  <version>0.3.1</version>
 </dependency>
 ```
 
@@ -99,7 +99,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "$HOME/.m2/repository/online/putl/suiyi-harness/0.3.0/suiyi-harness-0.3.0.jar"
+$jar = "$HOME/.m2/repository/online/putl/suiyi-harness/0.3.1/suiyi-harness-0.3.1.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
