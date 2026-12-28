@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static online.putl.harness.core.RunResult.Status.CANCELLED;
@@ -60,6 +62,45 @@ class DeadlineTest {
         assertEquals(CANCELLED, result.status());
         assertEquals("late", result.observations().get(0).text());
         assertEquals(1, result.trace().size());
+    }
+
+    @Test @org.junit.jupiter.api.Timeout(10)
+    void deadlineStopsQueuedWorkAndDrainsActiveSiblings() {
+        var started = new CountDownLatch(1);
+        var expired = new CountDownLatch(1);
+        var exited = new CountDownLatch(1);
+        var tool = new Tool(new Tool.Spec("read", "inspect", Map.of()), i -> {
+            assertNotEquals("queued", i.call().id());
+            return true;
+        }, i -> {
+            switch (i.call().id()) {
+                case "active" -> {
+                    started.countDown();
+                    assertTrue(expired.await(3, TimeUnit.SECONDS));
+                    assertTrue(i.cancelled().getAsBoolean());
+                    exited.countDown();
+                    throw new java.util.concurrent.CancellationException();
+                }
+                case "returned" -> {
+                    assertTrue(started.await(3, TimeUnit.SECONDS));
+                    return "committed";
+                }
+                case "expire" -> {
+                    now.addAndGet(10);
+                    expired.countDown();
+                    throw new java.util.concurrent.CancellationException();
+                }
+                default -> throw new AssertionError("queued tool started after deadline");
+            }
+        });
+        var calls = java.util.stream.Stream.of("active", "returned", "expire", "queued")
+                .map(id -> new Tool.Call(id, "read", Map.of())).toArray(Tool.Call[]::new);
+        var result = timed(deadline).tool(tool, online.putl.harness.runtime.tool.ExecutionMode.PARALLEL)
+                .maxCallsPerTurn(4).maxConcurrency(2).model(r -> Decision.batch(calls)).build().run("read");
+        assertEquals(CANCELLED, result.status());
+        assertEquals(0, exited.getCount());
+        assertEquals(1, result.observations().size());
+        assertEquals("committed", result.observations().get(0).text());
     }
 
     @Test void zeroExpiresImmediatelyAndInvalidTimeoutsAreRejected() {

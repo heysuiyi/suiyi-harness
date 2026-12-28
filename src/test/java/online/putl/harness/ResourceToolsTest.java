@@ -165,6 +165,32 @@ class ResourceToolsTest {
         }
     }
 
+    @Test void mixedBatchOnlyGrantsSourcesForTheSuccessfulRead() {
+        var workspace = Workspace.builder().provider("main", b -> provider).resource("ops", ctx -> {
+            ctx.tool(ctx.resourceTools().on("main", spec, c -> !c.invocation().call().id().equals("no"),
+                    c -> c.observed(c.ref(), "allowed")), ExecutionMode.PARALLEL);
+            ctx.tool(Tool.bound(new Tool.Spec("bound", "Private", Map.of()), Long.class, n -> true,
+                    (i, n) -> fail("invalid input reached authorization"), (i, n, out) -> fail()), ExecutionMode.PARALLEL);
+        }).build();
+        var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(4).maxConcurrency(2).model(r -> {
+            if (r.turn() == 1) return new Decision.Batch(List.of(inspect("no", first(r)),
+                    new Decision.Use(new Tool.Call("unknown", "missing", Map.of())),
+                    new Decision.Use(new Tool.Call("bad", "bound", Map.of())).withInput("secret"),
+                    inspect("ok", first(r))));
+            assertFalse(r.toString().contains("secret"));
+            assertEquals(List.of(Observation.Status.DENIED, Observation.Status.DENIED,
+                    Observation.Status.INVALID_ARGUMENTS, Observation.Status.SUCCESS),
+                    r.observations().stream().map(Observation::status).toList());
+            assertEquals(Set.of("ok"), r.resources().sources().keySet());
+            return new Decision.Finish("done").citing(r.resources().sources().get("ok"));
+        }).build();
+        try (var handle = harness.openWorkspace("w", "owner"); var session = handle.openSession()) {
+            var result = session.run(task);
+            assertEquals(COMPLETED, result.status());
+            assertEquals(List.of(a), result.citations().stream().map(Citation::ref).toList());
+        }
+    }
+
     private Harness app(ModelClient model) {
         return app(call -> true, call -> call.observed(call.ref(), "summary")).model(model).build();
     }
