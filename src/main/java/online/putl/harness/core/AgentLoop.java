@@ -214,9 +214,10 @@ public final class AgentLoop {
                 run.budgets.reserve(calls.size());
                 Decision.Finish completion = null;
                 boolean conflict = false;
-                for (var use : calls) {
+                for (int index = 0; index < calls.size(); index++) {
+                    var use = calls.get(index);
                     checkCancellation(stop);
-                    var exchange = run.execute(turn, request, use);
+                    var exchange = run.execute(turn, request, use, index);
                     var observation = exchange.observation();
                     conflict |= observation.status() == Observation.Status.CONFLICT;
                     run.history.add(observation);
@@ -299,8 +300,8 @@ public final class AgentLoop {
             if (decision.data().metadata() != null) metadata.add(decision.data().metadata());
         }
 
-        Exchange execute(TurnRuntime current, ModelRequest request, Decision.Use use) {
-            var channel = output.enabled() ? output.open(request.turn(), StreamDelta.Source.TOOL) : null;
+        Exchange execute(TurnRuntime current, ModelRequest request, Decision.Use use, int index) {
+            var channel = output.enabled() ? output.openTool(request.turn(), index) : null;
             var attempt = new Tool.Attempt(channel == null ? ignored -> {} : channel, use.data().value());
             long before = observer == null ? 0 : System.nanoTime();
             Observation result = null;
@@ -324,7 +325,7 @@ public final class AgentLoop {
                     if (status == Observation.Status.SUCCESS || status == Observation.Status.CONFLICT
                             || status == Observation.Status.DENIED && attempt.started()) outcome = ToolOutcome.RETURNED;
                     emit(new RunEvent.ToolFinished(id, request.turn(), outcome,
-                            Optional.ofNullable(status), System.nanoTime() - before));
+                            Optional.ofNullable(status), System.nanoTime() - before, index));
                 }
             }
         }

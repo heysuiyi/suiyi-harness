@@ -2,6 +2,8 @@ package online.putl.harness;
 
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.core.StreamDelta;
+import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
@@ -91,6 +93,28 @@ class BatchDecisionTest {
                         Observation.Status.INVALID_ARGUMENTS),
                 result.observations().stream().map(Observation::status).toList());
         assertEquals(1, entered.get());
+    }
+
+    @Test void streamAndEventsUseDecisionPositionsNotPrivateCallIds() {
+        var deltas = new ArrayList<StreamDelta>();
+        var events = new ArrayList<RunEvent.ToolFinished>();
+        var tool = new Tool(read.spec(), i -> true, (Tool.StreamingHandler) (i, report) -> {
+            report.accept("progress");
+            return new Observation.Output("done");
+        });
+        var ws = Workspace.builder().communication(ctx -> new Communication() {
+            public void progress(Role r, StreamDelta delta) { deltas.add(delta); }
+        }).build();
+        var agent = Harness.builder().workspace(ws).maxCallsPerTurn(2).tool(tool, SERIAL)
+                .observe(event -> { if (event instanceof RunEvent.ToolFinished e) events.add(e); })
+                .model((StreamingModelClient) (r, emit) -> {
+                    emit.accept("thinking");
+                    return r.turn() == 1 ? batch(1) : new Decision.Finish("done");
+                }).build();
+        assertEquals(COMPLETED, agent.run("task").status());
+        assertEquals(List.of(-1, 0, 1, -1), deltas.stream().map(d -> d.index().orElse(-1)).toList());
+        assertEquals(List.of(0, 1), events.stream().map(RunEvent.ToolFinished::index).toList());
+        assertFalse(deltas.toString().contains("progress"));
     }
 
     @Test void capsAcrossStagesAndResetsOnNewRun() {

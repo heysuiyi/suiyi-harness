@@ -1,6 +1,7 @@
 package online.putl.harness.core;
 
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -28,7 +29,7 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         // A retained ModelRequest still holds this cancellation signal.
         receiver = null;
         owner = null;
@@ -43,15 +44,19 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
     }
 
     Channel open(int turn, StreamDelta.Source source) {
-        return new Channel(this, turn, source);
+        return new Channel(this, turn, source, source == StreamDelta.Source.MODEL ? OptionalInt.empty() : OptionalInt.of(0));
     }
 
-    private void deliver(int turn, StreamDelta.Source source, String text) {
+    Channel openTool(int turn, int index) {
+        return new Channel(this, turn, StreamDelta.Source.TOOL, OptionalInt.of(index));
+    }
+
+    private synchronized void deliver(int turn, StreamDelta.Source source, String text, OptionalInt index) {
         if (interruption != null) throw new CancellationException();
         Objects.requireNonNull(text, "Missing stream delta");
         try {
             if (getAsBoolean()) throw new CancellationException();
-            if (!text.isEmpty() && receiver != null) receiver.accept(new StreamDelta(runId, turn, source, text));
+            if (!text.isEmpty() && receiver != null) receiver.accept(new StreamDelta(runId, turn, source, text, index));
             if (getAsBoolean()) throw new CancellationException();
         } catch (CancellationException stopped) {
             interruption = RunResult.Status.CANCELLED;
@@ -68,8 +73,10 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
         private RunOutput output;
         private final int turn;
         private final StreamDelta.Source source;
+        private final OptionalInt index;
 
-        private Channel(RunOutput output, int turn, StreamDelta.Source source) {
+        private Channel(RunOutput output, int turn, StreamDelta.Source source, OptionalInt index) {
+            this.index = index;
             this.output = output;
             this.turn = turn;
             this.source = source;
@@ -77,7 +84,7 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
 
         @Override
         public synchronized void accept(String text) {
-            if (output != null) output.deliver(turn, source, text);
+            if (output != null) output.deliver(turn, source, text, index);
         }
 
         @Override
