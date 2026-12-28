@@ -11,7 +11,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
-/** Normalized, single action from a model or a deterministic policy. */
+/** One model decision. A batch contains independent calls with all arguments already known. */
 public sealed interface Decision {
     /** The adapter owns the lifetime and immutability of any attached DTOs. */
     final class Data {
@@ -62,6 +62,27 @@ public sealed interface Decision {
         /** Bind the private argument to this dispatch only. The call contains public fields only. */
         public Use withInput(Object input) {
             return new Use(call, new Data(Objects.requireNonNull(input), data.metadata()));
+        }
+    }
+
+    static Batch batch(Tool.Call... calls) {
+        return new Batch(java.util.Arrays.stream(calls).map(Use::new).toList());
+    }
+
+    record Batch(List<Use> calls, Data data) implements Decision {
+        public Batch {
+            calls = List.copyOf(calls);
+            if (calls.size() < 2) throw new IllegalArgumentException("A batch requires at least two calls");
+            if (data.value() != null || !data.sourceIds.isEmpty() || !data.citations.isEmpty()
+                    || calls.stream().anyMatch(use -> use.data().metadata() != null)) {
+                throw new IllegalArgumentException("Attach model metadata once, to the batch");
+            }
+        }
+
+        public Batch(List<Use> calls) { this(calls, Data.EMPTY); }
+
+        @Override public Batch withMetadata(Object metadata) {
+            return new Batch(calls, data.withMetadata(metadata));
         }
     }
 

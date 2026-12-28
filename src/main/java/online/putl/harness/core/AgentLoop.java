@@ -13,6 +13,7 @@ import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
@@ -110,7 +111,7 @@ public final class AgentLoop {
         return run(task, maxTurns, () -> false);
     }
 
-    /** Each turn consumes at most one client decision and one tool invocation. No automatic retries. */
+    /** Standalone entry point with the legacy one-call budget. */
     public RunResult run(String task, int maxTurns, BooleanSupplier cancelled) {
         return execute(task, maxTurns, cancelled, null);
     }
@@ -127,9 +128,14 @@ public final class AgentLoop {
 
     private RunResult execute(String task, int maxTurns, BooleanSupplier cancelled,
                               Consumer<? super StreamDelta> receiver) {
+        return runStage(task, maxTurns, cancelled, receiver, new ToolRun(new ToolRun.Limits(1, maxTurns)));
+    }
+
+    public RunResult runStage(String task, int maxTurns, BooleanSupplier cancelled,
+                              Consumer<? super StreamDelta> receiver, ToolRun budgets) {
         if (task.isBlank() || maxTurns < 1) throw new IllegalArgumentException("Invalid task or turn limit");
         Objects.requireNonNull(cancelled);
-        var run = new Execution(observer, cancelled, receiver);
+        var run = new Execution(observer, cancelled, receiver, budgets);
         try (run.output) {
             var result = runChecked(run, task, maxTurns);
             run.finish(result.status());
@@ -166,7 +172,7 @@ public final class AgentLoop {
         for (int i = 0; i < maxTurns; i++) {
             checkCancellation(stop);
             var turn = runtime.get();
-            var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(run.history), stop);
+            var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(run.history), stop, run.budgets.hint());
             long version = request.context().version();
             turn.checkVersion(version);
             checkCancellation(stop);
@@ -192,26 +198,44 @@ public final class AgentLoop {
             run.recordMetadata(decision);
             checkCancellation(stop);
             turn.checkVersion(version);
-            if (decision instanceof Decision.Use use) {
-                if (!seen.add(use.call().id())) return run.stop(DUPLICATE_CALL, "Call id already used");
-                if (repetitions != null && repetitions.matches(request, use, run.history)) {
+            if (decision instanceof Decision.Use || decision instanceof Decision.Batch) {
+                var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
+                for (var use : calls) {
+                    if (!seen.add(use.call().id())) return run.stop(DUPLICATE_CALL, "Call id already used");
+                }
+                if (calls.size() > run.budgets.available()) return run.stop(TOOL_LIMIT, "Tool call limit reached");
+                if (calls.size() > 1 && calls.stream().anyMatch(use -> request.tools().stream()
+                        .anyMatch(t -> t.name().equals(use.call().name()) && turn.mode(t.name()) == ExecutionMode.SINGLE))) {
+                    return run.stop(REJECTED, "Tool requires a separate decision");
+                }
+                if (repetitions != null && repetitions.matches(request, calls, run.history)) {
                     return run.stop(NO_PROGRESS, "Repeated tool call without progress");
                 }
-                var exchange = run.execute(turn, request, use);
-                var observation = exchange.observation();
-                run.history.add(observation);
-                run.reference = exchange.result().flatMap(Tool.Result::pauseReference).orElse(null);
-                turn.observed(observation);
-                checkCancellation(stop);
-                turn.checkVersion(observation.version());
-                if (tools.stopOnFailure() && observation.status() == Observation.Status.FAILED) {
-                    return run.stop(RUNTIME_FAILED, "Tool failed");
+                run.budgets.reserve(calls.size());
+                Decision.Finish completion = null;
+                for (var use : calls) {
+                    checkCancellation(stop);
+                    var exchange = run.execute(turn, request, use);
+                    var observation = exchange.observation();
+                    run.history.add(observation);
+                    run.reference = exchange.result().flatMap(Tool.Result::pauseReference).orElse(null);
+                    turn.observed(observation);
+                    checkCancellation(stop);
+                    turn.checkVersion(observation.version());
+                    if (tools.stopOnFailure() && observation.status() == Observation.Status.FAILED) {
+                        return run.stop(RUNTIME_FAILED, "Tool failed");
+                    }
+                    completion = exchange.result().flatMap(Tool.Result::completion).orElse(null);
+                    if (run.reference != null || completion != null) {
+                        if (turn.mode(use.call().name()) != ExecutionMode.SINGLE) {
+                            return run.stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
+                        }
+                        if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
+                    }
                 }
-                if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
-                var completion = exchange.result().flatMap(Tool.Result::completion);
-                if (completion.isEmpty()) continue;
+                if (completion == null) continue;
                 // Only evidence selected before this call was actually visible to the model.
-                decision = completion.get();
+                decision = completion;
                 run.recordMetadata(decision);
             }
             if (decision instanceof Decision.Ask ask) return run.stop(NEEDS_INPUT, ask.question());
@@ -253,12 +277,14 @@ public final class AgentLoop {
         String reference;
         Failure failure;
         final RunOutput output;
+        final ToolRun budgets;
         private final Consumer<? super RunEvent> observer;
         private final UUID id;
         private final long started;
 
         Execution(Consumer<? super RunEvent> observer, BooleanSupplier cancelled,
-                  Consumer<? super StreamDelta> receiver) {
+                  Consumer<? super StreamDelta> receiver, ToolRun budgets) {
+            this.budgets = Objects.requireNonNull(budgets);
             this.observer = observer;
             id = observer == null && receiver == null ? null : UUID.randomUUID();
             output = new RunOutput(id, cancelled, receiver);

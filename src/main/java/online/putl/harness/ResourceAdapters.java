@@ -27,7 +27,7 @@ final class ResourceAdapters implements ResourceTools {
     }
 
     static Tool bind(Tool tool, StageResources stage) {
-        return tool.handler() instanceof Adapter adapter ? adapter.bind(stage, tool.spec()) : tool;
+        return tool.handler() instanceof Adapter adapter ? adapter.bind(stage, tool.spec()).withMode(tool.mode()) : tool;
     }
 
     static boolean permits(Tool tool, StageResources stage, Tool.Call call) {

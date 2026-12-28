@@ -3,6 +3,7 @@ package online.putl.harness;
 import online.putl.harness.resource.ResourceProvider;
 import online.putl.harness.resource.WorkspaceBinding;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.ArrayList;
@@ -51,6 +52,10 @@ public interface Workspace {
                 throw new IllegalStateException("Duplicate provider: " + name);
             }
             return this;
+        }
+
+        public Builder tool(Tool tool, ExecutionMode mode) {
+            return tool(tool.withMode(mode));
         }
 
         public Builder tool(Tool tool) {

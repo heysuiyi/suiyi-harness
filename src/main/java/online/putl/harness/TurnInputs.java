@@ -23,17 +23,17 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
                   ObservationRenderer renderer) {
     ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled) {
-        return assemble(assembler, view, role, task, turn, maxTurns, cancelled, List.of(), UnaryOperator.identity());
+        return assemble(assembler, view, role, task, turn, maxTurns, cancelled, List.of(), UnaryOperator.identity(), "");
     }
 
     ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled, List<Block> targets,
-                          UnaryOperator<Observation> annotateIntact) {
+                          UnaryOperator<Observation> annotateIntact, String limits) {
         List<Block> instructions = environment.instructions().stream()
                 .map(i -> new Block(Kind.INSTRUCTION, "@rule/" + i.source(), i.text(), 0, true)).toList();
         var inputs = new ArrayList<>(targets);
         var writable = role.writable().isEmpty() ? "" : " writable=" + new TreeSet<>(role.writable());
-        inputs.add(Block.data("@turn", "turn=" + turn + "/" + maxTurns + writable, 0, true));
+        inputs.add(Block.data("@turn", "turn=" + turn + "/" + maxTurns + writable + limits, 0, true));
         if (!environment.location().isBlank()) {
             inputs.add(Block.data("@location", environment.location(), 0, true));
         }

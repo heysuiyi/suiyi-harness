@@ -48,6 +48,8 @@ public final class ToolRegistry {
 
     public Set<String> names() { return tools.keySet(); }
 
+    public ExecutionMode mode(String name) { return tools.get(name).mode(); }
+
     public List<Tool.Spec> visible(Role role) {
         return tools.values().stream().map(Tool::spec).filter(t -> role.allowedTools().contains(t.name())).toList();
     }

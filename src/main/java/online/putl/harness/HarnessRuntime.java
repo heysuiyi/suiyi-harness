@@ -5,6 +5,7 @@ import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.RunResult;
+import online.putl.harness.core.ToolRun;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,9 +40,11 @@ public final class HarnessRuntime {
     private final ModelClient model;
     private final Plan plan;
     private final int maxTurns;
+    private final ToolRun.Limits limits;
     private final UnaryOperator<AgentLoop> configure;
 
-    HarnessRuntime(ModelClient model, Plan plan, int maxTurns, UnaryOperator<AgentLoop> configure) {
+    HarnessRuntime(ModelClient model, Plan plan, int maxTurns, ToolRun.Limits limits, UnaryOperator<AgentLoop> configure) {
+        this.limits = limits;
         this.model = model;
         this.plan = plan;
         this.maxTurns = maxTurns;
@@ -64,6 +67,7 @@ public final class HarnessRuntime {
         if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
         var channel = workspace.communication();
         var artifacts = new ArtifactStore(Map.of());
+        var toolRun = new ToolRun(limits);
         var metadata = new ArrayList<>();
         int remaining = maxTurns;
         while (true) {
@@ -79,9 +83,8 @@ public final class HarnessRuntime {
             var loop = configure.apply(new AgentLoop(turns, model))
                     .authorizingRequests(workspace::canSend)
                     .requiring(stage.acceptance());
-            var result = channel == Communication.NONE
-                    ? loop.run(stage.task(), remaining)
-                    : loop.runStreaming(stage.task(), remaining, channel::cancelled, delta -> channel.progress(role, delta));
+            var result = loop.runStage(stage.task(), remaining, channel::cancelled,
+                    channel == Communication.NONE ? null : delta -> channel.progress(role, delta), toolRun);
             if (result.status() != COMPLETED || !stages.hasNext()) return result.withEarlierMetadata(metadata);
             metadata.addAll(result.metadata(Object.class));
             remaining -= result.trace().size();

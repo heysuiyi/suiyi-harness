@@ -8,6 +8,7 @@ import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.List;
@@ -31,12 +32,22 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
 
     @Override
     public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
+        return prepare(task, turn, maxTurns, history, cancelled, -1);
+    }
+
+    @Override public ExecutionMode mode(String name) { return tools.mode(name); }
+
+    @Override
+    public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+                                BooleanSupplier cancelled, int availableCalls) {
         var view = artifacts.view(role);
         if (!history.isEmpty()) checkVersion(history.get(0).version());
         var visible = tools.visible(role).stream().filter(t -> !disabled.contains(t.name())).toList();
         var inputs = new TurnInputs(environment, visible, history, renderer);
+        String limits = availableCalls < 0 ? "" : " maxCalls=" + availableCalls + " singleOnly="
+                + visible.stream().map(Tool.Spec::name).filter(n -> mode(n) == ExecutionMode.SINGLE).toList();
         var request = inputs.assemble(assembler, view, role, task, turn, maxTurns, cancelled,
-                resources.inputs(), resources::annotate);
+                resources.inputs(), resources::annotate, limits);
         return resources.select(request);
     }
 

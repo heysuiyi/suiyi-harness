@@ -4,9 +4,11 @@ import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.RunResult;
+import online.putl.harness.core.ToolRun;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.resource.WorkspaceHandle;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.LinkedHashMap;
@@ -31,7 +33,9 @@ public final class Harness {
         var collected = new LinkedHashMap<>(builder.tools);
         workspace.tools().forEach(tool -> ToolRegistry.register(collected, tool));
         tools = Map.copyOf(collected);
-        runtime = new HarnessRuntime(builder.model, builder.plan, builder.maxTurns, builder.loopSettings());
+        var limits = new ToolRun.Limits(builder.maxCallsPerTurn,
+                builder.maxToolCalls == 0 ? builder.maxTurns : builder.maxToolCalls);
+        runtime = new HarnessRuntime(builder.model, builder.plan, builder.maxTurns, limits, builder.loopSettings());
         budget = builder.budget;
     }
 
@@ -76,6 +80,8 @@ public final class Harness {
         private Workspace workspace = context -> {};
         private HarnessRuntime.Plan plan = HarnessRuntime.single();
         private int maxTurns = 16;
+        private int maxCallsPerTurn = 1;
+        private int maxToolCalls;
         private int budget = 64 * 1024;
         private UnaryOperator<AgentLoop> requestBudget = UnaryOperator.identity();
         private UnaryOperator<AgentLoop> repetitions = UnaryOperator.identity();
@@ -85,6 +91,10 @@ public final class Harness {
         public Builder model(ModelClient model) {
             this.model = Objects.requireNonNull(model);
             return this;
+        }
+
+        public Builder tool(Tool tool, ExecutionMode mode) {
+            return tool(tool.withMode(mode));
         }
 
         public Builder tool(Tool tool) {
@@ -99,6 +109,18 @@ public final class Harness {
 
         public Builder runtime(HarnessRuntime.Plan plan) {
             this.plan = Objects.requireNonNull(plan);
+            return this;
+        }
+
+        public Builder maxCallsPerTurn(int count) {
+            if (count < 1) throw new IllegalArgumentException("Invalid calls per turn");
+            maxCallsPerTurn = count;
+            return this;
+        }
+
+        public Builder maxToolCalls(int count) {
+            if (count < 1) throw new IllegalArgumentException("Invalid tool budget");
+            maxToolCalls = count;
             return this;
         }
 

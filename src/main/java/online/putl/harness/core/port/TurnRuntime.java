@@ -4,6 +4,7 @@ import online.putl.harness.client.ModelRequest;
 import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,13 @@ import java.util.function.BooleanSupplier;
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
 public interface TurnRuntime {
     ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled);
+
+    default ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+                                 BooleanSupplier cancelled, int availableCalls) {
+        return prepare(task, turn, maxTurns, history, cancelled);
+    }
+
+    default ExecutionMode mode(String visibleName) { return ExecutionMode.SINGLE; }
 
     void checkVersion(long expected);
 

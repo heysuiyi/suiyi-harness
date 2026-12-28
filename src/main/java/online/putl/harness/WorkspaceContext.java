@@ -6,6 +6,7 @@ import online.putl.harness.resource.ResourceTools;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.ArrayList;
@@ -75,6 +76,10 @@ public final class WorkspaceContext {
         Object value = bindings.get(type);
         if (value == null) throw new IllegalStateException("Missing capability: " + type.getName());
         return type.cast(value);
+    }
+
+    public void tool(Tool tool, ExecutionMode mode) {
+        tool(tool.withMode(mode));
     }
 
     public void tool(Tool tool) {

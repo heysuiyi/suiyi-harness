@@ -15,12 +15,19 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /** The host owns resource authorization and any external side effects. */
-public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) {
+public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, ExecutionMode mode) {
     public Tool {
+        Objects.requireNonNull(mode);
         Objects.requireNonNull(spec);
         Objects.requireNonNull(authorize);
         Objects.requireNonNull(handler);
     }
+
+    public Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) {
+        this(spec, authorize, handler, ExecutionMode.SINGLE);
+    }
+
+    public Tool withMode(ExecutionMode mode) { return new Tool(spec, authorize, handler, mode); }
 
     /** Each named input is a required string. */
     public record Spec(String name, String description, Map<String, String> parameters) {
