@@ -5,6 +5,7 @@ import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.client.TurnBudget;
 import online.putl.harness.core.RunResult.Failure;
 import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
@@ -29,14 +30,15 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToLongBiFunction;
 import java.util.function.ToLongFunction;
 
 import static online.putl.harness.core.RunResult.Status.*;
 
 /** A synchronous loop. Every run owns its history, call ids and input trace. */
 public final class AgentLoop {
-    private record RequestChecks(Predicate<ModelRequest> authorized, Predicate<ModelRequest> fits) {
-        static final RequestChecks NONE = new RequestChecks(r -> true, r -> true);
+    private record RequestChecks(Predicate<ModelRequest> authorized, BiPredicate<ModelRequest, TurnBudget> fits) {
+        static final RequestChecks NONE = new RequestChecks(r -> true, (r, budget) -> true);
     }
 
     private final Supplier<? extends TurnRuntime> runtime;
@@ -76,12 +78,19 @@ public final class AgentLoop {
 
     /** Estimate the whole protocol input once per check. The output reservation uses the same units. */
     public AgentLoop withRequestBudget(long window, long reservedOutput, ToLongFunction<ModelRequest> estimate) {
+        Objects.requireNonNull(estimate);
+        return withRequestBudgetForTurn(window, reservedOutput, (request, budget) -> estimate.applyAsLong(request));
+    }
+
+    /** Estimate using the same request and remaining limits as the model client. */
+    public AgentLoop withRequestBudgetForTurn(long window, long reservedOutput,
+                                              ToLongBiFunction<ModelRequest, TurnBudget> estimate) {
         if (window <= 0 || reservedOutput < 0 || reservedOutput > window) {
             throw new IllegalArgumentException("Invalid model window or output reservation");
         }
         Objects.requireNonNull(estimate);
-        var fits = requests.fits().and(request -> {
-            long input = estimate.applyAsLong(request);
+        var fits = requests.fits().and((request, budget) -> {
+            long input = estimate.applyAsLong(request, budget);
             if (input < 0) throw new IllegalArgumentException("Negative request cost");
             return input <= window - reservedOutput;
         });
@@ -180,7 +189,8 @@ public final class AgentLoop {
             boolean authorized = requests.authorized().test(request);
             checkCancellation(stop);
             if (!authorized) return run.stop(DENIED, "Model request denied");
-            boolean fits = requests.fits().test(request);
+            var budget = run.budgets.snapshot(maxTurns - i);
+            boolean fits = requests.fits().test(request, budget);
             turn.checkVersion(version);
             checkCancellation(stop);
             if (!fits) return run.stop(CONTEXT_LIMIT, "Model request exceeds the available window");
@@ -188,7 +198,7 @@ public final class AgentLoop {
             run.trace.add(InputTrace.from(request));
             Decision decision;
             try {
-                decision = askModel(request, run.output);
+                decision = askModel(request, budget, run.output);
             } catch (CancellationException cancelledCall) {
                 throw cancelledCall;
             } catch (RuntimeException clientError) {
@@ -249,13 +259,13 @@ public final class AgentLoop {
         return run.stop(TURN_LIMIT, "Turn limit reached");
     }
 
-    private Decision askModel(ModelRequest request, RunOutput output) {
+    private Decision askModel(ModelRequest request, TurnBudget budget, RunOutput output) {
         if (client instanceof StreamingModelClient streaming) {
             try (var channel = output.open(request.turn(), StreamDelta.Source.MODEL)) {
-                return Objects.requireNonNull(streaming.stream(request, channel));
+                return Objects.requireNonNull(streaming.stream(request, budget, channel));
             }
         }
-        return Objects.requireNonNull(client.decide(request));
+        return Objects.requireNonNull(client.decide(request, budget));
     }
 
     private static void checkCancellation(BooleanSupplier stop) {

@@ -12,6 +12,16 @@ public interface StreamingModelClient extends ModelClient {
      */
     Decision stream(ModelRequest request, Consumer<String> onText);
 
+    /** Receives the snapshot used by the outbound request estimator. */
+    default Decision stream(ModelRequest request, TurnBudget budget, Consumer<String> onText) {
+        return stream(request, onText);
+    }
+
+    @Override
+    default Decision decide(ModelRequest request, TurnBudget budget) {
+        return stream(request, budget, ignored -> {});
+    }
+
     /** Ordinary callers only need the complete decision. */
     @Override
     default Decision decide(ModelRequest request) {

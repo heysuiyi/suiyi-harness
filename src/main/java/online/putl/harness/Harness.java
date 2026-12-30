@@ -2,6 +2,11 @@ package online.putl.harness;
 
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnBudget;
+import online.putl.harness.config.HarnessOptions;
+import online.putl.harness.config.ResolvedHarnessOptions;
+import online.putl.harness.config.ToolFailurePolicy;
+import online.putl.harness.config.TraceLevel;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.core.ToolRun;
@@ -17,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.ToLongBiFunction;
 import java.util.function.ToLongFunction;
 import java.util.function.UnaryOperator;
 
@@ -25,7 +31,7 @@ public final class Harness {
     private final Workspace workspace;
     private final Map<String, Tool> tools;
     private final HarnessRuntime runtime;
-    private final int budget;
+    private final ResolvedHarnessOptions options;
 
     private Harness(Builder builder) {
         if (builder.model == null) throw new IllegalStateException("Missing model");
@@ -33,14 +39,18 @@ public final class Harness {
         var collected = new LinkedHashMap<>(builder.tools);
         workspace.tools().forEach(tool -> ToolRegistry.register(collected, tool));
         tools = Map.copyOf(collected);
-        var limits = new ToolRun.Limits(builder.maxCallsPerTurn,
-                builder.maxToolCalls == 0 ? builder.maxTurns : builder.maxToolCalls, builder.maxConflictReplans,
-                builder.maxConcurrency);
-        runtime = new HarnessRuntime(builder.model, builder.plan, builder.maxTurns, limits, builder.loopSettings());
-        budget = builder.budget;
+        options = builder.application.withOverrides(builder.instance.build()).resolve();
+        var calls = options.tools();
+        var limits = new ToolRun.Limits(calls.maxCallsPerTurn(), calls.maxToolCalls(),
+                options.runtime().maxConflictReplans(), calls.maxConcurrency());
+        runtime = new HarnessRuntime(builder.model, builder.plan, options.runtime().maxTurns(), limits,
+                builder.loopSettings(options));
     }
 
     public static Builder builder() { return new Builder(); }
+
+    /** Immutable settings, independent of each run's remaining allowance. */
+    public ResolvedHarnessOptions resolvedOptions() { return options; }
 
     public Session open(Object... inputs) {
         if (!workspace.providers().isEmpty()) throw new IllegalStateException("Use openWorkspace with a verified scope");
@@ -56,7 +66,7 @@ public final class Harness {
         var context = new WorkspaceContext(List.of(inputs), tools, directory);
         try {
             workspace.prepare(context);
-            context.initialize(budget);
+            context.initialize(options.context().maxContextUnits());
             return new Session(context, runtime, release);
         } catch (RuntimeException | Error failure) {
             try {
@@ -80,16 +90,17 @@ public final class Harness {
         private ModelClient model;
         private Workspace workspace = context -> {};
         private HarnessRuntime.Plan plan = HarnessRuntime.single();
-        private int maxTurns = 16;
-        private int maxCallsPerTurn = 1;
-        private int maxToolCalls;
-        private int maxConflictReplans = 1;
-        private int maxConcurrency = 1;
-        private int budget = 64 * 1024;
+        private HarnessOptions application = HarnessOptions.builder().build();
+        private final HarnessOptions.Builder instance = HarnessOptions.builder();
         private UnaryOperator<AgentLoop> requestBudget = UnaryOperator.identity();
         private UnaryOperator<AgentLoop> repetitions = UnaryOperator.identity();
         private Consumer<? super RunEvent> observer;
-        private boolean stopOnToolFailure;
+
+        /** Merge application settings. Explicit per-instance setters always take precedence. */
+        public Builder options(HarnessOptions options) {
+            application = application.withOverrides(options);
+            return this;
+        }
 
         public Builder model(ModelClient model) {
             this.model = Objects.requireNonNull(model);
@@ -117,41 +128,35 @@ public final class Harness {
 
         /** Per-run maximum for independent, explicitly parallel calls. */
         public Builder maxConcurrency(int count) {
-            if (count < 1) throw new IllegalArgumentException("Invalid concurrency");
-            maxConcurrency = count;
+            instance.tools(t -> t.maxConcurrency(count));
             return this;
         }
 
         public Builder maxCallsPerTurn(int count) {
-            if (count < 1) throw new IllegalArgumentException("Invalid calls per turn");
-            maxCallsPerTurn = count;
+            instance.tools(t -> t.maxCallsPerTurn(count));
             return this;
         }
 
         /** Number of conflicting decisions that may be followed by another model request. No automatic retries. */
         public Builder maxConflictReplans(int count) {
-            if (count < 0) throw new IllegalArgumentException("Invalid conflict budget");
-            maxConflictReplans = count;
+            instance.runtime(r -> r.maxConflictReplans(count));
             return this;
         }
 
         public Builder maxToolCalls(int count) {
-            if (count < 1) throw new IllegalArgumentException("Invalid tool budget");
-            maxToolCalls = count;
+            instance.tools(t -> t.maxToolCalls(count));
             return this;
         }
 
         /** Shared by all stages of a single run. */
         public Builder maxTurns(int maxTurns) {
-            if (maxTurns < 1) throw new IllegalArgumentException("Invalid turn limit");
-            this.maxTurns = maxTurns;
+            instance.runtime(r -> r.maxTurns(maxTurns));
             return this;
         }
 
         /** Sum of block text lengths, measured in UTF-16 units, not model tokens. */
         public Builder contextBudget(int budget) {
-            if (budget < 1) throw new IllegalArgumentException("Invalid context budget");
-            this.budget = budget;
+            instance.context(c -> c.maxContextUnits(budget));
             return this;
         }
 
@@ -161,11 +166,19 @@ public final class Harness {
          * input estimate and output reservation. This check never truncates selected content.
          */
         public Builder requestBudget(long window, long reservedOutput, ToLongFunction<ModelRequest> estimate) {
-            if (window <= 0 || reservedOutput < 0 || reservedOutput > window) {
-                throw new IllegalArgumentException("Invalid model window or output reservation");
+            Objects.requireNonNull(estimate);
+            return requestBudgetForTurn(window, reservedOutput, (request, budget) -> estimate.applyAsLong(request));
+        }
+
+        /** Replaces any earlier request window, including one installed by requestBudget. */
+        public Builder requestBudgetForTurn(long window, long reservedOutput,
+                                            ToLongBiFunction<ModelRequest, TurnBudget> estimate) {
+            if (window <= 0) throw new IllegalArgumentException("requestBudget.window must be positive");
+            if (reservedOutput < 0 || reservedOutput > window) {
+                throw new IllegalArgumentException("requestBudget.reservedOutput must be between zero and window");
             }
             Objects.requireNonNull(estimate);
-            requestBudget = loop -> loop.withRequestBudget(window, reservedOutput, estimate);
+            requestBudget = loop -> loop.withRequestBudgetForTurn(window, reservedOutput, estimate);
             return this;
         }
 
@@ -179,7 +192,16 @@ public final class Harness {
 
         /** Stop after a FAILED exchange. Denials and invalid arguments remain recoverable. */
         public Builder stopOnToolFailure() {
-            stopOnToolFailure = true;
+            return failurePolicy(ToolFailurePolicy.STOP);
+        }
+
+        public Builder failurePolicy(ToolFailurePolicy policy) {
+            instance.tools(t -> t.failurePolicy(policy));
+            return this;
+        }
+
+        public Builder traceLevel(TraceLevel level) {
+            instance.observation(o -> o.traceLevel(level));
             return this;
         }
 
@@ -189,10 +211,18 @@ public final class Harness {
             return this;
         }
 
-        private UnaryOperator<AgentLoop> loopSettings() {
-            var setup = requestBudget.andThen(repetitions);
+        private Consumer<? super RunEvent> diagnostics(TraceLevel level) {
             var listener = observer;
-            boolean failFast = stopOnToolFailure;
+            if (listener == null || level == TraceLevel.TOOLS) return listener;
+            return event -> {
+                if (!(event instanceof RunEvent.ToolFinished)) listener.accept(event);
+            };
+        }
+
+        private UnaryOperator<AgentLoop> loopSettings(ResolvedHarnessOptions options) {
+            var setup = requestBudget.andThen(repetitions);
+            var listener = diagnostics(options.observation().traceLevel());
+            boolean failFast = options.tools().failurePolicy() == ToolFailurePolicy.STOP;
             return base -> {
                 var loop = setup.apply(base);
                 if (failFast) loop = loop.stoppingOnToolFailure();

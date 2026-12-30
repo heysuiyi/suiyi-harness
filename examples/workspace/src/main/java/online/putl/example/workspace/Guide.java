@@ -3,7 +3,9 @@ package online.putl.example.workspace;
 import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.core.RunResult;
+import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -17,6 +19,12 @@ import java.util.stream.IntStream;
 
 /** One authorized reader. Each submission receives its own event channel and session. */
 final class Guide implements AutoCloseable {
+    private static final int MAX_SELECTION = 8;
+    private static final HarnessOptions OPTIONS = HarnessOptions.builder()
+            .runtime(r -> r.maxTurns(3))
+            .tools(t -> t.maxCallsPerTurn(MAX_SELECTION).maxToolCalls(MAX_SELECTION + 1).maxConcurrency(4))
+            .build();
+
     record Reply(RunResult.Status status, String message, int turns, List<Manual.Section> choices,
                  List<Manual.Section> citations, List<ResourceEvent.Kind> activity) {}
 
@@ -29,22 +37,23 @@ final class Guide implements AutoCloseable {
 
     Guide(Manual manual, Manual.Reader reader) {
         this.manual = manual;
+        WorkspaceModule activity = w -> w.resource("activity", c -> {
+            var log = c.input(Activity.class);
+            c.on(ResourceEvent.class, (actor, event) -> log.events.add(event));
+        });
+        WorkspaceModule discovery = w -> w.resource("discovery", c ->
+                c.tool(c.resourceTools().discoveryTool("find", Manual.PROVIDER, ResourceQuery.MAX_LIMIT)));
+        WorkspaceModule reading = w -> w.resource("reading", c ->
+                c.tool(c.resourceTools().on(Manual.PROVIDER, new Tool.Spec("read", "摘录章节", Map.of("ref", "章节代号")),
+                        call -> call.access().scope(Manual.Reader.class).files().contains(call.ref().id().key()),
+                        call -> {
+                            var actual = manual.read(call);
+                            return call.observed(actual.ref(), actual.excerpt());
+                        }), ExecutionMode.PARALLEL));
         var workspace = Workspace.builder().provider(Manual.PROVIDER, binding -> manual)
-                .resource("operations", c -> {
-                    var activity = c.input(Activity.class);
-                    c.on(ResourceEvent.class, (actor, event) -> activity.events.add(event));
-                    var tools = c.resourceTools();
-                    c.tool(tools.discoveryTool("find", Manual.PROVIDER, ResourceQuery.MAX_LIMIT));
-                    c.tool(tools.on(Manual.PROVIDER, new Tool.Spec("read", "摘录章节", Map.of("ref", "章节代号")),
-                            call -> call.access().scope(Manual.Reader.class).files().contains(call.ref().id().key()),
-                            call -> {
-                                var actual = manual.read(call);
-                                return call.observed(actual.ref(), actual.excerpt());
-                            }), ExecutionMode.PARALLEL);
-                }).build();
+                .install(activity).install(discovery).install(reading).build();
         var role = new Role("reader", "摘录原文并附上来源。匹配多个章节时请用户选择。", Set.of("find", "read"));
-        var harness = Harness.builder().workspace(workspace).model(Guide::decide).maxTurns(3)
-                .maxCallsPerTurn(8).maxToolCalls(9).maxConcurrency(4)
+        var harness = Harness.builder().workspace(workspace).model(Guide::decide).options(OPTIONS)
                 .runtime((text, names) -> List.of(new HarnessRuntime.Stage(role, text, Guide::accept)))
                 .build();
         space = harness.openWorkspace(Manual.SPACE, reader);
@@ -62,8 +71,8 @@ final class Guide implements AutoCloseable {
         if (text.isBlank() || text.length() > 300) throw new IllegalArgumentException("Invalid request");
         boolean search = text.strip().matches("(?s)^(查找|搜索|找一下).*");
         var keys = selection.isEmpty() || search ? List.<String>of() : List.of(selection.split(",", -1));
-        if (keys.size() > 8 || keys.stream().distinct().count() != keys.size()) {
-            throw new IllegalArgumentException("Select up to eight distinct sections");
+        if (keys.size() > MAX_SELECTION || keys.stream().distinct().count() != keys.size()) {
+            throw new IllegalArgumentException("Select up to " + MAX_SELECTION + " distinct sections");
         }
         var ui = space.resources();
         var refs = manual.permitted(ui, keys).stream().map(Manual.Section::ref).toList();

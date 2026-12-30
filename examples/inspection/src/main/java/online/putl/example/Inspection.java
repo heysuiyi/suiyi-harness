@@ -8,7 +8,9 @@ import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
+import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.core.RunResult;
+import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.runtime.environment.ProjectEnvironment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -27,13 +29,18 @@ public final class Inspection {
 
     public static void main(String[] args) {
         var role = new Role("inspector", "Check measured times against the batch specification", Set.of("readSteps"));
-        Workspace workspace = c -> {
-            var root = c.input(Path.class);
-            var rules = new ProjectEnvironment(root, Path.of("."), "CHECK.md", 2048).inspect(role);
-            c.contribute(view -> rules.instructions().forEach(rule -> view.instruction(rule.source(), rule.text())));
+        WorkspaceModule rules = w -> w.resource("batch-rules", c -> {
+            var environment = new ProjectEnvironment(c.get(Path.class), Path.of("."), "CHECK.md", 2048);
+            var instructions = environment.inspect(role).instructions();
+            c.contribute(view -> instructions.forEach(rule -> view.instruction(rule.source(), rule.text())));
+        }, Path.class);
+        WorkspaceModule steps = w -> w.resource("steps", c -> {
+            var root = c.get(Path.class);
             c.tool(new Tool(new Tool.Spec("readSteps", "Read step names and durations in seconds", Map.of()),
                     invocation -> invocation.role().equals(role), invocation -> readSteps(root)));
-        };
+        }, Path.class);
+        var workspace = Workspace.builder().install(rules).install(steps)
+                .resource(Path.class, c -> c.input(Path.class)).build();
 
         ModelClient policy = request -> {
             if (request.turn() == 1) {
@@ -51,7 +58,9 @@ public final class Inspection {
             return new Decision.Finish("Batch duration: " + total + " seconds");
         };
 
-        var harness = Harness.builder().model(policy).workspace(workspace).maxTurns(2).contextBudget(4096)
+        var options = HarnessOptions.builder().runtime(r -> r.maxTurns(2))
+                .context(c -> c.maxContextUnits(4096)).build();
+        var harness = Harness.builder().model(policy).workspace(workspace).options(options)
                 .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(role, task, Inspection::verified)))
                 .build();
         try (var session = harness.open(SAMPLE)) {

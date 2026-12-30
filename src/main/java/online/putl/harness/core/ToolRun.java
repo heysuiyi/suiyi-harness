@@ -1,5 +1,7 @@
 package online.putl.harness.core;
 
+import online.putl.harness.client.TurnBudget;
+
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +27,7 @@ public final class ToolRun implements AutoCloseable {
     }
 
     int available() { return Math.min(limits.perTurn(), remaining); }
+    TurnBudget snapshot(int turns) { return new TurnBudget(turns, remaining, available()); }
     int concurrency() { return limits.concurrency(); }
 
     void submit(Runnable work) {

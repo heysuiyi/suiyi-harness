@@ -24,6 +24,14 @@
 - 原生工具协议按 `Observation.turn()` 分组，先还原一次完整调用列表，再按原序用 `call.id` 逐一配对反馈。同批不能依赖刚发现的目标、游标或刚产生的来源。
 - [多选摘录](../examples/workspace/README.md)演示了从选择对象到按原版本引用的完整流程。更多接入细节见[批量决策协议](design-0.3.1.md#3-多工具调用协议)。
 
+### 读取本轮剩余额度
+
+0.4.0 保留原有的普通和流式 lambda。需要在渠道提示中写入额度时，普通适配器额外覆写 `decide(request, budget)`，流式适配器额外覆写 `stream(request, budget, onText)`。两个接口都保留原抽象方法，供不传额度的调用方使用。
+
+[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) 的 `remainingTurns()` 包括当前轮，`remainingToolCalls()` 是跨阶段共享的剩余调用数，`maxCallsThisTurn()` 取总余额与单轮上限的较小值。工具余额为 0 时仍能完成或追问。历史可能因切换阶段或裁剪而减少，适配器应直接读取[额度快照](design-0.4.0.md#53-模型适配器如何获知剩余额度)。
+
+渠道估算器需要这些数字时，使用 `Harness.Builder.requestBudgetForTurn(window, reservedOutput, (request, budget) -> ...)`。外发授权通过后，估算器与模型收到同一份请求和快照。它与 `requestBudget(...)` 共用一个窗口，最后一次设置生效。
+
 ### 工作区代号与来源
 
 多行文本和结构化内容可用 `request.sourceText(callId)` 获取。它只返回本轮完整保留且有来源的工具反馈正文，保留换行和正文中的同名字段。普通输出、失败观察和被裁掉的来源返回空。不要靠拆行猜测来源或取最后一行。

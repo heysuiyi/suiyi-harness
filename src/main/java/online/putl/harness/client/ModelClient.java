@@ -4,4 +4,9 @@ package online.putl.harness.client;
 @FunctionalInterface
 public interface ModelClient {
     Decision decide(ModelRequest request);
+
+    /** Override to project this decision's remaining budget into the host protocol. */
+    default Decision decide(ModelRequest request, TurnBudget budget) {
+        return decide(request);
+    }
 }

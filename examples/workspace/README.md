@@ -2,7 +2,7 @@
 
 试着在右侧选一节，发出「摘录这里」，再切换到另一章，点击第一条回答下的来源。页面会重新打开第一次读取的那个版本、那个位置。手机上点「工作区」可以打开同一份目录。
 
-示例使用本仓库的设计文档和接入说明，演示如何让用户和 Agent 操作同一个对象。它调用 0.3.1 的公开 API，用本地规则决定何时检索、读取或追问。运行时无需模型密钥和外部服务。
+示例使用本仓库的设计文档和接入说明，演示如何让用户和 Agent 操作同一个对象。它使用 `0.4.0-SNAPSHOT` 的 `HarnessOptions` 设置上限，用 `WorkspaceModule` 分别注册检索、读取和事件订阅。模型由本地规则模拟，运行时无需密钥或外部服务。
 
 ## 启动
 
@@ -11,7 +11,7 @@
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml package
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址。服务仅监听 `127.0.0.1`，默认分配空闲端口。在类名后加 `8080` 可以指定端口。按 `Ctrl+C` 停止服务。macOS 和 Linux 的 classpath 分隔符用 `:`。
@@ -24,6 +24,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 | 点击目录右上方「多选」，依次选择三个章节，点「摘录所选章节」 | 2 轮完成，按选取顺序展示三段摘录和三个来源。逐一点击可回到对应章节 |
 | 点 `摘录「用户视角」` 或选中该节后输入 `摘录这里` | 直接读取，2 轮完成。点击来源回到 `design-0.3.0.md` 第 9 行 |
 | 保持原选区，输入 `查找 核心抽象` | 输入框隐藏原选区，先按标题检索再读取，3 轮完成 |
+| 输入 `查找 模块装配` | 返回 0.4.0 设计文档第 6 节的摘录和来源 |
 | 输入 `查找 工作区` | 显示多个候选，等待选择。点任一项后才读取对应章节 |
 | 输入 `查找 没有这个章节` | 提示更换关键词，没有来源链接 |
 | 切换预览，再点击历史回答的来源 | 打开该回答实际读取的章节，位置和版本可以核对 |
@@ -52,7 +53,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" onli
 编译后在仓库根目录运行独立的内存写入示例。它不修改仓库文件或浏览器中的文档。
 
 ```powershell
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.3.1.jar" online.putl.example.workspace.ConcurrentEdits
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0-SNAPSHOT.jar" online.putl.example.workspace.ConcurrentEdits
 ```
 
 [ConcurrentEdits](src/main/java/online/putl/example/workspace/ConcurrentEdits.java) 让两个会话在通过授权后同时提交标题和正文。两者共享文章版本，因此只有一个 `COMPLETED` 并收到 v2 回执，另一个是 `CONFLICT`。业务存储在提交的短临界区核对目标、规则版本和命令内容。更换无关背景不影响提交。重复确认使用同一份回执。示例只保障本进程内的一致性，生产接入需在持久化边界保证条件写入和幂等。

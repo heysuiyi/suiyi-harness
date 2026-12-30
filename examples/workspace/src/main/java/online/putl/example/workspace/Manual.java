@@ -18,7 +18,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class Manual implements Discoverable {
     static final String SPACE = "suiyi-harness";
     static final String PROVIDER = "manual";
-    static final List<String> FILES = List.of("design-0.3.0.md", "design-0.3.1.md", "workspace.md", "loop.md", "README.md");
+    static final List<String> FILES = List.of("design-0.3.0.md", "design-0.3.1.md", "design-0.4.0.md",
+            "workspace.md", "loop.md", "README.md");
 
     record Reader(Set<String> files) {
         Reader { files = Set.copyOf(files); }

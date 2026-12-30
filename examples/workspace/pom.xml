@@ -11,7 +11,7 @@
     <dependency>
       <groupId>online.putl</groupId>
       <artifactId>suiyi-harness</artifactId>
-      <version>0.3.1</version>
+      <version>0.4.0-SNAPSHOT</version>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -31,6 +31,7 @@
         <includes>
           <include>design-0.3.0.md</include>
           <include>design-0.3.1.md</include>
+          <include>design-0.4.0.md</include>
           <include>workspace.md</include>
           <include>loop.md</include>
           <include>README.md</include>

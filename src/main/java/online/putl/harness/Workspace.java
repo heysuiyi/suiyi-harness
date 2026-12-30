@@ -1,5 +1,6 @@
 package online.putl.harness;
 
+import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.resource.ResourceProvider;
 import online.putl.harness.resource.WorkspaceBinding;
 import online.putl.harness.runtime.tool.Tool;
@@ -8,10 +9,12 @@ import online.putl.harness.runtime.tool.ToolRegistry;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -44,6 +47,22 @@ public interface Workspace {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
         private final Map<String, Function<WorkspaceBinding, ResourceProvider>> providers = new LinkedHashMap<>();
         private final List<Consumer<WorkspaceContext>> declarations = new ArrayList<>();
+        private final Set<WorkspaceModule> installing = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        /**
+         * Expand declarations in place. Only recursion on the current path is rejected.
+         * A failed installation may have added declarations. Discard the builder in that case.
+         */
+        public Builder install(WorkspaceModule module) {
+            Objects.requireNonNull(module, "module");
+            if (!installing.add(module)) throw new IllegalStateException("Circular workspace module installation");
+            try {
+                module.configure(this);
+                return this;
+            } finally {
+                installing.remove(module);
+            }
+        }
 
         /** One instance per open handle. Resource and tool components below still initialize per session. */
         public Builder provider(String name, Function<WorkspaceBinding, ResourceProvider> factory) {

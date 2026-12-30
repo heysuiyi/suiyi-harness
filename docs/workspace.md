@@ -128,6 +128,12 @@ java -cp target/classes examples/Writing.java
 | 行为通知 | 已发生的操作会影响其他资源 | 访问订单模块后，技能和规则提供方发现目录内的新增材料 |
 | 上下文贡献 | 资源有材料可供本轮模型使用 | 规则提供指令，技能提供摘要，工具提供参数声明 |
 
+### 复用工作区声明
+
+0.4.0 的 [WorkspaceModule](../src/main/java/online/putl/harness/module/WorkspaceModule.java) 可通过 `Workspace.builder().install(read).install(search).build()` 组合。安装同步展开声明，可嵌套，重复安装也会重新执行。当前展开路径再次遇到同一个模块实例会报错。若装配失败，应丢弃该构建器。
+
+模块只声明能力和规则。用户、当前目标、审批渠道与监听器缓存随会话绑定。跨模块依赖由初始化器的 `requires` 声明，避免在工厂里查找尚未绑定的能力。参见 [Inspection](../examples/inspection/src/main/java/online/putl/example/Inspection.java) 和[旧工作区迁移方法](design-0.4.0.md#83-迁移已有工作区)。
+
 ### 能力共享
 
 用 `resource(类型, 工厂)` 在每次打开时绑定能力。用 `resource(名称, 初始化函数, 必需类型...)` 声明依赖它的资源。框架检查完所有声明的依赖后，才依次执行初始化函数。初始化函数通过 `context.get(类型)` 取得能力。相同类型重复绑定会报错，需要多种实现时由业务显式选择。

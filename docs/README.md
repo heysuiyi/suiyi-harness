@@ -2,7 +2,7 @@
 
 [安装与示例](../README.md) · [工作区与会话](workspace.md) · [模型接入与运行结果](loop.md) · [0.2.1 补丁说明](release-0.2.1.md) · [0.2.0 版本说明](release-0.2.0.md)
 
-**[0.4.0 顶层设计提案](design-0.4.0.md)** · [类型与枚举](design-0.4.0.md#4-类型与枚举) · [强类型配置](design-0.4.0.md#5-强类型配置) · [模块装配](design-0.4.0.md#6-模块装配) · [验收标准](design-0.4.0.md#9-验收标准)
+**[0.4.0 开发版设计](design-0.4.0.md)** · [强类型配置](design-0.4.0.md#5-强类型配置) · [模块装配](design-0.4.0.md#6-模块装配) · [本轮剩余额度](loop.md#读取本轮剩余额度) · [验收标准](design-0.4.0.md#9-验收标准) · [实现与验收](progress-0.4.0.md)
 
 **[0.3.1 正式版与升级指南](release-0.3.1.md)** · [多工具调用、工具调度与工作区乐观并发](design-0.3.1.md) · [框架与业务方的职责](design-0.3.1.md#2-框架与业务方的职责) · [验收标准](design-0.3.1.md#11-验收标准) · [实现与验收](progress-0.3.1.md)
 
@@ -34,6 +34,7 @@ Harness.build()        固定模型、通用工具、工作区定义和运行方
 | 位置 | 职责 |
 | --- | --- |
 | [Harness](../src/main/java/online/putl/harness/Harness.java)、[Session](../src/main/java/online/putl/harness/Session.java) | 创建与关闭会话，限制同一会话内并发运行 |
+| [配置](../src/main/java/online/putl/harness/config/)、[WorkspaceModule](../src/main/java/online/putl/harness/module/WorkspaceModule.java)、[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) | 分别负责配置合并与默认值、可复用的工作区声明、每次决策前的额度快照 |
 | [资源契约](../src/main/java/online/putl/harness/resource/)、[OpenWorkspace](../src/main/java/online/putl/harness/OpenWorkspace.java)、[ResourceDirectory](../src/main/java/online/putl/harness/ResourceDirectory.java) | 管理提供者生命周期，按工作区和用途校验引用及授权 |
 | [TaskRequest](../src/main/java/online/putl/harness/TaskRequest.java)、[StageResources](../src/main/java/online/putl/harness/StageResources.java)、[ResourceAdapters](../src/main/java/online/putl/harness/ResourceAdapters.java) | 固定消息目标，生成阶段内代号，绑定工具并核验最终来源 |
 | [Workspace](../src/main/java/online/putl/harness/Workspace.java)、[WorkspaceContext](../src/main/java/online/putl/harness/WorkspaceContext.java) | 定义和绑定资源、工具、通信与订阅。按 [Role](../src/main/java/online/putl/harness/Role.java) 保存读取记录 |

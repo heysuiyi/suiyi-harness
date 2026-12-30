@@ -94,7 +94,10 @@ class GuideTest {
     @Test void everyPackagedSectionHasAWorkingRoundTrip() throws Exception {
         try (var guide = new Guide(Manual.load(), new Manual.Reader(Set.copyOf(Manual.FILES)))) {
             var sections = guide.browse();
-            assertEquals(5, sections.stream().map(Manual.Section::file).distinct().count());
+            assertEquals(Manual.FILES, sections.stream().map(Manual.Section::file).distinct().toList());
+            var modules = guide.ask("查找 模块装配", "");
+            assertEquals(COMPLETED, modules.status());
+            assertEquals("design-0.4.0.md", modules.citations().get(0).file());
             for (var section : sections) {
                 var reply = guide.ask("摘录选中章节", section.key());
                 assertEquals(COMPLETED, reply.status(), section.title());
