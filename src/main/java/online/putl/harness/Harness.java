@@ -1,5 +1,7 @@
 package online.putl.harness;
 
+import online.putl.harness.agent.AgentDefinition;
+import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.client.TurnBudget;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.ToLongBiFunction;
 import java.util.function.ToLongFunction;
@@ -43,7 +46,7 @@ public final class Harness {
         var calls = options.tools();
         var limits = new ToolRun.Limits(calls.maxCallsPerTurn(), calls.maxToolCalls(),
                 options.runtime().maxConflictReplans(), calls.maxConcurrency());
-        runtime = new HarnessRuntime(builder.model, builder.plan, options.runtime().maxTurns(), limits,
+        runtime = new HarnessRuntime(builder.model, builder.executionPlan(), options.runtime().maxTurns(), limits,
                 builder.loopSettings(options));
     }
 
@@ -89,7 +92,8 @@ public final class Harness {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
         private ModelClient model;
         private Workspace workspace = context -> {};
-        private HarnessRuntime.Plan plan = HarnessRuntime.single();
+        private HarnessRuntime.Plan plan;
+        private HarnessRuntime.Plan agentPlan;
         private HarnessOptions application = HarnessOptions.builder().build();
         private final HarnessOptions.Builder instance = HarnessOptions.builder();
         private UnaryOperator<AgentLoop> requestBudget = UnaryOperator.identity();
@@ -124,6 +128,29 @@ public final class Harness {
         public Builder runtime(HarnessRuntime.Plan plan) {
             this.plan = Objects.requireNonNull(plan);
             return this;
+        }
+
+        /** One stage with this session's registered tools, subject to the usual per-turn restrictions. */
+        public Builder agent(AgentDefinition definition) {
+            return agent(definition, (request, finish) -> true);
+        }
+
+        public Builder agent(AgentDefinition definition, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
+            Objects.requireNonNull(definition);
+            Objects.requireNonNull(acceptance);
+            agentPlan = (task, names) -> {
+                var role = new Role(definition.name(), definition.prompt(), names);
+                return List.of(new HarnessRuntime.Stage(role, task, acceptance));
+            };
+            return this;
+        }
+
+        private HarnessRuntime.Plan executionPlan() {
+            if (agentPlan != null && plan != null) {
+                throw new IllegalStateException("Choose either agent or runtime");
+            }
+            if (agentPlan != null) return agentPlan;
+            return plan != null ? plan : HarnessRuntime.single();
         }
 
         /** Per-run maximum for independent, explicitly parallel calls. */
