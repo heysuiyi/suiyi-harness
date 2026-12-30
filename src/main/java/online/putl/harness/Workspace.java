@@ -1,5 +1,6 @@
 package online.putl.harness;
 
+import online.putl.harness.agent.Skill;
 import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.resource.ResourceProvider;
 import online.putl.harness.resource.WorkspaceBinding;
@@ -26,6 +27,9 @@ public interface Workspace {
     /** Tools known without opening the workspace. Register scope-dependent tools in prepare. */
     default List<Tool> tools() { return List.of(); }
 
+    /** Trusted definitions in installation order. Installing a skill does not activate it. */
+    default List<Skill> skills() { return List.of(); }
+
     default Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() { return Map.of(); }
 
     static Builder builder() { return new Builder(); }
@@ -45,6 +49,7 @@ public interface Workspace {
 
     final class Builder {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final Map<String, Skill> skills = new LinkedHashMap<>();
         private final Map<String, Function<WorkspaceBinding, ResourceProvider>> providers = new LinkedHashMap<>();
         private final List<Consumer<WorkspaceContext>> declarations = new ArrayList<>();
         private final Set<WorkspaceModule> installing = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -69,6 +74,14 @@ public interface Workspace {
             if (name.isBlank()) throw new IllegalArgumentException("Empty provider name");
             if (providers.putIfAbsent(name, Objects.requireNonNull(factory)) != null) {
                 throw new IllegalStateException("Duplicate provider: " + name);
+            }
+            return this;
+        }
+
+        /** The same definition can be installed in multiple workspaces, once per workspace. */
+        public Builder skill(Skill skill) {
+            if (skills.putIfAbsent(skill.name(), skill) != null) {
+                throw new IllegalStateException("Duplicate skill: " + skill.name());
             }
             return this;
         }
@@ -109,10 +122,12 @@ public interface Workspace {
 
         public Workspace build() {
             var registered = List.copyOf(tools.values());
+            var catalog = List.copyOf(skills.values());
             var factories = Collections.unmodifiableMap(new LinkedHashMap<>(providers));
             var steps = List.copyOf(declarations);
             return new Workspace() {
                 @Override public List<Tool> tools() { return registered; }
+                @Override public List<Skill> skills() { return catalog; }
                 @Override public Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() {
                     return factories;
                 }
