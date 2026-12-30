@@ -1,5 +1,7 @@
 package online.putl.example.agents;
 
+import java.util.OptionalInt;
+
 /** One in-memory draft. The service supplies the authenticated user, never a model argument. */
 final class Article {
     record Snapshot(int version, String text) {}
@@ -50,14 +52,14 @@ final class Article {
         return new Selection(access, start, end, text);
     }
 
-    synchronized boolean apply(String user, Selection selection, String replacement) {
+    synchronized OptionalInt apply(String user, Selection selection, String replacement) {
         var access = selection.draft();
         if (access.article() != this || !access.user().equals(user) || !access.editable()
-                || replacement.isBlank()) return false;
+                || replacement.isBlank()) return OptionalInt.empty();
         var body = current.text();
-        if (!body.substring(selection.start(), selection.end()).equals(selection.text())) return false;
+        if (!body.substring(selection.start(), selection.end()).equals(selection.text())) return OptionalInt.empty();
         current = new Snapshot(current.version() + 1,
                 body.substring(0, selection.start()) + replacement + body.substring(selection.end()));
-        return true;
+        return OptionalInt.of(current.version());
     }
 }

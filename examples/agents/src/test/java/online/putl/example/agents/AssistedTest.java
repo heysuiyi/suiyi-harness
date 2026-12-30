@@ -47,6 +47,7 @@ class AssistedTest {
         var reply = chat.send(draft, "改错", ASSISTED);
         var op = reply.operation().orElseThrow();
         assertEquals(SAVED, op.status());
+        assertEquals(2, op.savedVersion().orElseThrow());
         assertEquals(ProposalService.Reviewer.ASSISTANT, op.reviewer());
         assertEquals("审核依据", op.reason());
         assertFalse(reply.answer().contains("审核完成"));

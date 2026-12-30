@@ -58,11 +58,11 @@ public final class WritingExample {
 
         var draft = new Article("43", "author", "以经放晴。");
         var manual = chat.send(draft.open("author"), "改错", WritingAgent.Mode.MANUAL).operation().orElseThrow();
-        out.println("由我批准  " + manual.status() + " → " +
-                proposals.confirm("author", manual.messageId(), manual.reference(), true).status());
+        var confirmed = proposals.confirm("author", manual.messageId(), manual.reference(), true);
+        out.println("由我批准  待确认 → 已保存 v" + confirmed.savedVersion().orElseThrow());
         var readOnly = chat.send(draft.open("author"), "开头哪里不通顺？", WritingAgent.Mode.READ_ONLY);
         out.println("仅允许读取  " + readOnly.answer());
         var assisted = chat.send(delegated.open("author"), "改错", WritingAgent.Mode.ASSISTED).operation().orElseThrow();
-        out.println("帮我批准  " + assisted.reviewer() + " → " + assisted.status() + "，" + assisted.reason());
+        out.println("帮我批准  已代审 → 已保存 v" + assisted.savedVersion().orElseThrow() + "，" + assisted.reason());
     }
 }

@@ -23,7 +23,7 @@ interface WritingAgent {
     }
     record EditPreview(Article.Selection selection, String replacement) {
         boolean apply(String user) {
-            return selection.draft().article().apply(user, selection, replacement);
+            return selection.draft().article().apply(user, selection, replacement).isPresent();
         }
     }
 

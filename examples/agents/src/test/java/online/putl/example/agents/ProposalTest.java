@@ -26,6 +26,7 @@ class ProposalTest {
         assertEquals(RunResult.Status.NEEDS_INPUT, reply.status());
         var op = reply.operation().orElseThrow();
         assertEquals(WAITING, op.status());
+        assertTrue(op.savedVersion().isEmpty());
         assertEquals(1, article.open("alice").original().version());
         assertThrows(SecurityException.class, () -> proposals.confirm("bob", op.messageId(), op.reference(), true));
         assertThrows(SecurityException.class, () -> proposals.confirm("alice", "other", op.reference(), true));
@@ -34,7 +35,10 @@ class ProposalTest {
         var receipt = proposals.confirm("alice", op.messageId(), op.reference(), true);
         assertEquals(SAVED, receipt.status());
         assertEquals(receipt, retry.get());
+        assertEquals(2, receipt.savedVersion().orElseThrow());
         assertEquals(new Article.Snapshot(2, "已经放晴。"), article.open("alice").original());
+        assertEquals(3, article.apply("alice", article.select("alice", 2, 2, 4, "放晴"), "天晴").orElseThrow());
+        assertEquals(receipt, proposals.confirm("alice", op.messageId(), op.reference(), true));
     }
 
     @Test void clarificationOrReadOnlyCannotCreateAnAction() throws Exception {
@@ -62,7 +66,7 @@ class ProposalTest {
         assertEquals(DENIED, proposals.confirm("alice", denied.messageId(), denied.reference(), false).status());
         assertEquals(DENIED, proposals.confirm("alice", denied.messageId(), denied.reference(), true).status());
         var stale = service.send(draft, "改错", MANUAL).operation().orElseThrow();
-        assertTrue(article.apply("alice", article.select("alice", 1, 2, 4, "放晴"), "天晴"));
+        assertTrue(article.apply("alice", article.select("alice", 1, 2, 4, "放晴"), "天晴").isPresent());
         assertEquals(STALE, proposals.confirm("alice", stale.messageId(), stale.reference(), true).status());
         var revoked = service.send(article.open("alice"), "改错", MANUAL).operation().orElseThrow();
         article.revokeEditing();

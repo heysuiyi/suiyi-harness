@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,7 +43,8 @@ final class ProposalService {
 
     enum Status { PENDING, REVIEWING, WAITING, DENIED, STALE, CANCELLED, SAVED }
     enum Reviewer { NONE, AUTHOR, ASSISTANT }
-    record Operation(String messageId, String reference, Edit edit, Status status, Reviewer reviewer, String reason) {}
+    record Operation(String messageId, String reference, Edit edit, Status status, Reviewer reviewer,
+                     String reason, OptionalInt savedVersion) {}
 
     private static final class Proposal {
         final String reference = UUID.randomUUID().toString();
@@ -51,18 +53,22 @@ final class ProposalService {
         Status status = Status.PENDING;
         Reviewer reviewer = Reviewer.NONE;
         String reason = "";
+        OptionalInt savedVersion = OptionalInt.empty();
 
         Proposal(WritingAgent.ChatInput input, Edit edit) {
             this.input = input;
             this.edit = edit;
         }
 
-        Operation snapshot() { return new Operation(input.messageId(), reference, edit, status, reviewer, reason); }
+        Operation snapshot() {
+            return new Operation(input.messageId(), reference, edit, status, reviewer, reason, savedVersion);
+        }
 
         void commit() {
             var draft = input.draft();
             var selection = new Article.Selection(draft, edit.start(), edit.start() + edit.before().length(), edit.before());
-            status = draft.article().apply(draft.user(), selection, edit.after()) ? Status.SAVED : Status.STALE;
+            savedVersion = draft.article().apply(draft.user(), selection, edit.after());
+            status = savedVersion.isPresent() ? Status.SAVED : Status.STALE;
         }
     }
 
