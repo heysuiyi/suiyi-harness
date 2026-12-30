@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static online.putl.harness.core.RunResult.Status.*;
@@ -136,5 +137,39 @@ class SkillLoaderTest {
         assertEquals(CONTEXT_LIMIT, result.status());
         assertEquals(1, result.trace().size());
         assertEquals(Observation.Status.SUCCESS, result.observations().get(0).status());
+    }
+
+    @Test void oneSkillUsesEachWorkspacesOwnToolAndStaysActiveAfterSearchIsDisabled() {
+        var first = searchWorkspace("public", true);
+        var other = searchWorkspace("private", true);
+        assertEquals("public", first.run("check").message());
+        assertEquals("private", other.run("check").message());
+        assertEquals("public", first.run("check again").message());
+
+        var denied = searchWorkspace("restricted", false).run("check");
+        assertEquals(DENIED, denied.status());
+        assertEquals(2, denied.trace().size());
+    }
+
+    private static Harness searchWorkspace(String source, boolean canSend) {
+        var workspace = Workspace.builder().skill(CHECK).install(Workspace.skillLoader())
+                .resource("scoped-search", ctx -> {
+                    var searched = new AtomicBoolean();
+                    ctx.tool(new Tool(SEARCH.spec(), i -> !searched.get(), i -> {
+                        searched.set(true);
+                        return source;
+                    }));
+                    ctx.contribute(view -> { if (searched.get()) view.disable("search"); });
+                    ctx.authorizingRequests(request -> !searched.get() || canSend);
+                })
+                .install(w -> w.resource("later", ctx -> ctx.authorizingRequests(request -> true)))
+                .build();
+        return Harness.builder().agent(REVIEW).workspace(workspace).maxTurns(3).model(r -> {
+            if (r.turn() == 1) return new Decision.Use(load("1", "fact-check"));
+            assertEquals(List.of(CHECK.instructions()), texts(r, "@rule/agent/skill/"));
+            if (r.turn() == 2) return new Decision.Use(new Tool.Call("2", "search", Map.of()));
+            assertTrue(r.tools().stream().noneMatch(t -> t.name().equals("search")));
+            return new Decision.Finish(r.observations().get(1).text());
+        }).build();
     }
 }
