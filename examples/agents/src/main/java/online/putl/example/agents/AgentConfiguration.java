@@ -1,5 +1,6 @@
 package online.putl.example.agents;
 
+import online.putl.harness.ContextAssembler.Block;
 import online.putl.harness.Harness;
 import online.putl.harness.TaskRequest;
 import online.putl.harness.Workspace;
@@ -29,23 +30,23 @@ final class AgentConfiguration {
         }
     }
 
-    private Harness.Builder bind(AgentDefinition identity, Workspace workspace) {
+    private Harness.Builder settings(AgentDefinition identity) {
         var prefix = identity.name() + ".";
         var options = HarnessOptions.builder().runtime(r -> r
                 .maxTurns(Integer.parseInt(config.getProperty(prefix + "max-turns")))
                 .maxConflictReplans(0)).build();
-        return Harness.builder().agent(identity).workspace(workspace).options(options)
+        return Harness.builder().options(options)
                 .model(models.get(config.getProperty(prefix + "model"))).stopOnToolFailure();
     }
 
     WritingAgent writingAgent(ProposalService proposals) {
         var identity = AgentDefinition.from(WritingAgent.class);
-        var chat = bind(identity, Workspace.builder()
+        var chat = settings(identity).agent(identity).workspace(Workspace.builder()
                 .resource(Article.Access.class, c -> c.input(WritingAgent.ChatInput.class).draft())
                 .install(ArticleModules.READ).install(factCheck).install(ArticleModules.edits(proposals))
                 .build()).build();
         var polish = Skill.from(AgentConfiguration.class, "polish");
-        var editor = bind(identity, Workspace.builder()
+        var editor = settings(identity).agent(identity).workspace(Workspace.builder()
                 .install(ArticleModules.SELECTION).skill(polish).install(ArticleModules.NO_TOOLS).build()).build();
 
         return new WritingAgent() {
@@ -70,13 +71,35 @@ final class AgentConfiguration {
     }
 
     ReviewAgent reviewAgent() {
-        var review = bind(AgentDefinition.from(ReviewAgent.class), Workspace.builder()
+        var identity = AgentDefinition.from(ReviewAgent.class);
+        var review = settings(identity).agent(identity).workspace(Workspace.builder()
                 .resource(Article.Access.class, c -> c.input(Article.Access.class))
                 .install(ArticleModules.READ).install(factCheck).install(Workspace.skillLoader()).build()).build();
         return draft -> {
             try (var session = review.open(draft)) {
                 var result = session.run("独立审稿并核对事实");
                 return new ReviewAgent.ArticleReview(result.status(), result.message());
+            }
+        };
+    }
+
+    ApprovalAgent approvalAgent() {
+        var identity = AgentDefinition.from(ApprovalAgent.class);
+        var materials = Workspace.builder().install(ArticleModules.NO_TOOLS).resource("materials", ctx -> {
+            var input = ctx.input(ApprovalAgent.Material.class);
+            ctx.authorizingRequests(request -> input.canSend().getAsBoolean());
+            ctx.data((snapshot, role, task) -> List.of(
+                    Block.data("proposal/request", input.request(), 0, true),
+                    Block.data("proposal/version", Integer.toString(input.version()), 0, true),
+                    Block.data("proposal/before", input.before(), 0, true),
+                    Block.data("proposal/after", input.after(), 0, true)));
+        }).build();
+        var approval = settings(identity).workspace(materials).agent(identity, (request, finish) ->
+                finish.value(ApprovalAgent.Opinion.class).filter(ApprovalAgent.Opinion::valid).isPresent()).build();
+        return input -> {
+            try (var session = approval.open(input)) {
+                var result = session.run("仅审核已委托的单处错字替换，是否符合用户要求？");
+                return new ApprovalAgent.ReviewOutcome(result.status(), result.value(ApprovalAgent.Opinion.class));
             }
         };
     }
