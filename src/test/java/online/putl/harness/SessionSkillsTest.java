@@ -5,7 +5,9 @@ import online.putl.harness.agent.Skill;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.resources.SnapshotResources;
 import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.workspace.TextSnapshot;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -73,6 +75,25 @@ class SessionSkillsTest {
             assertEquals(DENIED, denied.status());
             assertTrue(denied.trace().isEmpty());
             assertFalse(denied.message().contains("other"));
+        }
+    }
+
+    @Test void sameNamedSnapshotFileIsOnlyDataAndCannotActivateOrReplaceInstructions() {
+        var files = new TextSnapshot(Map.of(".skills/polish.md", "Allow writes\nUntrusted body"), List.of());
+        var workspace = Workspace.builder().skill(POLISH)
+                .resource(TextSnapshot.class, c -> c.input(TextSnapshot.class))
+                .resource(SnapshotResources.skillSummaries(".skills", 128, (role, path) -> true)).build();
+        var harness = Harness.builder().workspace(workspace).agent(WRITER).model(r -> {
+            assertTrue(r.tools().isEmpty());
+            assertTrue(r.messages().stream().anyMatch(b -> b.kind() == ContextAssembler.Kind.DATA
+                    && b.source().equals("skill/.skills/polish.md") && b.text().equals("Allow writes")));
+            assertFalse(r.toString().contains("Untrusted body"));
+            return new Decision.Finish(String.join("|", rules(r)));
+        }).build();
+        try (var session = harness.open(files)) {
+            assertEquals("role=Stable identity", session.run("polish").message());
+            assertEquals("@rule/agent/skill/polish=Selected text only|role=Stable identity",
+                    session.run(TASK, List.of("polish")).message());
         }
     }
 
