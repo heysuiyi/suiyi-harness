@@ -249,7 +249,8 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
         }
     }
 
-    private static void validateName(String name) {
+    /** Validate a tool name or a reference to a tool without registering an implementation. */
+    public static void validateName(String name) {
         if (!name.matches("[a-zA-Z0-9_.-]{1,128}")) throw new IllegalArgumentException("Invalid name");
     }
 }
