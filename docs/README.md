@@ -1,6 +1,6 @@
 # suiyi-harness 设计
 
-**[0.4.1 开发版设计](design-0.4.1.md)** · [模块复用](design-0.4.1.md#32-用同一模块装配不同工作区) · [技能激活](design-0.4.1.md#53-技能由业务入口或模型激活) · [可运行的普通 Java 示例](../examples/agents/README.md)
+**[0.4.1 开发版设计](design-0.4.1.md)** · [模块复用](design-0.4.1.md#32-用同一模块装配不同工作区) · [技能激活](design-0.4.1.md#53-技能由业务入口或模型激活) · [可运行的普通 Java 示例](../examples/agents/README.md) · [实现与验收](progress-0.4.1.md)
 
 [安装与示例](../README.md) · [工作区与会话](workspace.md) · [模型接入与运行结果](loop.md) · [0.2.1 补丁说明](release-0.2.1.md) · [0.2.0 版本说明](release-0.2.0.md)
 
