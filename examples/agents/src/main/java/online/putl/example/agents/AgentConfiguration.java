@@ -7,6 +7,7 @@ import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.agent.Skill;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.config.HarnessOptions;
+import online.putl.harness.core.RunResult;
 import online.putl.harness.module.WorkspaceModule;
 
 import java.io.IOException;
@@ -42,11 +43,27 @@ final class AgentConfiguration {
         var chat = bind(identity, Workspace.builder()
                 .resource(Article.Access.class, c -> c.input(WritingAgent.ChatInput.class).draft())
                 .install(ArticleModules.READ).install(factCheck).build()).build();
-        return input -> {
-            try (var session = chat.open(input)) {
-                var task = new TaskRequest(input.task());
-                var result = input.requiresFactCheck() ? session.run(task, List.of(check.name())) : session.run(task);
-                return new WritingAgent.ChatTurn(result.status(), result.message());
+        var polish = Skill.from(AgentConfiguration.class, "polish");
+        var editor = bind(identity, Workspace.builder()
+                .install(ArticleModules.SELECTION).skill(polish).install(ArticleModules.NO_TOOLS).build()).build();
+
+        return new WritingAgent() {
+            @Override public ChatTurn chat(ChatInput input) {
+                try (var session = chat.open(input)) {
+                    var task = new TaskRequest(input.task());
+                    var result = input.requiresFactCheck() ? session.run(task, List.of(check.name())) : session.run(task);
+                    return new ChatTurn(result.status(), result.message());
+                }
+            }
+
+            @Override public EditPreview polish(Article.Selection selection) {
+                try (var session = editor.open(selection)) {
+                    var result = session.run(new TaskRequest("只返回选区替换文本"), List.of(polish.name()));
+                    if (result.status() != RunResult.Status.COMPLETED || result.message().isBlank()) {
+                        throw new IllegalStateException("No valid preview");
+                    }
+                    return new EditPreview(selection, result.message());
+                }
             }
         };
     }

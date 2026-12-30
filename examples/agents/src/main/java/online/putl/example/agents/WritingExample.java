@@ -15,6 +15,9 @@ public final class WritingExample {
     }
 
     static Decision write(ModelRequest request) {
+        if (request.messages().stream().anyMatch(b -> b.source().equals("draft/selection"))) {
+            return new Decision.Finish("小路上还留着水迹。");
+        }
         if (request.turn() == 1) return use("read_draft", Map.of());
         return new Decision.Finish("开头可以更简洁。");
     }
@@ -36,5 +39,10 @@ public final class WritingExample {
         var turn = writer.chat(new WritingAgent.ChatInput(article.open("author"), "开头哪里不通顺？", false));
         out.println("写作助手  " + turn.answer());
         out.println("独立审稿  " + config.reviewAgent().review(article.open("author")).report());
+        var selected = "小路上还留有不少水迹。";
+        var selection = article.select("author", 1, 6, 6 + selected.length(), selected);
+        var preview = writer.polish(selection);
+        out.println("编辑器预览  " + preview.replacement());
+        if (preview.apply("author")) out.println("应用选区  " + article.open("author").original().text());
     }
 }
