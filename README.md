@@ -6,6 +6,8 @@
 
 **[0.4.0 正式版](docs/release-0.4.0.md)** 支持复用配置和工作区模块，模型适配器可以读取每轮剩余额度。通过 Nexus 的 `maven-public` 获取 `online.putl:suiyi-harness:0.4.0`。
 
+**[0.4.1 开发版示例](examples/agents/README.md)** 演示同一写作身份如何处理对话和选区润色，以及写作与审稿如何共用技能、工具。仓库当前构建 `0.4.1-SNAPSHOT`，以下源码运行命令使用本地构建的 JAR。
+
 ## 能解决什么问题
 
 > 比较我勾选的三篇稿件，标出原文出处。改稿前先让我确认。
@@ -271,6 +273,7 @@ java -cp target/classes examples/Writing.java
 
 | 想验证的行为 | 从这里开始 |
 | --- | --- |
+| 绑定 Agent、共享技能与工具、按消息选择审批方式 | [写作、选区润色、独立审稿与代审示例](examples/agents/README.md) |
 | 复用配置、组合模块、检查工具授权 | [标题示例](#复用配置和模块) · [读稿、检索与提案测试](src/test/java/online/putl/harness/WritingModulesTest.java) |
 | 读取多个章节并逐项回到原文 | [交互式文档工作区](examples/workspace/README.md) |
 | 两个会话同时修改一篇文章，响应丢失后查询回执 | [并发写入](examples/workspace/README.md#两个会话同时提交) |
@@ -298,6 +301,7 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 
 ## 进一步阅读
 
+- [0.4.1 Agent 与模块复用设计](docs/design-0.4.1.md) · [按入口装配工作区](docs/design-0.4.1.md#32-用同一模块装配不同工作区)
 - [工作区与会话](docs/workspace.md) · [模型接入与运行结果](docs/loop.md)
 - [0.4.0 强类型配置与可组合模块](docs/design-0.4.0.md) · [迁移已有工作区](docs/design-0.4.0.md#83-迁移已有工作区) · [实现与验收](docs/progress-0.4.0.md)
 - [共享工作区设计](docs/design-0.3.0.md) · [多工具调度与乐观并发](docs/design-0.3.1.md) · [0.3.1 实现与验收](docs/progress-0.3.1.md)

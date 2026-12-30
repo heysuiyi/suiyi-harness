@@ -1,6 +1,6 @@
-# suiyi-harness 0.4.1 设计草案 · Agent 身份、模块复用与显式调用
+# suiyi-harness 0.4.1 设计 · Agent 身份、模块复用与显式调用
 
-**设计草案，待评审，尚未实现。** 基线为 [0.4.0 正式版](release-0.4.0.md)（[`f0ab2f3`](https://github.com/heysuiyi/suiyi-harness/commit/f0ab2f3d6f53bbd8fbd4e31cff252eda30db69ef)）。目标环境为 Java 17+，核心继续只依赖 `java.base`。下文标为「提议」的接口和示例用于评审，0.4.0 尚未提供这些入口。
+**0.4.1-SNAPSHOT 开发版。** 基线为 [0.4.0 正式版](release-0.4.0.md)（[`f0ab2f3`](https://github.com/heysuiyi/suiyi-harness/commit/f0ab2f3d6f53bbd8fbd4e31cff252eda30db69ef)）。目标环境为 Java 17+，核心继续只依赖 `java.base`。新增接口和[普通 Java 示例](../examples/agents/README.md)已实现。下文的界面、Spring 装配和 Chat Book 迁移为应用侧设计。
 
 **一段对话只绑定一个 Agent。** 在写作对话中，始终由写作助手回复。作者选中文章正文后，可以在编辑器中点击「润色」。审批和独立审稿各有自己的业务入口与执行上下文，不参与聊天。
 
@@ -51,7 +51,7 @@
 
 ### 1.2 开发者看到的调用
 
-以下为**提议的应用代码**。接口方法由业务命名，参数和返回值沿用业务类型。三个接口都可以作为普通 Java 依赖或 Spring Bean 注入。
+以下为**业务接口示意**。接口方法由业务命名，参数和返回值沿用业务类型。三个接口都可以作为普通 Java 依赖或 Spring Bean 注入。
 
 ```java
 @Agent
@@ -203,7 +203,7 @@ flowchart LR
 
 ### 3.1 最小公开接口
 
-下表为**提议新增的接口**。`Agent`、`AgentDefinition` 和 `Skill` 放在 `online.putl.harness.agent`。原有公开类型保留包名和签名。
+下表为**开发版新增的接口**。[Agent、AgentDefinition 和 Skill](../src/main/java/online/putl/harness/agent/) 位于 `online.putl.harness.agent`。原有公开类型保留包名和签名。
 
 | 入口 | 约定 |
 | --- | --- |
@@ -223,7 +223,7 @@ flowchart LR
 
 沿用 [0.4.0 模块装配](design-0.4.0.md#6-模块装配)。[WorkspaceModule](../src/main/java/online/putl/harness/module/WorkspaceModule.java) 仍只有 `void configure(Workspace.Builder workspace)`。`install`、`tool`、`resource` 和 `communication` 都已存在。**模块只需用新增的 `skill` 声明工作方法**，无需另设 Agent 模块、技能注册中心或按 Agent 反查模块的扫描器。
 
-先看共享的事实核查模块。以下为**提议的应用装配**。配置类 `AgentConfiguration` 只加载一份核查规范和一份润色规范。`searchTool` 是应用提供的 [Tool](../src/main/java/online/putl/harness/runtime/tool/Tool.java)，工具名为 `search`。本例只检索公共资料，工具无请求状态，可以并发复用。
+先看共享的事实核查模块。以下为**应用装配示意**。配置类 `AgentConfiguration` 只加载一份核查规范和一份润色规范。`searchTool` 是应用提供的 [Tool](../src/main/java/online/putl/harness/runtime/tool/Tool.java)，工具名为 `search`。本例只检索公共资料，工具无请求状态，可以并发复用。
 
 ```java
 private final Skill factCheck = Skill.from(AgentConfiguration.class, "fact-check");
@@ -404,7 +404,7 @@ var writer = Harness.builder()
         .build();
 ```
 
-提议的 `agent(definition)` 复用同一个 [HarnessRuntime.Plan](../src/main/java/online/putl/harness/HarnessRuntime.java)。上例的工具名是手写的固定集合。新入口在生成阶段时使用当前会话实际登记的工具名，因而能包含读稿模块打开会话时才创建的工具。省略自定义验收器时，计划等价于以下片段。
+`agent(definition)` 复用同一个 [HarnessRuntime.Plan](../src/main/java/online/putl/harness/HarnessRuntime.java)。上例的工具名是手写的固定集合。新入口在生成阶段时使用当前会话实际登记的工具名，因而能包含读稿模块打开会话时才创建的工具。省略自定义验收器时，计划等价于以下片段。
 
 ```java
 HarnessRuntime.Plan plan = (task, registeredTools) -> {
@@ -526,7 +526,7 @@ requires-tools: [search]
 
 初始选择全部校验通过才开始。未使用 Agent 定义却传入非空选择，按入口误用抛出 `IllegalStateException`。不存在、该入口未安装或缺少依赖的技能统一返回 `DENIED`，不尝试模型和工具，不泄露其他工作区的目录。按轮临时禁用某个工具不会删除已激活的规范。例如审稿已取得检索结果后可以关闭重复搜索，后续仍按核查规范引用证据。
 
-**提议的 `load_skill` 行为**
+**[`load_skill` 的会话实现](../src/main/java/online/putl/harness/SessionSkills.java)**
 
 1. `Workspace.skillLoader()` 通过普通模块登记会话初始化器，依赖框架为已声明技能的工作区绑定的会话私有状态。未安装任何技能却单独安装加载器时，打开会话在依赖检查阶段失败。初始化器用 `ctx.tool` 登记普通 `Tool.responding`，公开必填参数 `name`，执行模式 `SINGLE`。重名按原规则失败。原有同名工具不自动获得技能加载行为。
 2. 只展示本入口已安装且本会话依赖齐备的技能摘要。全部缺少依赖时不发目录，视图隐藏加载工具。模型选择时按同一份目录再次检查。不存在或越界时产生 `DENIED` 工具观察，参数名不合规时产生 `INVALID_ARGUMENTS`。不接受模型传入提示词、工作区 ID 或授权范围。
@@ -720,7 +720,7 @@ var result = harness.run("把这句话改成简短的提示");
 
 ## 9 验收标准
 
-以下为**待实现后执行的验收计划**。使用确定性 `ModelClient` 及 `StreamingModelClient`，按真实模型请求、激活记录、派发次数、待办数、写入数和回执断言。写作与代审的业务断言放在示例或应用集成测试中。
+以下为**验收标准**，包括核心、示例和消费端交互。使用确定性 `ModelClient` 及 `StreamingModelClient`，按真实模型请求、激活记录、派发次数、待办数、写入数和回执断言。写作与代审的业务断言放在示例或应用集成测试中。
 
 | 编号 | 场景 | 必须观察到的结果 |
 | --- | --- | --- |

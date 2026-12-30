@@ -11,7 +11,7 @@
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml package
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址。服务仅监听 `127.0.0.1`，默认分配空闲端口。在类名后加 `8080` 可以指定端口。按 `Ctrl+C` 停止服务。macOS 和 Linux 的 classpath 分隔符用 `:`。
@@ -53,7 +53,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0.jar" onli
 编译后在仓库根目录运行独立的内存写入示例。它不修改仓库文件或浏览器中的文档。
 
 ```powershell
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0.jar" online.putl.example.workspace.ConcurrentEdits
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.workspace.ConcurrentEdits
 ```
 
 [ConcurrentEdits](src/main/java/online/putl/example/workspace/ConcurrentEdits.java) 让两个会话在通过授权后同时提交标题和正文。两者共享文章版本，因此只有一个 `COMPLETED` 并收到 v2 回执，另一个是 `CONFLICT`。业务存储在提交的短临界区核对目标、规则版本和命令内容。更换无关背景不影响提交。重复确认使用同一份回执。示例只保障本进程内的一致性，生产接入需在持久化边界保证条件写入和幂等。
