@@ -209,5 +209,6 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 ## 进一步阅读
 
 - [工作区与会话](docs/workspace.md) · [模型接入与运行结果](docs/loop.md)
+- [0.4.0 顶层设计提案 · 强类型配置与可组合模块](docs/design-0.4.0.md)
 - [共享工作区设计](docs/design-0.3.0.md) · [多工具调度与乐观并发](docs/design-0.3.1.md) · [0.3.1 实现与验收](docs/progress-0.3.1.md)
 - [0.3.1 版本说明与升级指南](docs/release-0.3.1.md) · [0.2.1 补丁说明](docs/release-0.2.1.md)
