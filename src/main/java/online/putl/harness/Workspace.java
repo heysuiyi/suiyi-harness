@@ -34,6 +34,12 @@ public interface Workspace {
 
     static Builder builder() { return new Builder(); }
 
+    /** Opt in to model-selected skills. The loader and its catalog are local to each session. */
+    static WorkspaceModule skillLoader() {
+        return w -> w.resource("load_skill", ctx -> ctx.get(SessionSkills.class).installLoader(ctx),
+                SessionSkills.class);
+    }
+
     /** Reusable declaration. Allocate mutable resource state inside the initializer on each open. */
     record Resource(String name, Consumer<WorkspaceContext> initialize, List<Class<?>> requires) {
         public Resource {
