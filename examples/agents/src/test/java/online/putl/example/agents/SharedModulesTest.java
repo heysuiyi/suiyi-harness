@@ -23,6 +23,20 @@ class SharedModulesTest {
         return r.messages().stream().anyMatch(b -> b.source().equals("@rule/agent/skill/fact-check"));
     }
 
+    @Test void channelSelectionIsPerMessageAndCannotSelectAnotherAgentsModel() throws Exception {
+        var config = new AgentConfiguration(Map.of(
+                "primary", r -> new Decision.Finish(r.context().roleId() + "/normal"),
+                "concise", r -> new Decision.Finish(r.context().roleId() + "/brief"),
+                "approver", r -> fail()));
+        var proposals = new ProposalService();
+        var chat = new ChatService(config.writingAgent(proposals), proposals);
+        var draft = new Article("a", "alice", "text").open("alice");
+        assertEquals("writing/normal", chat.send(draft, "q", null).answer());
+        assertEquals("writing/brief", chat.send(draft, "q", null, "concise").answer());
+        assertThrows(IllegalArgumentException.class, () -> chat.send(draft, "q", null, "approver"));
+        assertEquals("writing/normal", chat.send(draft, "q", null).answer());
+    }
+
     @Test void sharedReadAndSearchUseSeparateDraftsAndDifferentActivationPolicies() throws Exception {
         var chat = new ArrayList<ModelRequest>();
         var review = new ArrayList<ModelRequest>();

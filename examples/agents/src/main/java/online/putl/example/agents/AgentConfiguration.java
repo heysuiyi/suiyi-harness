@@ -12,6 +12,7 @@ import online.putl.harness.core.RunResult;
 import online.putl.harness.module.WorkspaceModule;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -41,16 +42,28 @@ final class AgentConfiguration {
 
     WritingAgent writingAgent(ProposalService proposals) {
         var identity = AgentDefinition.from(WritingAgent.class);
-        var chat = settings(identity).agent(identity).workspace(Workspace.builder()
+        var workspace = Workspace.builder()
                 .resource(Article.Access.class, c -> c.input(WritingAgent.ChatInput.class).draft())
                 .install(ArticleModules.READ).install(factCheck).install(ArticleModules.edits(proposals))
-                .build()).build();
+                .build();
+        var primary = config.getProperty("writing.model");
+        var channels = new HashMap<String, Harness>();
+        channels.put(primary, settings(identity).agent(identity).workspace(workspace).build());
+        for (var name : config.getProperty("writing.alternatives", "").split(",")) {
+            var channel = name.strip();
+            if (!channel.isEmpty() && models.containsKey(channel)) {
+                channels.put(channel, settings(identity).agent(identity).workspace(workspace)
+                        .model(models.get(channel)).build());
+            }
+        }
         var polish = Skill.from(AgentConfiguration.class, "polish");
         var editor = settings(identity).agent(identity).workspace(Workspace.builder()
                 .install(ArticleModules.SELECTION).skill(polish).install(ArticleModules.NO_TOOLS).build()).build();
 
         return new WritingAgent() {
             @Override public ChatTurn chat(ChatInput input) {
+                var chat = channels.get(input.model() == null ? primary : input.model());
+                if (chat == null) throw new IllegalArgumentException("Unsupported writing model");
                 try (var session = chat.open(input)) {
                     var task = new TaskRequest(input.task());
                     var result = input.requiresFactCheck() ? session.run(task, List.of(check.name())) : session.run(task);

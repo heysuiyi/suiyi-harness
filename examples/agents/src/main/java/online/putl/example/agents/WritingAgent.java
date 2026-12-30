@@ -10,9 +10,14 @@ import java.util.UUID;
 interface WritingAgent {
     enum Mode { MANUAL, ASSISTED, READ_ONLY }
 
-    record ChatInput(Article.Access draft, String task, boolean requiresFactCheck, Mode mode, String messageId) {
+    record ChatInput(Article.Access draft, String task, boolean requiresFactCheck, Mode mode,
+                     String messageId, String model) {
+        public ChatInput {
+            if (mode == null) mode = Mode.MANUAL;
+        }
+
         ChatInput(Article.Access draft, String task, boolean requiresFactCheck, Mode mode) {
-            this(draft, task, requiresFactCheck, mode == null ? Mode.MANUAL : mode, UUID.randomUUID().toString());
+            this(draft, task, requiresFactCheck, mode, UUID.randomUUID().toString(), null);
         }
     }
     record ChatTurn(RunResult.Status status, String answer, Optional<String> pending) {
