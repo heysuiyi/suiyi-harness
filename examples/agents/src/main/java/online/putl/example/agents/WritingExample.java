@@ -6,6 +6,7 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 
 /** Deterministic model adapters make all examples runnable offline. */
@@ -36,9 +37,14 @@ public final class WritingExample {
 
     public static void main(String[] args) throws Exception {
         var out = new PrintWriter(System.out, true, StandardCharsets.UTF_8);
-        var config = new AgentConfiguration(Map.of("primary", WritingExample::write, "reviewer", WritingExample::review));
+        var config = new AgentConfiguration(Map.of("primary", WritingExample::write, "reviewer", WritingExample::review,
+                "approver", request -> new Decision.Finish("审核完成")
+                        .withValue(new ApprovalAgent.Opinion(ApprovalAgent.Verdict.PASS, "仅纠正错别字"))));
         var article = new Article("42", "author", "昨夜下了雨，小路上还留有不少水迹。");
-        var proposals = new ProposalService();
+        var delegated = new Article("44", "author", "以经放晴。");
+        var grant = new ProposalService.Delegation(delegated.open("author"),
+                new ProposalService.Edit(0, "以经", "已经"), Instant.now().plusSeconds(300));
+        var proposals = new ProposalService(config.approvalAgent(), grant);
         var writer = config.writingAgent(proposals);
         var chat = new ChatService(writer, proposals);
         var turn = chat.send(article.open("author"), "开头哪里不通顺？", WritingAgent.Mode.MANUAL);
@@ -56,5 +62,7 @@ public final class WritingExample {
                 proposals.confirm("author", manual.messageId(), manual.reference(), true).status());
         var readOnly = chat.send(draft.open("author"), "开头哪里不通顺？", WritingAgent.Mode.READ_ONLY);
         out.println("仅允许读取  " + readOnly.answer());
+        var assisted = chat.send(delegated.open("author"), "改错", WritingAgent.Mode.ASSISTED).operation().orElseThrow();
+        out.println("帮我批准  " + assisted.reviewer() + " → " + assisted.status() + "，" + assisted.reason());
     }
 }

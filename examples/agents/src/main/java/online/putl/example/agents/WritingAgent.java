@@ -8,7 +8,7 @@ import java.util.UUID;
 
 @Agent
 interface WritingAgent {
-    enum Mode { MANUAL, READ_ONLY }
+    enum Mode { MANUAL, ASSISTED, READ_ONLY }
 
     record ChatInput(Article.Access draft, String task, boolean requiresFactCheck, Mode mode, String messageId) {
         ChatInput(Article.Access draft, String task, boolean requiresFactCheck, Mode mode) {
