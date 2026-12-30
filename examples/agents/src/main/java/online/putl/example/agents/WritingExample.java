@@ -19,6 +19,9 @@ public final class WritingExample {
             return new Decision.Finish("小路上还留着水迹。");
         }
         if (request.turn() == 1) return use("read_draft", Map.of());
+        if (request.messages().stream().anyMatch(b -> b.source().equals("task") && b.text().contains("改错"))) {
+            return use("propose_edit", Map.of()).withInput(new ProposalService.Edit(0, "以经", "已经"));
+        }
         return new Decision.Finish("开头可以更简洁。");
     }
 
@@ -35,8 +38,10 @@ public final class WritingExample {
         var out = new PrintWriter(System.out, true, StandardCharsets.UTF_8);
         var config = new AgentConfiguration(Map.of("primary", WritingExample::write, "reviewer", WritingExample::review));
         var article = new Article("42", "author", "昨夜下了雨，小路上还留有不少水迹。");
-        var writer = config.writingAgent();
-        var turn = writer.chat(new WritingAgent.ChatInput(article.open("author"), "开头哪里不通顺？", false));
+        var proposals = new ProposalService();
+        var writer = config.writingAgent(proposals);
+        var chat = new ChatService(writer, proposals);
+        var turn = chat.send(article.open("author"), "开头哪里不通顺？", WritingAgent.Mode.MANUAL);
         out.println("写作助手  " + turn.answer());
         out.println("独立审稿  " + config.reviewAgent().review(article.open("author")).report());
         var selected = "小路上还留有不少水迹。";
@@ -44,5 +49,12 @@ public final class WritingExample {
         var preview = writer.polish(selection);
         out.println("编辑器预览  " + preview.replacement());
         if (preview.apply("author")) out.println("应用选区  " + article.open("author").original().text());
+
+        var draft = new Article("43", "author", "以经放晴。");
+        var manual = chat.send(draft.open("author"), "改错", WritingAgent.Mode.MANUAL).operation().orElseThrow();
+        out.println("由我批准  " + manual.status() + " → " +
+                proposals.confirm("author", manual.messageId(), manual.reference(), true).status());
+        var readOnly = chat.send(draft.open("author"), "开头哪里不通顺？", WritingAgent.Mode.READ_ONLY);
+        out.println("仅允许读取  " + readOnly.answer());
     }
 }

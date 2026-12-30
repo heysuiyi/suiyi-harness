@@ -22,7 +22,7 @@ class SelectionTest {
         return new AgentConfiguration(Map.of("primary", r -> {
             requests.add(r);
             return new Decision.Finish("替换");
-        })).writingAgent();
+        })).writingAgent(new ProposalService());
     }
 
     @Test void selectionDoesNotStartAChatAndOnlyTheOriginalRangeCanBeChanged() throws Exception {
@@ -37,7 +37,7 @@ class SelectionTest {
         assertTrue(edit.messages().stream().anyMatch(b -> b.source().equals("@rule/agent/skill/polish")));
         assertFalse(edit.toString().contains("私有信息"));
         assertEquals(1, article.open("alice").original().version());
-        writer.chat(new WritingAgent.ChatInput(article.open("alice"), "hello", false));
+        writer.chat(new WritingAgent.ChatInput(article.open("alice"), "hello", false, null));
         assertEquals(2, requests.size());
         assertEquals("writing", requests.get(1).context().roleId());
         assertFalse(requests.get(1).toString().contains("polish"));

@@ -32,10 +32,10 @@ class SharedModulesTest {
         var a = new Article("a", "alice", "first article");
         var b = new Article("b", "bob", "second article");
         assertThrows(SecurityException.class, () -> a.open("bob"));
-        var writer = config.writingAgent();
-        assertEquals(COMPLETED, writer.chat(new WritingAgent.ChatInput(a.open("alice"), "review", true)).status());
+        var writer = config.writingAgent(new ProposalService());
+        assertEquals(COMPLETED, writer.chat(new WritingAgent.ChatInput(a.open("alice"), "review", true, null)).status());
         assertEquals(COMPLETED, config.reviewAgent().review(b.open("bob")).status());
-        assertEquals(COMPLETED, writer.chat(new WritingAgent.ChatInput(a.open("alice"), "ask", false)).status());
+        assertEquals(COMPLETED, writer.chat(new WritingAgent.ChatInput(a.open("alice"), "ask", false, null)).status());
         assertEquals(4, chat.size());
         assertEquals(4, review.size());
         assertTrue(chat.stream().allMatch(r -> r.context().roleId().equals("writing")));
@@ -57,7 +57,7 @@ class SharedModulesTest {
             article.sharing = false;
             return WritingExample.use("read_draft", Map.of());
         };
-        var writer = new AgentConfiguration(Map.of("primary", model)).writingAgent();
-        assertEquals(DENIED, writer.chat(new WritingAgent.ChatInput(article.open("alice"), "ask", false)).status());
+        var writer = new AgentConfiguration(Map.of("primary", model)).writingAgent(new ProposalService());
+        assertEquals(DENIED, writer.chat(new WritingAgent.ChatInput(article.open("alice"), "ask", false, null)).status());
     }
 }

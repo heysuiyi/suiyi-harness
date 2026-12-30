@@ -38,11 +38,12 @@ final class AgentConfiguration {
                 .model(models.get(config.getProperty(prefix + "model"))).stopOnToolFailure();
     }
 
-    WritingAgent writingAgent() {
+    WritingAgent writingAgent(ProposalService proposals) {
         var identity = AgentDefinition.from(WritingAgent.class);
         var chat = bind(identity, Workspace.builder()
                 .resource(Article.Access.class, c -> c.input(WritingAgent.ChatInput.class).draft())
-                .install(ArticleModules.READ).install(factCheck).build()).build();
+                .install(ArticleModules.READ).install(factCheck).install(ArticleModules.edits(proposals))
+                .build()).build();
         var polish = Skill.from(AgentConfiguration.class, "polish");
         var editor = bind(identity, Workspace.builder()
                 .install(ArticleModules.SELECTION).skill(polish).install(ArticleModules.NO_TOOLS).build()).build();
@@ -52,7 +53,7 @@ final class AgentConfiguration {
                 try (var session = chat.open(input)) {
                     var task = new TaskRequest(input.task());
                     var result = input.requiresFactCheck() ? session.run(task, List.of(check.name())) : session.run(task);
-                    return new ChatTurn(result.status(), result.message());
+                    return ChatTurn.from(result);
                 }
             }
 
