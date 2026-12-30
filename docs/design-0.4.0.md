@@ -1,6 +1,6 @@
 # suiyi-harness 0.4.0 顶层设计 · 强类型配置与可组合模块
 
-**开发版 `0.4.0-SNAPSHOT`，尚未发布。** 基线为 [0.3.1 正式版](release-0.3.1.md)（[`f845bfe`](https://github.com/heysuiyi/suiyi-harness/commit/f845bfe4f3c9588154214378fb42ed6d34fb604b)）。目标环境为 Java 17+，核心继续只依赖 `java.base`。新增接口及逐项验证见[实现与验收](progress-0.4.0.md)。[附录](#附录-在-031-上验证组合)可以直接用 0.3.1 运行。
+**[0.4.0 正式版与升级指南](release-0.4.0.md)**。基线为 [0.3.1 正式版](release-0.3.1.md)（[`f845bfe`](https://github.com/heysuiyi/suiyi-harness/commit/f845bfe4f3c9588154214378fb42ed6d34fb604b)）。目标环境为 Java 17+，核心继续只依赖 `java.base`。新增接口及逐项验证见[实现与验收](progress-0.4.0.md)。[附录](#附录-在-031-上验证组合)可以直接用 0.3.1 运行。
 
 **一个读稿模块应当能同时用于只读助手和共创助手。** 应用通过装配决定启用哪些能力，通过配置决定每次运行能消耗多少资源。用户能操作的对象与允许外发的内容，仍须在每次访问时核验。
 

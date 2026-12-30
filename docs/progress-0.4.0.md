@@ -2,7 +2,7 @@
 
 [设计与验收标准](design-0.4.0.md#9-验收标准) · [配置](design-0.4.0.md#5-强类型配置) · [工作区迁移](design-0.4.0.md#83-迁移已有工作区) · [复核方法](#复核方法)
 
-当前源码版本为 `0.4.0-SNAPSHOT`。从 `0ccff23` 的 0.3.1 代码开始验证，保留原 JAR 和用它编译的消费端用于对照。本次只在隔离的本地 Maven 仓库中安装开发版。
+[0.4.0 正式版](release-0.4.0.md) 的 Maven 坐标为 `online.putl:suiyi-harness:0.4.0`。从 `0ccff23` 的 0.3.1 代码开始验证，保留原 JAR 和用它编译的消费端用于对照。
 
 ## 接入变化
 
@@ -50,10 +50,10 @@
 mvn install
 mvn -f examples/inspection/pom.xml verify
 mvn -f examples/workspace/pom.xml verify
-jdeps --print-module-deps target/suiyi-harness-0.4.0-SNAPSHOT.jar
+jdeps --print-module-deps target/suiyi-harness-0.4.0.jar
 ```
 
-- 基线 216 项，215 项通过。开发版新增 27 项，合计 243 项，242 项通过，0 失败，0 错误。两次均因 Windows 账户缺少创建符号链接的权限跳过 `ProjectEnvironmentTest.rejectsSymbolicLinksForBothDirectoriesAndRules`。
+- 基线 216 项，215 项通过。0.4.0 新增 27 项，合计 243 项，242 项通过，0 失败，0 错误。两次均因 Windows 账户缺少创建符号链接的权限跳过 `ProjectEnvironmentTest.rejectsSymbolicLinksForBothDirectoriesAndRules`。
 - 工作区示例 9 项全部通过，覆盖 6 份内置文档的章节摘录和回跳，以及对“模块装配”的检索。Inspection 工程没有单元测试，另按[独立示例命令](../README.md#构建和运行)运行三个入口。
 
 ## 兼容性复核

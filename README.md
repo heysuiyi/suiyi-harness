@@ -4,10 +4,7 @@
 
 [快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [0.4.0 代码示例](#复用配置和模块) · [接入自己的业务](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
 
-| 版本 | 适用场景 | 获取方式 |
-| --- | --- | --- |
-| [0.3.1 正式版](docs/release-0.3.1.md) | 接入已发布的工作区、批量工具和审批接口 | 从 Nexus 的 `maven-public` 引入 |
-| [0.4.0-SNAPSHOT 开发版](docs/progress-0.4.0.md) | 复用配置和工作区模块，向模型提供本轮剩余额度 | 在本仓库根目录执行 `mvn install`，安装到本地 Maven 仓库 |
+**[0.4.0 正式版](docs/release-0.4.0.md)** 支持复用配置和工作区模块，模型适配器可以读取每轮剩余额度。通过 Nexus 的 `maven-public` 获取 `online.putl:suiyi-harness:0.4.0`。
 
 ## 能解决什么问题
 
@@ -26,7 +23,7 @@
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml verify
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 以上命令适用于 Windows PowerShell。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。打开终端打印的本机地址，试试这两个操作。
@@ -44,15 +41,15 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0-SNAPSHOT.
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.3.1</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
-要试用下节的 **0.4.0 接口**，先在本仓库执行 `mvn install`，再将消费项目中的依赖版本改为 `0.4.0-SNAPSHOT`。已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。
+从 0.3.1 升级时，已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。使用过开发版的项目请将依赖版本改为 `0.4.0`。详见[升级指南](docs/release-0.4.0.md)。
 
 ## 复用配置和模块
 
-下面的 **0.4.0 开发版**示例可以独立运行。`selection` 从会话输入绑定当前文章，`reader` 声明自己需要这篇文章，再注册读取标题的工具。同一个 `Harness` 打开两个会话，分别请求一篇已发布的文章和一篇草稿。
+下面的示例可以独立运行。`selection` 从会话输入绑定当前文章，`reader` 声明自己需要这篇文章，再注册读取标题的工具。同一个 `Harness` 打开两个会话，分别请求一篇已发布的文章和一篇草稿。
 
 将以下内容以 UTF-8 保存为仓库根目录的 `TitleDemo.java`。
 
@@ -289,7 +286,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "../../target/suiyi-harness-0.4.0-SNAPSHOT.jar"
+$jar = "../../target/suiyi-harness-0.4.0.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
