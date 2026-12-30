@@ -1,6 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.agent.AgentDefinition;
+import online.putl.harness.agent.Skill;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.client.ModelRequest;
@@ -18,6 +19,7 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.tool.ToolRegistry;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +34,8 @@ import java.util.function.UnaryOperator;
 /** Reusable host configuration. No user, current directory or session state is bound here. */
 public final class Harness {
     private final Workspace workspace;
+    private final boolean agent;
+    private final List<Skill> skills;
     private final Map<String, Tool> tools;
     private final HarnessRuntime runtime;
     private final ResolvedHarnessOptions options;
@@ -39,6 +43,14 @@ public final class Harness {
     private Harness(Builder builder) {
         if (builder.model == null) throw new IllegalStateException("Missing model");
         workspace = builder.workspace;
+        agent = builder.agentPlan != null;
+        skills = List.copyOf(workspace.skills());
+        if (!skills.isEmpty() && !agent) throw new IllegalStateException("Workspace skills require an agent");
+        // A custom Workspace can supply definitions without using Workspace.Builder.
+        var names = new HashSet<String>();
+        for (var skill : skills) {
+            if (!names.add(skill.name())) throw new IllegalStateException("Duplicate skill: " + skill.name());
+        }
         var collected = new LinkedHashMap<>(builder.tools);
         workspace.tools().forEach(tool -> ToolRegistry.register(collected, tool));
         tools = Map.copyOf(collected);
@@ -69,8 +81,14 @@ public final class Harness {
         var context = new WorkspaceContext(List.of(inputs), tools, directory);
         try {
             workspace.prepare(context);
+            var state = agent ? new SessionSkills() : null;
+            if (!skills.isEmpty()) {
+                context.resource(SessionSkills.class, state);
+                context.contribute(state::contribute);
+            }
             context.initialize(options.context().maxContextUnits());
-            return new Session(context, runtime, release);
+            if (!skills.isEmpty()) state.resolve(skills, context.toolNames());
+            return new Session(context, runtime, release, state);
         } catch (RuntimeException | Error failure) {
             try {
                 context.close();
