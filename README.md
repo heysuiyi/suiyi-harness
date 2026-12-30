@@ -23,7 +23,7 @@
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml verify
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.0.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 以上命令适用于 Windows PowerShell。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。打开终端打印的本机地址，试试这两个操作。
@@ -286,7 +286,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "../../target/suiyi-harness-0.4.0.jar"
+$jar = "../../target/suiyi-harness-0.4.1-SNAPSHOT.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
