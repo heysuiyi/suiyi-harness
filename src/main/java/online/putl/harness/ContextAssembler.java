@@ -83,6 +83,8 @@ public final class ContextAssembler {
     }
 
     public static final class BudgetExceeded extends IllegalStateException {
+        @java.io.Serial private static final long serialVersionUID = 7060721392834265013L;
+
         public BudgetExceeded(String source) { super("Budget exceeded at " + source); }
     }
 
