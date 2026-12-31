@@ -2,24 +2,18 @@ package online.putl.harness;
 
 import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.agent.Skill;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.client.*;
 import online.putl.harness.resources.SnapshotResources;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -37,7 +31,7 @@ class SessionSkillsTest {
     @Test void dynamicToolDependenciesAreResolvedAfterInitializationAndNeverGrantTools() {
         var workspace = Workspace.builder().skill(CHECK).skill(POLISH).resource("search", ctx -> {
             if (ctx.input(Boolean.class)) {
-                ctx.tool(new Tool(new Tool.Spec("search", "Search", Map.of()), i -> true, i -> "ok"));
+                ctx.tool(new Tool(spec("search", "Search"), i -> true, i -> "ok"));
             }
         }).build();
         var requests = new ArrayList<ModelRequest>();
@@ -118,13 +112,13 @@ class SessionSkillsTest {
         var workspace = Workspace.builder().skill(POLISH)
                 .communication(ctx -> new Communication() {
                     @Override public boolean cancelled() { return cancelled.get(); }
-                }).tool(Tool.responding(new Tool.Spec("pause", "Pause", Map.of()), i -> true,
+                }).tool(Tool.responding(spec("pause", "Pause"), i -> true,
                         (i, p) -> Tool.Result.pause("pending"))).build();
         var harness = Harness.builder().agent(WRITER).workspace(workspace).model(r -> {
             var task = r.messages().stream().filter(b -> b.source().equals("task")).findFirst().orElseThrow().text();
             if (task.equals("normal")) assertEquals(List.of("role=Stable identity"), rules(r));
             else assertEquals(2, rules(r).size());
-            if (task.equals("pause")) return new Decision.Use(new Tool.Call("1", "pause", Map.of()));
+            if (task.equals("pause")) return useTool("1", "pause");
             if (task.equals("failure")) throw new IllegalStateException();
             return new Decision.Finish("ok");
         }).build();
@@ -147,14 +141,14 @@ class SessionSkillsTest {
         var started = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
         var workspace = Workspace.builder().skill(POLISH)
-                .tool(new Tool(new Tool.Spec("read", "Read", Map.of()), i -> true, i -> {
+                .tool(new Tool(spec("read", "Read"), i -> true, i -> {
                     started.countDown();
                     assertTrue(resume.await(10, TimeUnit.SECONDS));
                     return "text";
                 })).build();
         var harness = Harness.builder().agent(WRITER).workspace(workspace).maxTurns(2).model(r -> {
             boolean selected = rules(r).size() == 2;
-            if (selected && r.turn() == 1) return new Decision.Use(new Tool.Call("r", "read", Map.of()));
+            if (selected && r.turn() == 1) return useTool("r", "read");
             return new Decision.Finish(selected ? "selected" : "empty");
         }).build();
         try (var first = harness.open(); var other = harness.open()) {

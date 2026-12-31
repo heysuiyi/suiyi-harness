@@ -1,10 +1,6 @@
 package online.putl.harness.core;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
-import online.putl.harness.client.Decision;
+import online.putl.harness.*;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
@@ -12,13 +8,11 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,7 +21,7 @@ class RequestBudgetTest {
     private final Role role = new Role("processor", "inspect", Set.of("read"), Set.of("result"), Set.of("result"));
 
     private AgentLoop loop(int blocks, ModelClient client) {
-        var read = new Tool(new Tool.Spec("read", "read", Map.of()), i -> true, i -> "private output");
+        var read = new Tool(spec("read", "read"), i -> true, i -> "private output");
         return new LoopFixture(space, new ContextAssembler(blocks, b -> 1, List.of()))
                 .loop(role, Environment.empty(), new ToolRegistry(List.of(read)), client);
     }
@@ -37,7 +31,7 @@ class RequestBudgetTest {
         var events = new ArrayList<RunEvent>();
         var result = loop(20, request -> {
             assertEquals(1, request.turn());
-            return new Decision.Use(new Tool.Call("id", "read", Map.of()));
+            return useTool("id", "read");
         }).withRequestBudget(8, 3, request -> {
             estimates.incrementAndGet();
             // One unit for the envelope. Use the native projections exactly once.

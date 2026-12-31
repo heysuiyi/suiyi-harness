@@ -15,6 +15,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.ResourceFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -187,17 +188,17 @@ class ResourceCitationTest {
 
     @Test void directCompletionCanOnlyCiteWhatWasAlreadyVisible() {
         var selected = new AtomicReference<String>();
-        var tool = Tool.responding(new Tool.Spec("end", "finish", Map.of()), i -> true,
+        var tool = Tool.responding(spec("end", "finish"), i -> true,
                 (i, progress) -> Tool.Result.complete(new Decision.Finish("done").citing(selected.get())));
         var result = run(app("summary").tool(tool).model(r -> {
             if (r.turn() == 1) return read(r);
             selected.set(r.resources().sources().get("c1"));
-            return new Decision.Use(new Tool.Call("end", "end", Map.of()));
+            return useTool("end", "end");
         }));
         assertEquals(COMPLETED, result.status());
         assertEquals(List.of(new Citation(ref, "inspect")), result.citations());
         selected.set("unknown");
         assertEquals(REJECTED, run(app("summary").tool(tool)
-                .model(r -> new Decision.Use(new Tool.Call("end", "end", Map.of())))).status());
+                .model(r -> useTool("end", "end"))).status());
     }
 }

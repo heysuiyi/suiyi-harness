@@ -1,10 +1,6 @@
 package online.putl.harness.core;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.Harness;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.runtime.environment.Environment;
@@ -13,12 +9,11 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,12 +21,11 @@ class AgentLoopTest {
     final ArtifactStore space = new ArtifactStore(Map.of());
     final Role producer = new Role("producer", "role", Set.of("check"), Set.of("result"), Set.of("result"));
     final AtomicInteger calls = new AtomicInteger();
-    final ToolRegistry tools = new ToolRegistry(List.of(new Tool(
-            new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> {
+    final ToolRegistry tools = new ToolRegistry(List.of(new Tool(spec("check", "Inspect"), i -> true, i -> {
                 calls.incrementAndGet();
                 return "sensitive output";
             })));
-    final Decision.Use use = new Decision.Use(new Tool.Call("call", "check", Map.of()));
+    final Decision.Use use = useTool("call", "check");
 
     LoopFixture runtime(int budget) {
         return new LoopFixture(space, new ContextAssembler(budget, b -> 1, List.of()));
@@ -82,7 +76,7 @@ class AgentLoopTest {
 
     @Test void canRecoverFromToolDenialAndAskForInput() {
         var agent = loop(r -> {
-            if (r.turn() == 1) return new Decision.Use(new Tool.Call("bad", "hidden", Map.of()));
+            if (r.turn() == 1) return useTool("bad", "hidden");
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Ask("Which item?");
         });
@@ -127,7 +121,7 @@ class AgentLoopTest {
     }
 
     @Test void concurrentChangeDuringToolInvalidatesTheEntireRun() {
-        var editingTool = new Tool(new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> {
+        var editingTool = new Tool(spec("check", "Inspect"), i -> true, i -> {
             space.commit(space.snapshot().version(), producer, Map.of("result", "newer"));
             return "old evidence";
         });
@@ -167,7 +161,7 @@ class AgentLoopTest {
 
     @Test void aResourceGrantedMidDecisionCannotEnableAnUnlistedCall() {
         var available = new AtomicBoolean(false);
-        var tool = new Tool(new Tool.Spec("check", "Inspect", Map.of()), i -> true, i -> fail());
+        var tool = new Tool(spec("check", "Inspect"), i -> true, i -> fail());
         var agent = Harness.builder().tool(tool).workspace(c -> c.contribute(view -> {
             if (!available.get()) view.disable("check");
         })).model(r -> {

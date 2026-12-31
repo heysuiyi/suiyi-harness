@@ -5,11 +5,9 @@ import online.putl.harness.client.StreamingModelClient;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
+import static online.putl.harness.ToolFixture.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -17,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class HarnessRequestBudgetTest {
     @Test void countsHostEncodingAndRetainsTheEntireReadWhenTheNextInputCannotFit() {
         String excerpt = "章节 \"A\" 📖";
-        var read = new Tool(new Tool.Spec("read", "读取正文", Map.of()), i -> true, i -> excerpt);
+        var read = new Tool(spec("read", "读取正文"), i -> true, i -> excerpt);
         var estimates = new ArrayList<Integer>();
         var result = Harness.builder().tool(read).maxTurns(2)
                 .requestBudget(128, 48, request -> {
@@ -30,7 +28,7 @@ class HarnessRequestBudgetTest {
                 })
                 .model(request -> {
                     assertEquals(1, request.turn());
-                    return new Decision.Use(new Tool.Call("first", "read", Map.of()));
+                    return useTool("first", "read");
                 }).build().run("检查");
         assertEquals(2, estimates.size());
         assertTrue(estimates.get(0) <= 80 && estimates.get(1) > 80);

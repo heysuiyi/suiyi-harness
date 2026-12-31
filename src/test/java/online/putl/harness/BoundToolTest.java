@@ -6,11 +6,10 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static online.putl.harness.ToolFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BoundToolTest {
@@ -20,7 +19,7 @@ class BoundToolTest {
     private static final Map<String, String> PUBLIC = Map.of("mode", "preview");
 
     private static Decision.Use edit(String id) {
-        return new Decision.Use(new Tool.Call(id, EDIT.name(), PUBLIC));
+        return useTool(id, EDIT.name(), PUBLIC);
     }
 
     @Test void onlyPublicArgumentsAndTheSelectedSummaryReachTheNextRequest() {
@@ -51,9 +50,8 @@ class BoundToolTest {
         var deletion = new Edit("", null);
         var calls = List.<Decision>of(
                 edit("1"), edit("2").withInput("private-wrong-type"),
-                edit("3").withInput(new Edit(null, null)),
-                new Decision.Use(new Tool.Call("4", EDIT.name(), Map.of())).withInput(deletion),
-                new Decision.Use(new Tool.Call("5", "read", Map.of())).withInput(deletion),
+                edit("3").withInput(new Edit(null, null)), useTool("4", EDIT.name()).withInput(deletion),
+                useTool("5", "read").withInput(deletion),
                 edit("6").withInput(deletion));
         var bound = Tool.bound(EDIT, Edit.class, e -> e.replacement() != null, (i, e) -> {
             assertEquals("6", i.call().id());
@@ -62,7 +60,7 @@ class BoundToolTest {
             assertEquals(deletion, e);
             return Tool.Result.pause("ref");
         });
-        var plain = new Tool(new Tool.Spec("read", "Read", Map.of()), i -> fail(), i -> fail());
+        var plain = new Tool(spec("read", "Read"), i -> fail(), i -> fail());
         var result = Harness.builder().tool(bound).tool(plain).maxTurns(calls.size())
                 .model(r -> calls.get(r.turn() - 1)).build().run("edit");
         assertEquals(RunResult.Status.NEEDS_INPUT, result.status());

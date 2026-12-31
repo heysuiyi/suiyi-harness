@@ -1,12 +1,7 @@
 package online.putl.harness.core;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.*;
+import online.putl.harness.client.*;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
@@ -15,15 +10,13 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.core.StreamDelta.Source.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,13 +24,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class StreamingToolTest {
     private final List<StreamDelta> deltas = new ArrayList<>();
     private final List<RunEvent> events = new ArrayList<>();
-    private final Decision.Use use = new Decision.Use(new Tool.Call("id", "read", Map.of()));
+    private final Decision.Use use = useTool("id", "read");
 
     private AgentLoop agent(boolean allowed, Tool.StreamingHandler handler, ModelClient client) {
         var runtime = new LoopFixture(new ArtifactStore(Map.of()),
                 new ContextAssembler(12, b -> 1, List.of()));
         var role = new Role("reader", "inspect", Set.of("read"));
-        var tool = new Tool(new Tool.Spec("read", "check", Map.of()), i -> allowed, handler);
+        var tool = new Tool(spec("read", "check"), i -> allowed, handler);
         return runtime.loop(role, Environment.empty(),
                 new ToolRegistry(List.of(tool)), client);
     }

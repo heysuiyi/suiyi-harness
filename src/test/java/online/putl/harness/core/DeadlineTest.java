@@ -1,10 +1,6 @@
 package online.putl.harness.core;
 
-import online.putl.harness.Communication;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
@@ -16,6 +12,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.CANCELLED;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -52,12 +49,12 @@ class DeadlineTest {
     }
 
     @Test void activeToolsCanObserveExpiryAndReturnedResultsArePreserved() {
-        var tool = new Tool(new Tool.Spec("read", "inspect", Map.of()), i -> true, i -> {
+        var tool = new Tool(spec("read", "inspect"), i -> true, i -> {
             now.addAndGet(10);
             assertTrue(i.cancelled().getAsBoolean());
             return "late";
         });
-        var result = timed(deadline).tool(tool).model(r -> new Decision.Use(new Tool.Call("id", "read", Map.of())))
+        var result = timed(deadline).tool(tool).model(r -> useTool("id", "read"))
                 .build().run("read");
         assertEquals(CANCELLED, result.status());
         assertEquals("late", result.observations().get(0).text());
@@ -69,7 +66,7 @@ class DeadlineTest {
         var started = new CountDownLatch(1);
         var expired = new CountDownLatch(1);
         var exited = new CountDownLatch(1);
-        var tool = new Tool(new Tool.Spec("read", "inspect", Map.of()), i -> {
+        var tool = new Tool(spec("read", "inspect"), i -> {
             assertNotEquals("queued", i.call().id());
             return true;
         }, i -> {

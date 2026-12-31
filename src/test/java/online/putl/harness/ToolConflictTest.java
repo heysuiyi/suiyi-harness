@@ -1,7 +1,6 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.core.RunResult;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
@@ -12,12 +11,13 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.runtime.tool.ExecutionMode.SERIAL;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolConflictTest {
-    private static final Tool.Spec APPLY = new Tool.Spec("apply", "Apply", Map.of());
+    private static final Tool.Spec APPLY = spec("apply", "Apply");
     private static final ResourceRef FIRST = new ResourceRef("w", new ResourceId("docs", "a"),
             Optional.of("7"), Optional.empty());
     private static final TaskRequest TASK = new TaskRequest("apply", List.of(FIRST), WorkspaceFocus.EMPTY);
@@ -68,7 +68,7 @@ class ToolConflictTest {
                         call -> true, action))).build();
         return Harness.builder().workspace(ws).stopOnToolFailure().model(r -> {
             assertEquals(1, r.turn(), "stale input must not be sent again");
-            return new Decision.Use(new Tool.Call("c", "write", Map.of("ref", r.resources().targets().get(0).token())));
+            return useTool("c", "write", Map.of("ref", r.resources().targets().get(0).token()));
         });
     }
 

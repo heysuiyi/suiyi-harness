@@ -1,9 +1,6 @@
 package online.putl.harness.runtime.memory;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.core.RunResult;
@@ -14,10 +11,9 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
+import static online.putl.harness.ToolFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ObservationRendererTest {
@@ -48,7 +44,7 @@ class ObservationRendererTest {
         var assembler = new ContextAssembler(600, b -> b.text().length(), List.of());
         var profile = new Role("reader", "explain", Set.of("log"));
         String log = "🟢init" + "x".repeat(1000) + "fail🔴";
-        var tools = new ToolRegistry(List.of(new Tool(new Tool.Spec("log", "read", Map.of()),
+        var tools = new ToolRegistry(List.of(new Tool(spec("log", "read"),
                 i -> true, i -> log)));
         ModelClient client = request -> {
             if (request.turn() == 3) {
@@ -58,7 +54,7 @@ class ObservationRendererTest {
                 assertFalse(request.context().toString().contains("xxxxxxxx"));
                 return new Decision.Finish("found error");
             }
-            return new Decision.Use(new Tool.Call("log-" + request.turn(), "log", Map.of()));
+            return useTool("log-" + request.turn(), "log");
         };
         var full = new LoopFixture(space, assembler).loop(profile, Environment.empty(), tools, client);
         assertEquals(RunResult.Status.CONTEXT_LIMIT, full.run("inspect", 3).status());

@@ -5,14 +5,11 @@ import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,7 +27,7 @@ class HostResultTest {
         var first = new Usage("private-route-a", 3, 8192);
         var second = new Usage("private-route-a", 7, 8192);
         var last = new Usage("private-route-b", 5, 4096);
-        var read = new Tool(new Tool.Spec("read", "Read draft", Map.of()), i -> true, i -> "source");
+        var read = new Tool(spec("read", "Read draft"), i -> true, i -> "source");
         var team = Harness.builder().tool(read).maxTurns(3)
                 .workspace(w -> w.data(ContextAssembler.artifact("draft", 1, false)))
                 .runtime((task, tools) -> List.of(
@@ -44,7 +41,7 @@ class HostResultTest {
                         return new Decision.Finish("approved").withValue(review).withMetadata(last);
                     }
                     if (request.turn() == 1) {
-                        return new Decision.Use(new Tool.Call("1", "read", Map.of())).withMetadata(first);
+                        return useTool("1", "read").withMetadata(first);
                     }
                     var finish = new Decision.Finish("ready", Map.of("draft", "published")).withValue(draft);
                     assertFalse(finish.toString().contains("private-"));
@@ -123,13 +120,13 @@ class HostResultTest {
 
     @Test void concurrentRunsOfTheSameDefinitionNeverMixResultsOrUsage() throws Exception {
         var bothReading = new CyclicBarrier(2);
-        var read = new Tool(new Tool.Spec("read", "Read draft", Map.of()), i -> true, i -> {
+        var read = new Tool(spec("read", "Read draft"), i -> true, i -> {
             bothReading.await(5, TimeUnit.SECONDS);
             return "source";
         });
         var harness = Harness.builder().tool(read).model(request -> {
             String task = request.messages().get(0).text();
-            if (request.turn() == 1) return new Decision.Use(new Tool.Call("1", "read", Map.of()))
+            if (request.turn() == 1) return useTool("1", "read")
                     .withMetadata(new Usage(task, 1, 1024));
             assertEquals("source", request.observations().get(0).text());
             return new Decision.Finish("ready").withValue(new Draft(task)).withMetadata(new Usage(task, 2, 1024));

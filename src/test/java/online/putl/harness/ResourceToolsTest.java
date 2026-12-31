@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.*;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.ResourceFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.resource.ResourceAccess.Purpose.*;
@@ -158,13 +159,12 @@ class ResourceToolsTest {
         var workspace = Workspace.builder().provider("main", b -> provider).resource("ops", ctx -> {
             ctx.tool(ctx.resourceTools().on("main", INSPECT, c -> !c.invocation().call().id().equals("no"),
                     c -> c.observed(c.ref(), "allowed")), ExecutionMode.PARALLEL);
-            ctx.tool(Tool.bound(new Tool.Spec("bound", "Private", Map.of()), Long.class, n -> true,
+            ctx.tool(Tool.bound(spec("bound", "Private"), Long.class, n -> true,
                     (i, n) -> fail("invalid input reached authorization"), (i, n, out) -> fail()), ExecutionMode.PARALLEL);
         }).build();
         var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(4).maxConcurrency(2).model(r -> {
             if (r.turn() == 1) return new Decision.Batch(List.of(inspect("no", first(r)),
-                    new Decision.Use(new Tool.Call("unknown", "missing", Map.of())),
-                    new Decision.Use(new Tool.Call("bad", "bound", Map.of())).withInput("secret"),
+                    useTool("unknown", "missing"), useTool("bad", "bound").withInput("secret"),
                     inspect("ok", first(r))));
             assertFalse(r.toString().contains("secret"));
             assertEquals(List.of(Observation.Status.DENIED, Observation.Status.DENIED,
@@ -183,7 +183,7 @@ class ResourceToolsTest {
     }
 
     private static Decision.Use find(String id, String text, String cursor) {
-        return new Decision.Use(new Tool.Call(id, "find", Map.of("text", text, "cursor", cursor)));
+        return useTool(id, "find", Map.of("text", text, "cursor", cursor));
     }
 
     @Test void candidatesAndCursorRemainOpaqueWithDistinctAliasesAndActualReadEvent() {

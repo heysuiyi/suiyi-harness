@@ -1,28 +1,19 @@
 package online.putl.harness.core;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.*;
+import online.putl.harness.client.*;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,11 +24,11 @@ class StreamingModelTest {
     private final AtomicInteger calls = new AtomicInteger();
     private final List<RunEvent> events = new ArrayList<>();
     private final List<StreamDelta> deltas = new ArrayList<>();
-    private final Decision.Use use = new Decision.Use(new Tool.Call("id", "read", Map.of()));
+    private final Decision.Use use = useTool("id", "read");
     private final Decision.Finish finish = new Decision.Finish("accepted", Map.of("result", "verified"));
 
     private AgentLoop agent(ModelClient client) {
-        var read = new Tool(new Tool.Spec("read", "read input", Map.of()), i -> true, i -> {
+        var read = new Tool(spec("read", "read input"), i -> true, i -> {
             calls.incrementAndGet();
             return "value";
         });

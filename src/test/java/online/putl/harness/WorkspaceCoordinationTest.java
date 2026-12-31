@@ -7,13 +7,10 @@ import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.*;
+import java.util.concurrent.atomic.*;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,10 +30,10 @@ class WorkspaceCoordinationTest {
     }
 
     private static final String SOURCE = "order/OrderService.java";
-    private static final Tool.Spec READ = new Tool.Spec("read", "Read source", Map.of());
+    private static final Tool.Spec READ = spec("read", "Read source");
     private static final Tool.Spec EDIT = new Tool.Spec("edit", "Update source", Map.of("revision", "Read version"));
-    private static final Decision.Use USE_READ = new Decision.Use(new Tool.Call("1", "read", Map.of()));
-    private static final Decision.Use USE_EDIT = new Decision.Use(new Tool.Call("2", "edit", Map.of("revision", "v1")));
+    private static final Decision.Use USE_READ = useTool("1", "read");
+    private static final Decision.Use USE_EDIT = useTool("2", "edit", Map.of("revision", "v1"));
     private static final TextEvidence SPAN = new TextEvidence(SOURCE, "v1", "text", 0, 4, 0);
 
     private static Tool reader() {

@@ -8,13 +8,11 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -22,7 +20,7 @@ class SkillLoaderTest {
     private static final AgentDefinition REVIEW = new AgentDefinition("review", "Review the article");
     private static final Skill CHECK = Skill.from(SkillLoaderTest.class, "fact-check");
     private static final Skill STYLE = new Skill("style", "Style guide", "Keep the author's voice", Set.of());
-    private static final Tool SEARCH = new Tool(new Tool.Spec("search", "Search", Map.of()), i -> true, i -> "ok");
+    private static final Tool SEARCH = new Tool(spec("search", "Search"), i -> true, i -> "ok");
 
     private static Harness.Builder review(Skill skill) {
         return Harness.builder().agent(REVIEW).workspace(Workspace.builder()
@@ -87,11 +85,11 @@ class SkillLoaderTest {
         var empty = Workspace.builder().install(Workspace.skillLoader()).build();
         var invalid = Harness.builder().agent(REVIEW).workspace(empty).model(r -> fail()).build();
         assertThrows(IllegalStateException.class, invalid::open);
-        var sameName = new Tool(new Tool.Spec("load_skill", "Existing tool", Map.of()), i -> true, i -> "old");
+        var sameName = new Tool(spec("load_skill", "Existing tool"), i -> true, i -> "old");
         var duplicate = review(STYLE).tool(sameName).model(r -> fail()).build();
         assertThrows(IllegalStateException.class, duplicate::open);
         var legacy = Harness.builder().tool(sameName).model(r -> r.turn() == 1
-                ? new Decision.Use(new Tool.Call("old", "load_skill", Map.of()))
+                ? useTool("old", "load_skill")
                 : new Decision.Finish(r.observations().get(0).text())).build();
         assertEquals("old", legacy.run("check").message());
     }
@@ -101,7 +99,7 @@ class SkillLoaderTest {
             assertFalse(r.toString().contains(STYLE.instructions()));
             return switch (r.turn()) {
                 case 1 -> new Decision.Use(load("1", "../style"));
-                case 2 -> new Decision.Use(new Tool.Call("2", "load_skill", Map.of("path", "style")));
+                case 2 -> useTool("2", "load_skill", Map.of("path", "style"));
                 case 3 -> new Decision.Use(load("3", "other"));
                 default -> new Decision.Finish("ok");
             };
@@ -167,7 +165,7 @@ class SkillLoaderTest {
         return Harness.builder().agent(REVIEW).workspace(workspace).maxTurns(3).model(r -> {
             if (r.turn() == 1) return new Decision.Use(load("1", "fact-check"));
             assertEquals(List.of(CHECK.instructions()), texts(r, "@rule/agent/skill/"));
-            if (r.turn() == 2) return new Decision.Use(new Tool.Call("2", "search", Map.of()));
+            if (r.turn() == 2) return useTool("2", "search");
             assertTrue(r.tools().stream().noneMatch(t -> t.name().equals("search")));
             return new Decision.Finish(r.observations().get(1).text());
         }).build();

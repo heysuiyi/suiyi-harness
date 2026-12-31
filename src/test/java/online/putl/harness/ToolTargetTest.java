@@ -6,19 +6,18 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static online.putl.harness.ToolFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolTargetTest {
     private static final Tool.Spec EDIT = new Tool.Spec("edit", "Update the active item", Map.of("text", "New text"));
 
     private static Decision edit(String id) {
-        return new Decision.Use(new Tool.Call(id, "edit", Map.of("text", "draft")));
+        return useTool(id, "edit", Map.of("text", "draft"));
     }
 
     @Test void sameToolRemainsEnabledButAnApprovalForANeverAuthorizesB() {
@@ -90,7 +89,7 @@ class ToolTargetTest {
                 view.target("edit", "document");
                 view.target("export", other.get());
             });
-            c.tool(new Tool(new Tool.Spec("export", "Export", Map.of()), i -> true, i -> fail()));
+            c.tool(new Tool(spec("export", "Export"), i -> true, i -> fail()));
             c.tool(new Tool(EDIT, i -> { other.set("v2"); return true; }, i -> {
                 assertEquals("document", i.target().orElseThrow());
                 attempts.incrementAndGet();

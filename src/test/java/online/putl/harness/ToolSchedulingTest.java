@@ -12,13 +12,14 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.runtime.tool.ExecutionMode.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(12)
 class ToolSchedulingTest {
-    private final Tool.Spec spec = new Tool.Spec("read", "Read", Map.of());
+    private final Tool.Spec spec = spec("read", "Read");
     private final Thread owner = Thread.currentThread();
 
     private static Tool.Call read(int index) { return new Tool.Call("" + index, "read", Map.of()); }
@@ -51,7 +52,7 @@ class ToolSchedulingTest {
             }
             return i.call().id();
         });
-        var barrier = new Tool(new Tool.Spec("barrier", "Wait", Map.of()), i -> true, i -> {
+        var barrier = new Tool(spec("barrier", "Wait"), i -> true, i -> {
             assertSame(owner, Thread.currentThread());
             assertEquals(0, active.get());
             assertEquals(3, finished.get());
@@ -72,7 +73,7 @@ class ToolSchedulingTest {
 
     @Test void isolatedParallelCallsStayOnTheOwnerAcrossBarriers() {
         var read = new Tool(spec, i -> true, i -> Thread.currentThread() == owner ? "owner" : "worker");
-        var wait = new Tool(new Tool.Spec("wait", "Wait", Map.of()), i -> true, i -> "wait");
+        var wait = new Tool(spec("wait", "Wait"), i -> true, i -> "wait");
         var result = Harness.builder().tool(read, PARALLEL).tool(wait, SERIAL).maxCallsPerTurn(3).maxConcurrency(3)
                 .model(r -> r.turn() == 1 ? Decision.batch(read(0), new Tool.Call("1", "wait", Map.of()), read(2))
                         : new Decision.Finish("done")).build().run("read");

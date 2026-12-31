@@ -8,23 +8,19 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HarnessTest {
-    private static final Tool.Spec READ = new Tool.Spec("read", "Read the current item", Map.of());
+    private static final Tool.Spec READ = spec("read", "Read the current item");
     private static final Tool TOOL = new Tool(READ, i -> true, i -> "article");
-    private static final Decision.Use USE = new Decision.Use(new Tool.Call("1", "read", Map.of()));
+    private static final Decision.Use USE = useTool("1", "read");
     private static final ModelClient READER = request -> {
         if (request.turn() == 1) {
             assertEquals(List.of(READ), request.tools());

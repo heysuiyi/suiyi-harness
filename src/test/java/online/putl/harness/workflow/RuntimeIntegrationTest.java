@@ -1,9 +1,6 @@
 package online.putl.harness.workflow;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.environment.Environment;
@@ -12,11 +9,10 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.ContextAssembler.artifact;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -81,7 +77,7 @@ class RuntimeIntegrationTest {
         Environment environment = () -> new Environment.Snapshot("scope",
                 Map.of("state", ran.get() ? "checked" : "pending"), List.of());
         var profile = new Role("reader", "Return observation", Set.of("check"));
-        var check = new Tool(new Tool.Spec("check", "Check resource", Map.of()),
+        var check = new Tool(spec("check", "Check resource"),
                 input -> true, input -> {
                     assertTrue(ran.compareAndSet(false, true), "The check must run only once");
                     return "observed value";
@@ -91,7 +87,7 @@ class RuntimeIntegrationTest {
             if (req.turn() == 1) {
                 assertTrue(contains(req.context(), "pending"));
                 assertTrue(req.observations().isEmpty());
-                return new Decision.Use(new Tool.Call("check-1", "check", Map.of()));
+                return useTool("check-1", "check");
             }
             assertEquals(2, req.turn());
             assertTrue(contains(req.context(), "checked"));

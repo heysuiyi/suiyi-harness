@@ -12,12 +12,11 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,7 +48,7 @@ class SnapshotResourcesTest {
     }
 
     private static Decision read(int turn, String path) {
-        return new Decision.Use(new Tool.Call("read-" + turn, "read", Map.of("path", path, "version", "", "start", "0")));
+        return useTool("read-" + turn, "read", Map.of("path", path, "version", "", "start", "0"));
     }
 
     private static List<String> materials(ModelRequest request) {
@@ -112,9 +111,9 @@ class SnapshotResourcesTest {
                 new TextEvidence(ORDER, version, "summary", 0, 1, 0))) {
             Tool.Reader other = i -> new Observation.Output("x", List.of(span));
             var harness = Harness.builder().workspace(workspace())
-                    .tool(new Tool(new Tool.Spec("other", "unrelated", Map.of()), i -> true, other)).model(r -> {
+                    .tool(new Tool(spec("other", "unrelated"), i -> true, other)).model(r -> {
                         assertEquals(List.of("root", "common summary"), materials(r));
-                        if (r.turn() == 1) return new Decision.Use(new Tool.Call("x", "other", Map.of()));
+                        if (r.turn() == 1) return useTool("x", "other");
                         return new Decision.Finish("ok");
                     }).build();
             try (var session = harness.open(FILES)) {

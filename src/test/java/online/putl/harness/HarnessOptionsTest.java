@@ -1,30 +1,24 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.config.HarnessOptions;
-import online.putl.harness.config.ResolvedHarnessOptions;
-import online.putl.harness.config.ToolFailurePolicy;
+import online.putl.harness.config.*;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.config.ToolFailurePolicy.*;
 import static online.putl.harness.config.TraceLevel.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HarnessOptionsTest {
-    private static final Tool.Spec READ = new Tool.Spec("read", "Read", Map.of());
-    private static final Decision.Use USE = new Decision.Use(new Tool.Call("id", "read", Map.of()));
+    private static final Tool.Spec READ = spec("read", "Read");
+    private static final Decision.Use USE = useTool("id", "read");
 
     @Test void emptyOptionsPreserveTheLegacyDefaultsAndMinimalInput() {
         var empty = HarnessOptions.builder().build();

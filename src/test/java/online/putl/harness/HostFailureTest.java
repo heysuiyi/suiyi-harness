@@ -10,16 +10,16 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CancellationException;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Failure.Source.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HostFailureTest {
-    private static final Tool.Spec EDIT = new Tool.Spec("edit", "Edit", Map.of());
-    private static final Decision.Use USE = new Decision.Use(new Tool.Call("1", EDIT.name(), Map.of()));
+    private static final Tool.Spec EDIT = spec("edit", "Edit");
+    private static final Decision.Use USE = useTool("1", EDIT.name());
 
     @Test void preservesDispatchFailureOnlyForTheHost() {
         var error = new IllegalStateException("queue-timeout-123");

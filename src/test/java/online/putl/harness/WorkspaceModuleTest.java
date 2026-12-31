@@ -11,19 +11,17 @@ import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkspaceModuleTest {
-    private static final Tool.Spec READ = new Tool.Spec("read", "Read", Map.of());
+    private static final Tool.Spec READ = spec("read", "Read");
     private static final Tool.Call CALL = new Tool.Call("a", "read", Map.of());
     private static final Tool TOOL = new Tool(READ, i -> true, i -> "value");
     private static final WorkspaceModule BINDING = w -> w.resource(String.class, c -> c.input(String.class));
@@ -232,7 +230,7 @@ class WorkspaceModuleTest {
             log.add("read");
             return new Observation.Output("a", List.of(new TextEvidence("doc", "v1", "text", 0, 1, 0)));
         });
-        var second = new Tool(new Tool.Spec("other", "Other", Map.of()), i -> true, i -> {
+        var second = new Tool(spec("other", "Other"), i -> true, i -> {
             log.add("other");
             return "other";
         });

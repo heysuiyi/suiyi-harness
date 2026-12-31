@@ -1,8 +1,6 @@
 package online.putl.harness;
 
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.client.*;
 import online.putl.harness.core.CompletionChecks;
 import online.putl.harness.core.StreamDelta;
 import online.putl.harness.runtime.observation.Observation;
@@ -10,13 +8,11 @@ import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,7 +32,7 @@ class HarnessRuntimeTest {
                 stream.accept("reading");
                 return new Observation.Output("private", List.of(new TextEvidence("article", "v1", "text", 0, 7, 0)));
             };
-            c.tool(new Tool(new Tool.Spec("read", "Read article", Map.of()), i -> true, handler));
+            c.tool(new Tool(spec("read", "Read article"), i -> true, handler));
             c.data(ContextAssembler.artifact("draft", 1, false));
             c.contribute(view -> view.fact("read", String.valueOf(
                     c.reads(view.role()).covers("article", "v1", "text", 0, 7))));
@@ -51,7 +47,7 @@ class HarnessRuntimeTest {
                 assertFalse(r.context().blocks().toString().contains("private"));
                 return new Decision.Finish("approved");
             }
-            if (r.turn() == 1) return new Decision.Use(new Tool.Call("1", "read", Map.of()));
+            if (r.turn() == 1) return useTool("1", "read");
             assertTrue(r.messages().stream().anyMatch(b -> b.source().equals("@fact/read") && b.text().equals("true")));
             if (actor.equals("assistant")) return new Decision.Finish("solo");
             return new Decision.Finish("done", Map.of("draft", "shared"));
@@ -106,15 +102,15 @@ class HarnessRuntimeTest {
     @Test void equalIdsWithDifferentToolGrantsCannotShareReadProof() {
         var reader = new Role("assistant", "help", Set.of("read"));
         var editor = new Role("assistant", "help", Set.of("edit"));
-        var read = new Tool(new Tool.Spec("read", "read", Map.of()), i -> true,
+        var read = new Tool(spec("read", "read"), i -> true,
                 (Tool.Reader) i -> new Observation.Output("text", List.of(new TextEvidence("doc", "1", "text", 0, 4, 0))));
-        var edit = new Tool(new Tool.Spec("edit", "edit", Map.of()), i -> true, i -> fail("Unverified edit"));
+        var edit = new Tool(spec("edit", "edit"), i -> true, i -> fail("Unverified edit"));
         var team = Harness.builder().tool(read).tool(edit).runtime(HarnessRuntime.sequence(reader, editor))
                 .workspace(c -> c.guard(i -> i.call().name().equals("read")
                         || c.reads(i.role()).covers("doc", "1", "text", 0, 4)))
                 .model(r -> {
                     var name = r.tools().get(0).name();
-                    if (r.turn() == 1) return new Decision.Use(new Tool.Call("call", name, Map.of()));
+                    if (r.turn() == 1) return useTool("call", name);
                     return new Decision.Finish(r.observations().get(0).status().name());
                 }).build();
         assertEquals("DENIED", team.run("edit").message());

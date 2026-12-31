@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.ResourceFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.resource.ResourceAccess.Purpose.*;
@@ -98,10 +99,10 @@ class TaskTargetsTest {
                 if (sent.get()) return Optional.empty();
             }
             return Optional.of(new Resource(canonical, new ResourceDescriptor("kind", "A", "")));
-        }).tool(new Tool(new Tool.Spec("next", "continue", Map.of()), invocation -> true, invocation -> "ok"))
+        }).tool(new Tool(spec("next", "continue"), invocation -> true, invocation -> "ok"))
                 .model(r -> {
                     assertFalse(sent.getAndSet(true));
-                    return new Decision.Use(new Tool.Call("c", "next", Map.of()));
+                    return useTool("c", "next");
                 }).build();
         assertEquals(DENIED, runInWorkspace(configured, task).status());
         assertTrue(sent.get());

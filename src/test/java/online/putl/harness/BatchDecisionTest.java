@@ -8,12 +8,10 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.runtime.tool.ExecutionMode.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,9 +33,9 @@ class BatchDecisionTest {
     }
 
     @Test void preservesOrderedCallsPrivateInputsAndOneUsage() {
-        var bound = Tool.bound(new Tool.Spec("private", "Echo size", Map.of()), String.class, x -> true,
+        var bound = Tool.bound(spec("private", "Echo size"), String.class, x -> true,
                 (i, s) -> true, (i, s, out) -> Tool.Result.next(new Observation.Output("" + s.length())));
-        var one = new Decision.Use(new Tool.Call("p", "private", Map.of())).withInput("secret");
+        var one = useTool("p", "private").withInput("secret");
         var two = new Decision.Use(call(1, "b"));
         var calls = new ArrayList<>(List.of(one, two));
         var batch = new Decision.Batch(calls).withMetadata(42);
@@ -60,7 +58,7 @@ class BatchDecisionTest {
     }
 
     @Test void rejectsBeforeAuthorizationOrExecution() {
-        var sole = new Tool(new Tool.Spec("only", "Only", Map.of()), i -> fail(), i -> fail());
+        var sole = new Tool(spec("only", "Only"), i -> fail(), i -> fail());
         var builder = Harness.builder().tool(read, PARALLEL).tool(sole);
         assertEquals(TOOL_LIMIT, builder.model(r -> batch(1)).build().run("test").status());
         builder.maxCallsPerTurn(2);
@@ -80,7 +78,7 @@ class BatchDecisionTest {
     }
 
     @Test void distinguishesHiddenToolsFromStructuralFailuresWithoutCallingThem() {
-        var hidden = new Tool(new Tool.Spec("hidden", "secret", Map.of()), i -> fail(), i -> fail());
+        var hidden = new Tool(spec("hidden", "secret"), i -> fail(), i -> fail());
         var onlyRead = new Role("reader", "", Set.of("read"));
         var harness = Harness.builder().tool(read, SERIAL).tool(hidden)
                 .runtime(HarnessRuntime.sequence(onlyRead)).maxCallsPerTurn(4)
@@ -128,7 +126,7 @@ class BatchDecisionTest {
     }
 
     @Test void changingOnePrivateInputRestartsTheBatchRepetitionCount() {
-        var bound = Tool.bound(new Tool.Spec("private", "Read", Map.of()), String.class, x -> true,
+        var bound = Tool.bound(spec("private", "Read"), String.class, x -> true,
                 (i, s) -> true, (i, s, out) -> {
                     entered.incrementAndGet();
                     assertEquals(i.call().id().startsWith("a") ? "secret1" :
@@ -139,8 +137,8 @@ class BatchDecisionTest {
                 .stopOnRepetition(2, Set.of("private")).model(r -> {
                     int t = r.turn();
                     assertFalse(r.toString().contains("secret"));
-                    var a = new Decision.Use(new Tool.Call("a" + t, "private", Map.of())).withInput("secret1");
-                    var b = new Decision.Use(new Tool.Call("b" + t, "private", Map.of()))
+                    var a = useTool("a" + t, "private").withInput("secret1");
+                    var b = useTool("b" + t, "private")
                             .withInput(t <= 2 ? "secret2" : "secret3");
                     return new Decision.Batch(List.of(a, b)).withMetadata(t);
                 }).build();

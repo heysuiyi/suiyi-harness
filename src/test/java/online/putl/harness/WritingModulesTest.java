@@ -1,8 +1,6 @@
 package online.putl.harness;
 
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.*;
 import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.config.ToolFailurePolicy;
 import online.putl.harness.core.StreamDelta;
@@ -11,14 +9,11 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -73,7 +68,7 @@ class WritingModulesTest {
         var message = c.get(Message.class);
         if (message.target.isEmpty()) return;
         var target = message.target.get();
-        var spec = new Tool.Spec("read_title", "Read title", Map.of());
+        var spec = spec("read_title", "Read title");
         c.contribute(v -> {
             if (message.read || message.searched || !message.canRead(target)) v.disable(spec.name());
             else v.target(spec.name(), target);
@@ -101,7 +96,7 @@ class WritingModulesTest {
                 v.target("propose", target);
             } else v.disable("propose");
         });
-        c.tool(Tool.responding(new Tool.Spec("propose", "Request approval", Map.of()),
+        c.tool(Tool.responding(spec("propose", "Request approval"),
                 i -> i.target().filter(target::equals).isPresent() && message.writable && message.canRead(target),
                 (i, progress) -> {
                     message.pending = "pending/" + target;
@@ -112,7 +107,7 @@ class WritingModulesTest {
     private static final WorkspaceModule SEARCH = w -> w.resource("search", c -> {
         var message = c.get(Message.class);
         c.contribute(v -> { if (message.read || message.searched) v.disable("search"); });
-        c.tool(new Tool(new Tool.Spec("search", "Search", Map.of()), i -> !message.searched && !message.read, i -> {
+        c.tool(new Tool(spec("search", "Search"), i -> !message.searched && !message.read, i -> {
             message.searched = true;
             return "results";
         }));
@@ -125,7 +120,7 @@ class WritingModulesTest {
                 .runtime(HarnessRuntime.sequence(WRITER)).build();
     }
 
-    private static Decision.Use use(String name) { return new Decision.Use(new Tool.Call(name, name, Map.of())); }
+    private static Decision.Use use(String name) { return useTool(name, name); }
 
     private static Set<String> visible(ModelRequest r) {
         return r.tools().stream().map(Tool.Spec::name).collect(Collectors.toSet());

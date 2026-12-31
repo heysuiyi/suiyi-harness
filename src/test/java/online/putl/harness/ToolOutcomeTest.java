@@ -7,26 +7,24 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolOutcomeTest {
-    private static final Tool.Spec READ = new Tool.Spec("read", "Read draft", Map.of());
-    private static final Tool.Spec PROPOSE = new Tool.Spec("propose", "Request approval", Map.of());
-    private static final Tool.Spec PREVIEW = new Tool.Spec("preview", "Prepare replacement", Map.of());
+    private static final Tool.Spec READ = spec("read", "Read draft");
+    private static final Tool.Spec PROPOSE = spec("propose", "Request approval");
+    private static final Tool.Spec PREVIEW = spec("preview", "Prepare replacement");
     private static final String REFERENCE = "private-approval-8342";
     private static final Role AUTHOR = new Role("author", "", Set.of(PREVIEW.name()), Set.of("draft"), Set.of("draft"));
     private static final Role EDITOR = new Role("editor", "", Set.of(), Set.of("draft"), Set.of());
 
     private static Decision.Use use(Tool.Spec spec) {
-        return new Decision.Use(new Tool.Call(spec.name(), spec.name(), Map.of()));
+        return useTool(spec.name(), spec.name());
     }
 
     private static void assertPrivateReference(RunResult result) {
