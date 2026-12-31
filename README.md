@@ -1,12 +1,13 @@
 # suiyi-harness
 
-**让 Agent 调用你已有的 Java 业务服务。** 应用提供模型、数据和授权规则，suiyi-harness 负责组装每轮请求、调度工具和核验结果。核心运行时只依赖 `java.base`，支持 Java 17 及以上版本。
+**让 Agent 调用你已有的 Java 业务服务。** 业务代码决定何时调用哪个助手，配置层为各个入口选择模型、技能和工具。suiyi-harness 负责组装每轮请求、调度工具和核验结果。核心运行时只依赖 `java.base`，支持 Java 17 及以上版本。
 
-[快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [0.4.0 代码示例](#复用配置和模块) · [接入自己的业务](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
+[快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
 
-**[0.4.0 正式版](docs/release-0.4.0.md)** 支持复用配置和工作区模块，模型适配器可以读取每轮剩余额度。通过 Nexus 的 `maven-public` 获取 `online.putl:suiyi-harness:0.4.0`。
-
-**[0.4.1 开发版示例](examples/agents/README.md)** 演示同一写作身份如何处理对话和选区润色，以及写作与审稿如何共用技能、工具。仓库当前构建 `0.4.1-SNAPSHOT`，以下源码运行命令使用本地构建的 JAR。
+| 版本 | 如何获取 | 适用场景 |
+| --- | --- | --- |
+| [0.4.1-SNAPSHOT 开发版](docs/progress-0.4.1.md) | 在当前源码根目录执行 `mvn install` | 使用 `@Agent`、`AGENT.md`、`SKILL.md` 和按任务激活的共享技能 |
+| [0.4.0 正式版](docs/release-0.4.0.md) | 通过 Nexus 的 `maven-public` 获取 | 使用 `HarnessOptions`、`WorkspaceModule` 和每轮额度快照 |
 
 ## 能解决什么问题
 
@@ -18,9 +19,29 @@
 
 ## 快速开始
 
+安装 JDK 17+ 和 Maven。以下命令在仓库根目录用 Windows PowerShell 执行。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。两个示例均在本地模拟模型决策，无需 API 密钥。
+
+### 运行写作与审稿示例
+
+```powershell
+mvn install
+mvn -f examples/agents/pom.xml verify
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.agents.WritingExample
+```
+
+控制台先输出写作建议、独立审稿报告和选区预览，随后演示三种审批方式。示例中的两次保存分别针对两篇稿件。
+
+```text
+由我批准  待确认 → 已保存 v2
+仅允许读取  开头可以更简洁。
+帮我批准  已代审 → 已保存 v2，仅纠正错别字
+```
+
+从 [WritingExample.java](examples/agents/src/main/java/online/putl/example/agents/WritingExample.java) 查看完整调用过程。示例使用内存提案记录，权限、委托和版本由应用校验。详见[运行说明与测试](examples/agents/README.md)。
+
 ### 运行文档工作区
 
-安装 JDK 17+ 和 Maven，在仓库根目录运行以下命令。示例使用本地规则模拟模型决策，无需 API 密钥。
+要在浏览器里体验多选、检索和来源回跳，运行以下命令。如果刚运行过上面的 `mvn install`，可以跳过第一行。
 
 ```powershell
 mvn install
@@ -28,7 +49,7 @@ mvn -f examples/workspace/pom.xml verify
 java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
-以上命令适用于 Windows PowerShell。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。打开终端打印的本机地址，试试这两个操作。
+打开终端打印的本机地址，试试这两个操作。
 
 1. 输入「查找 模块装配」。三轮内依次检索、读取、回答。点击来源可打开 0.4.0 设计文档第 6 节。
 2. 在目录点「多选」，勾选三个章节，点击「摘录所选章节」。第一轮同时提出三个读取请求，第二轮按选取顺序汇总。切换章节后，点击第一条来源即可回到原文。
@@ -37,17 +58,80 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.
 
 ### 用于其他项目
 
-使用正式版时，在已配置 `maven-public` 读取权限的项目中加入以下 Maven 依赖。
+使用 **0.4.1 的 Agent 和技能接口**时，先在本仓库执行 `mvn install`，再在业务项目中加入以下依赖。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.4.0</version>
+  <version>0.4.1-SNAPSHOT</version>
 </dependency>
 ```
 
-从 0.3.1 升级时，已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。使用过开发版的项目请将依赖版本改为 `0.4.0`。详见[升级指南](docs/release-0.4.0.md)。
+使用 Nexus 正式版时，配置 `maven-public` 的读取权限，将 `<version>` 设为 `0.4.0`。已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。可参考 [0.4.0 升级指南](docs/release-0.4.0.md)和 [0.4.1 兼容性验证](docs/progress-0.4.1.md#构建与兼容性)。
+
+## Agent 与共享技能
+
+**一段对话只绑定一个助手。** 以写作应用为例，聊天和选区润色都调用 `WritingAgent`。作者在文章中选中文字并点击「润色」后，编辑器才请求预览。独立审稿由文章页发起，代审由提案服务发起，两者都不会在聊天里增加发言人。
+
+### 业务接口只声明身份和动作
+
+下面摘自 [WritingAgent.java](examples/agents/src/main/java/online/putl/example/agents/WritingAgent.java)，省略了业务数据类型。
+
+```java
+@Agent
+interface WritingAgent {
+    ChatTurn chat(ChatInput input);
+    EditPreview polish(Article.Selection selection);
+}
+```
+
+`AgentDefinition.from(WritingAgent.class)` 从类型名推导出 `writing`，读取 [agents/writing/AGENT.md](examples/agents/src/main/resources/agents/writing/AGENT.md) 作为基础指令。需要固定名称时可以写 `@Agent("writing")`。接口实现由应用提供，注解不会自动创建代理或把方法暴露给模型。
+
+### 在两个工作区安装同一个模块
+
+写作和审稿都需要[事实核查规范](examples/agents/src/main/resources/skills/fact-check/SKILL.md)与搜索工具。以下片段只展示共享部分。`search` 是应用提供的无会话状态的 `Tool`，工具名为 `search`。
+
+```java
+var check = Skill.from(WritingAgent.class, "fact-check");
+WorkspaceModule factCheck = w -> w.skill(check).tool(search);
+
+var chatWorkspace = Workspace.builder().install(factCheck).build();
+var reviewWorkspace = Workspace.builder().install(factCheck)
+        .install(Workspace.skillLoader()).build();
+```
+
+`install` 决定入口能使用哪些能力，`run` 决定本次激活哪些技能。例如，业务要求写作助手从首轮开始核查时，使用上面的 `chatWorkspace` 和应用提供的 `modelClient`。
+
+```java
+var writer = Harness.builder()
+        .agent(AgentDefinition.from(WritingAgent.class))
+        .workspace(chatWorkspace).model(modelClient).build();
+
+try (var session = writer.open()) {
+    var task = new TaskRequest("核查「昨夜下了雨」是否有依据。");
+    var result = session.run(task, List.of(check.name()));
+}
+```
+
+- 普通 `session.run(task)` 不预选技能。任务结束后，下一次调用从空的激活集合开始。
+- 审稿工作区额外安装了 `Workspace.skillLoader()`。模型可通过 `load_skill` 请求技能，消耗一次工具调用额度，正文从下一轮起生效。
+- `requires-tools: [search]` 只声明依赖。会话初始化后缺少 `search` 时，模型看不到该技能的摘要，业务显式选择它会在首次模型调用前得到 `DENIED`。
+
+### 按入口控制数据和权限
+
+完整示例在 [AgentConfiguration](examples/agents/src/main/java/online/putl/example/agents/AgentConfiguration.java) 中读取 [agents.properties](examples/agents/src/main/resources/agents.properties) 的模型渠道和轮次，通过 [ArticleModules](examples/agents/src/main/java/online/putl/example/agents/ArticleModules.java) 按会话绑定当前用户、稿件和授权检查。
+
+| 入口 | 工作区提供的能力 | 结果 |
+| --- | --- | --- |
+| 写作对话 | 读稿、搜索、核查。允许修改且读过当前版本后才能提案 | 回复和操作状态 |
+| 选区润色 | 仅选区原文和 `polish` 规范，无工具 | 编辑器预览，应用时复核原文、版本和编辑权 |
+| 独立审稿 | 读稿、搜索、按需加载核查规范 | 审稿报告 |
+| 独立代审 | 仅获准发送的审核材料，无工具 | 结构化意见，由业务服务复核并决定是否写入 |
+
+选择「帮我批准」后，[ChatService](examples/agents/src/main/java/online/putl/example/agents/ChatService.java) 只把有待办引用的提案交给 [ProposalService](examples/agents/src/main/java/online/putl/example/agents/ProposalService.java)。只有操作符合业务规则且委托仍有效时才调用审批助手。普通问答和澄清不会触发审批。
+
+使用 `.agent(...)` 时，角色的工具范围来自当前 Harness 和会话显式注册的工具。将写入能力放在单独模块中，只安装到需要的入口。已有固定多阶段任务可以继续使用 `.runtime(plan)`，同一个构建器不能同时设置这两个入口。
 
 ## 复用配置和模块
 
@@ -301,7 +385,7 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 
 ## 进一步阅读
 
-- [0.4.1 Agent 与模块复用设计](docs/design-0.4.1.md) · [按入口装配工作区](docs/design-0.4.1.md#32-用同一模块装配不同工作区)
+- [0.4.1 Agent 与模块复用设计](docs/design-0.4.1.md) · [按入口装配工作区](docs/design-0.4.1.md#32-用同一模块装配不同工作区) · [实现与验收](docs/progress-0.4.1.md)
 - [工作区与会话](docs/workspace.md) · [模型接入与运行结果](docs/loop.md)
 - [0.4.0 强类型配置与可组合模块](docs/design-0.4.0.md) · [迁移已有工作区](docs/design-0.4.0.md#83-迁移已有工作区) · [实现与验收](docs/progress-0.4.0.md)
 - [共享工作区设计](docs/design-0.3.0.md) · [多工具调度与乐观并发](docs/design-0.3.1.md) · [0.3.1 实现与验收](docs/progress-0.3.1.md)
