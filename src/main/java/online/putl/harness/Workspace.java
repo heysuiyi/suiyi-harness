@@ -4,18 +4,9 @@ import online.putl.harness.agent.Skill;
 import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.resource.ResourceProvider;
 import online.putl.harness.resource.WorkspaceBinding;
-import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ExecutionMode;
-import online.putl.harness.runtime.tool.ToolRegistry;
+import online.putl.harness.runtime.tool.*;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -75,29 +66,25 @@ public interface Workspace {
             }
         }
 
+        private <T> Builder register(Map<String, T> entries, String kind, String name, T value) {
+            if (entries.putIfAbsent(name, Objects.requireNonNull(value)) != null) {
+                throw new IllegalStateException("Duplicate " + kind + ": " + name);
+            }
+            return this;
+        }
+
         /** One instance per open handle. Resource and tool components below still initialize per session. */
         public Builder provider(String name, Function<WorkspaceBinding, ResourceProvider> factory) {
             if (name.isBlank()) throw new IllegalArgumentException("Empty provider name");
-            if (providers.putIfAbsent(name, Objects.requireNonNull(factory)) != null) {
-                throw new IllegalStateException("Duplicate provider: " + name);
-            }
-            return this;
+            return register(providers, "provider", name, factory);
         }
 
-        /** The same definition can be installed in multiple workspaces, once per workspace. */
-        public Builder skill(Skill skill) {
-            if (skills.putIfAbsent(skill.name(), skill) != null) {
-                throw new IllegalStateException("Duplicate skill: " + skill.name());
-            }
-            return this;
-        }
+        public Builder skill(Skill skill) { return register(skills, "skill", skill.name(), skill); }
+        public Builder tool(Tool tool) { ToolRegistry.register(tools, tool); return this; }
+        public Builder tool(Tool tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
 
-        public Builder tool(Tool tool, ExecutionMode mode) {
-            return tool(tool.withMode(mode));
-        }
-
-        public Builder tool(Tool tool) {
-            ToolRegistry.register(tools, tool);
+        private Builder declare(Consumer<WorkspaceContext> step) {
+            declarations.add(step);
             return this;
         }
 
@@ -105,8 +92,7 @@ public interface Workspace {
         public <T> Builder resource(Class<T> type, Function<WorkspaceContext, ? extends T> factory) {
             Objects.requireNonNull(type);
             Objects.requireNonNull(factory);
-            declarations.add(context -> context.resource(type, factory.apply(context)));
-            return this;
+            return declare(context -> context.resource(type, factory.apply(context)));
         }
 
         /** Initialize only after every required capability has been registered and checked. */
@@ -116,14 +102,12 @@ public interface Workspace {
 
         public Builder resource(Resource resource) {
             Objects.requireNonNull(resource);
-            declarations.add(context -> context.resource(resource));
-            return this;
+            return declare(context -> context.resource(resource));
         }
 
         public Builder communication(Function<WorkspaceContext, Communication> factory) {
             Objects.requireNonNull(factory);
-            declarations.add(context -> context.communication(factory.apply(context)));
-            return this;
+            return declare(context -> context.communication(factory.apply(context)));
         }
 
         public Workspace build() {
@@ -137,9 +121,7 @@ public interface Workspace {
                 @Override public Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() {
                     return factories;
                 }
-                @Override public void prepare(WorkspaceContext context) {
-                    steps.forEach(step -> step.accept(context));
-                }
+                @Override public void prepare(WorkspaceContext context) { steps.forEach(step -> step.accept(context)); }
             };
         }
     }
