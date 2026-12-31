@@ -2,34 +2,15 @@ package online.putl.harness;
 
 import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.agent.Skill;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
-import online.putl.harness.client.TurnBudget;
-import online.putl.harness.config.HarnessOptions;
-import online.putl.harness.config.ResolvedHarnessOptions;
-import online.putl.harness.config.ToolFailurePolicy;
-import online.putl.harness.config.TraceLevel;
-import online.putl.harness.core.AgentLoop;
-import online.putl.harness.core.RunResult;
-import online.putl.harness.core.ToolRun;
+import online.putl.harness.client.*;
+import online.putl.harness.config.*;
+import online.putl.harness.core.*;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.resource.WorkspaceHandle;
-import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ExecutionMode;
-import online.putl.harness.runtime.tool.ToolRegistry;
+import online.putl.harness.runtime.tool.*;
 
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.function.BiPredicate;
-import java.util.function.Consumer;
-import java.util.function.ToLongBiFunction;
-import java.util.function.ToLongFunction;
-import java.util.function.UnaryOperator;
+import java.util.*;
+import java.util.function.*;
 
 /** Reusable host configuration. No user, current directory or session state is bound here. */
 public final class Harness {
@@ -37,13 +18,14 @@ public final class Harness {
     private final boolean agent;
     private final List<Skill> skills;
     private final Map<String, Tool> tools;
-    private final HarnessRuntime runtime;
+    private final HarnessRuntime.Runner runtime;
     private final ResolvedHarnessOptions options;
 
     private Harness(Builder builder) {
         if (builder.model == null) throw new IllegalStateException("Missing model");
         workspace = builder.workspace;
         agent = builder.agentPlan != null;
+        if (agent && builder.plan != null) throw new IllegalStateException("Choose either agent or runtime");
         skills = List.copyOf(workspace.skills());
         if (!skills.isEmpty() && !agent) throw new IllegalStateException("Workspace skills require an agent");
         // A custom Workspace can supply definitions without using Workspace.Builder.
@@ -58,7 +40,8 @@ public final class Harness {
         var calls = options.tools();
         var limits = new ToolRun.Limits(calls.maxCallsPerTurn(), calls.maxToolCalls(),
                 options.runtime().maxConflictReplans(), calls.maxConcurrency());
-        runtime = new HarnessRuntime(builder.model, builder.executionPlan(), options.runtime().maxTurns(), limits,
+        var plan = agent ? builder.agentPlan : Objects.requireNonNullElseGet(builder.plan, HarnessRuntime::single);
+        runtime = new HarnessRuntime.Runner(builder.model, plan, options.runtime().maxTurns(), limits,
                 builder.loopSettings(options));
     }
 
@@ -112,34 +95,13 @@ public final class Harness {
         private Consumer<? super RunEvent> observer;
 
         /** Merge application settings. Explicit per-instance setters always take precedence. */
-        public Builder options(HarnessOptions options) {
-            application = application.withOverrides(options);
-            return this;
-        }
+        public Builder options(HarnessOptions layer) { application = application.withOverrides(layer); return this; }
 
-        public Builder model(ModelClient model) {
-            this.model = Objects.requireNonNull(model);
-            return this;
-        }
-
-        public Builder tool(Tool tool, ExecutionMode mode) {
-            return tool(tool.withMode(mode));
-        }
-
-        public Builder tool(Tool tool) {
-            ToolRegistry.register(tools, tool);
-            return this;
-        }
-
-        public Builder workspace(Workspace workspace) {
-            this.workspace = Objects.requireNonNull(workspace);
-            return this;
-        }
-
-        public Builder runtime(HarnessRuntime.Plan plan) {
-            this.plan = Objects.requireNonNull(plan);
-            return this;
-        }
+        public Builder model(ModelClient client) { model = Objects.requireNonNull(client); return this; }
+        public Builder workspace(Workspace value) { workspace = Objects.requireNonNull(value); return this; }
+        public Builder runtime(HarnessRuntime.Plan value) { plan = Objects.requireNonNull(value); return this; }
+        public Builder tool(Tool tool) { ToolRegistry.register(tools, tool); return this; }
+        public Builder tool(Tool tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
 
         /** One stage with this session's registered tools, subject to the usual per-turn restrictions. */
         public Builder agent(AgentDefinition definition) {
@@ -147,56 +109,23 @@ public final class Harness {
         }
 
         public Builder agent(AgentDefinition definition, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
-            Objects.requireNonNull(definition);
-            Objects.requireNonNull(acceptance);
-            agentPlan = (task, names) -> {
-                var role = new Role(definition.name(), definition.prompt(), names);
-                return List.of(new HarnessRuntime.Stage(role, task, acceptance));
-            };
+            agentPlan = HarnessRuntime.single(definition.name(), definition.prompt(), Objects.requireNonNull(acceptance));
             return this;
         }
 
-        private HarnessRuntime.Plan executionPlan() {
-            if (agentPlan != null && plan != null) {
-                throw new IllegalStateException("Choose either agent or runtime");
-            }
-            if (agentPlan != null) return agentPlan;
-            return plan != null ? plan : HarnessRuntime.single();
-        }
-
-        /** Per-run maximum for independent, explicitly parallel calls. */
-        public Builder maxConcurrency(int count) {
-            instance.tools(t -> t.maxConcurrency(count));
-            return this;
-        }
-
-        public Builder maxCallsPerTurn(int count) {
-            instance.tools(t -> t.maxCallsPerTurn(count));
-            return this;
-        }
-
-        /** Number of conflicting decisions that may be followed by another model request. No automatic retries. */
-        public Builder maxConflictReplans(int count) {
-            instance.runtime(r -> r.maxConflictReplans(count));
-            return this;
-        }
-
-        public Builder maxToolCalls(int count) {
-            instance.tools(t -> t.maxToolCalls(count));
-            return this;
-        }
+        /** Only independent, explicitly parallel calls can overlap. */
+        public Builder maxConcurrency(int n) { instance.tools(t -> t.maxConcurrency(n)); return this; }
+        public Builder maxCallsPerTurn(int n) { instance.tools(t -> t.maxCallsPerTurn(n)); return this; }
+        public Builder maxToolCalls(int n) { instance.tools(t -> t.maxToolCalls(n)); return this; }
 
         /** Shared by all stages of a single run. */
-        public Builder maxTurns(int maxTurns) {
-            instance.runtime(r -> r.maxTurns(maxTurns));
-            return this;
-        }
+        public Builder maxTurns(int n) { instance.runtime(r -> r.maxTurns(n)); return this; }
 
-        /** Sum of block text lengths, measured in UTF-16 units, not model tokens. */
-        public Builder contextBudget(int budget) {
-            instance.context(c -> c.maxContextUnits(budget));
-            return this;
-        }
+        /** Conflicts eligible for another model decision. There are no automatic retries. */
+        public Builder maxConflictReplans(int n) { instance.runtime(r -> r.maxConflictReplans(n)); return this; }
+
+        /** Sum of block text lengths in UTF-16 units. */
+        public Builder contextBudget(int n) { instance.context(c -> c.maxContextUnits(n)); return this; }
 
         /**
          * After selection and authorization, estimate the full outbound input, including any
@@ -229,19 +158,9 @@ public final class Harness {
         }
 
         /** Stop after a FAILED exchange. Denials and invalid arguments remain recoverable. */
-        public Builder stopOnToolFailure() {
-            return failurePolicy(ToolFailurePolicy.STOP);
-        }
-
-        public Builder failurePolicy(ToolFailurePolicy policy) {
-            instance.tools(t -> t.failurePolicy(policy));
-            return this;
-        }
-
-        public Builder traceLevel(TraceLevel level) {
-            instance.observation(o -> o.traceLevel(level));
-            return this;
-        }
+        public Builder stopOnToolFailure() { return failurePolicy(ToolFailurePolicy.STOP); }
+        public Builder failurePolicy(ToolFailurePolicy p) { instance.tools(t -> t.failurePolicy(p)); return this; }
+        public Builder traceLevel(TraceLevel level) { instance.observation(o -> o.traceLevel(level)); return this; }
 
         /** Diagnostic events contain no host DTOs, tool arguments or exception details. */
         public Builder observe(Consumer<? super RunEvent> listener) {
@@ -249,23 +168,18 @@ public final class Harness {
             return this;
         }
 
-        private Consumer<? super RunEvent> diagnostics(TraceLevel level) {
-            var listener = observer;
-            if (listener == null || level == TraceLevel.TOOLS) return listener;
-            return event -> {
-                if (!(event instanceof RunEvent.ToolFinished)) listener.accept(event);
-            };
-        }
-
-        private UnaryOperator<AgentLoop> loopSettings(ResolvedHarnessOptions options) {
+        private Function<AgentLoop, AgentLoop> loopSettings(ResolvedHarnessOptions options) {
+            // Snapshot the builder once. Later overrides cannot change an existing harness.
             var setup = requestBudget.andThen(repetitions);
-            var listener = diagnostics(options.observation().traceLevel());
-            boolean failFast = options.tools().failurePolicy() == ToolFailurePolicy.STOP;
-            return base -> {
-                var loop = setup.apply(base);
-                if (failFast) loop = loop.stoppingOnToolFailure();
-                return listener == null ? loop : loop.observing(listener);
-            };
+            if (options.tools().failurePolicy() == ToolFailurePolicy.STOP) {
+                setup = setup.andThen(AgentLoop::stoppingOnToolFailure);
+            }
+            var listener = observer;
+            if (listener == null) return setup;
+            boolean includeTools = options.observation().traceLevel() == TraceLevel.TOOLS;
+            return setup.andThen(loop -> loop.observing(event -> {
+                if (includeTools || !(event instanceof RunEvent.ToolFinished)) listener.accept(event);
+            }));
         }
 
         public Harness build() { return new Harness(this); }

@@ -8,25 +8,20 @@ import java.util.OptionalLong;
 /** Serial runs share session bindings. A handle stays alive until its last session closes. */
 public final class Session implements AutoCloseable {
     private WorkspaceContext context;
-    private final HarnessRuntime runtime;
+    private final HarnessRuntime.Runner runtime;
     private final SessionSkills skills;
     private boolean running;
     private Runnable release;
 
-    Session(WorkspaceContext context, HarnessRuntime runtime, Runnable release, SessionSkills skills) {
+    Session(WorkspaceContext context, HarnessRuntime.Runner runtime, Runnable release, SessionSkills skills) {
         this.context = context;
         this.runtime = runtime;
         this.release = release;
         this.skills = skills;
     }
 
-    public RunResult run(String task) {
-        return run(new TaskRequest(task));
-    }
-
-    public RunResult run(TaskRequest task) {
-        return run(task, List.of());
-    }
+    public RunResult run(String task) { return run(new TaskRequest(task)); }
+    public RunResult run(TaskRequest task) { return run(task, List.of()); }
 
     /** Activate only installed skills with complete tool dependencies, starting on the first turn. */
     public RunResult run(TaskRequest task, List<String> initialSkills) {
