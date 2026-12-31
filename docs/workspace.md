@@ -8,7 +8,7 @@
 
 接入入口位于 [online.putl.harness](../src/main/java/online/putl/harness)。Workspace 协调资源，Runtime 组织单人执行或预先指定的串行交接，模型决定下一步。
 
-通信支持进度、取消和同步审批。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。后者由工具通过 `Tool.Result.pause(reference)` 交回宿主引用，详见[跨请求确认示例](../examples/Proposal.java)。具体存储、目录扫描、技能格式及外部写入由业务负责。
+通信支持进度、取消、原有的同步审批与[执行前批量交接](loop.md#执行前审批)。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。宿主通过私有引用和对应的可信记录区分 `Communication.deferTools` 保存的批次和旧工具通过 `Tool.Result.pause(reference)` 返回的[单项提案](../examples/Proposal.java)。具体存储和外部写入由业务负责。
 
 本页保留[原有三项验收](#6-验收)。0.3.0 新增[共享工作区验收](design-0.3.0.md#9-验收标准)。持久化恢复、Web 和桌面端通信实现、多 Agent 并行协作或自主调度均由宿主按需提供。0.3.1 增加[同轮多工具调用](design-0.3.1.md)与有界调度。
 
@@ -30,7 +30,7 @@
 
 用户侧 `space.resources().resolveAll(refs)` 按输入顺序返回可见项。提供者可覆盖 `ResourceProvider.resolveAll(access, refs)` 合并同一用途下的查询，用原请求引用作为键。默认逐项委托 `resolve`。派发时的 `USE` 仍单独复核，发送与引用权限分别在 `SEND`、`CITE` 核验。
 
-审批、暂停和直接完成保留 `SINGLE`。其他会话仍可能同时写入。业务服务在提交点原子验证操作主体、目标版本和必要依赖，将变更与幂等回执一起保存。无法确认写入是否生效时先查回执。参见[双会话示例](../examples/workspace/README.md#两个会话同时提交)。
+旧同步弹窗、处理器内暂停和直接完成保留 `SINGLE`。执行前审批支持 `SERIAL` 和 `PARALLEL` 批次。其他会话仍可能同时写入。业务服务在提交点原子验证操作主体、目标版本和必要依赖，将变更与幂等回执一起保存。无法确认写入是否生效时先查回执。参见[双会话示例](../examples/workspace/README.md#两个会话同时提交)。
 
 ## 1. 使用者如何接入
 
@@ -67,7 +67,7 @@ var workspace = Workspace.builder()
                 rules.instructions().forEach(i -> view.instruction(i.source(), i.text()));
                 if (!Files.isRegularFile(readme)) view.disable("readIntro");
             });
-            c.tool(new Tool(new Tool.Spec("readIntro", "读取项目介绍", Map.of()),
+            c.tool(Tool.of(new Tool.Spec("readIntro", "读取项目介绍", Map.of()),
                     i -> true, i -> Files.readString(readme)));
         }, Path.class)
         .build();
@@ -272,7 +272,7 @@ context.guard(i -> {
     return expected.equals(project.version())
             && context.reads(i.role()).covers(path, expected, "text", 0, project.length());
 });
-context.tool(new Tool(editSpec, context.communication()::approve,
+context.tool(Tool.of(editSpec, context.communication()::approve,
         i -> project.saveIfAuthorizedAndCurrent(i)));
 ```
 
@@ -296,7 +296,7 @@ record WritingWorkspace(Map<Address, String> articles) implements Workspace {
     public void prepare(WorkspaceContext context) {
         var address = context.input(Address.class);
         var read = new Tool.Spec("readArticle", "读取当前文章", Map.of());
-        context.tool(new Tool(read, i -> articles.containsKey(address), i -> articles.get(address)));
+        context.tool(Tool.of(read, i -> articles.containsKey(address), i -> articles.get(address)));
         context.data(ContextAssembler.artifact("draft", 1, false));
     }
 }

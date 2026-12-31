@@ -24,6 +24,20 @@
 - 原生工具协议按 `Observation.turn()` 分组，先还原一次完整调用列表，再按原序用 `call.id` 逐一配对反馈。同批不能依赖刚发现的目标、游标或刚产生的来源。
 - [多选摘录](../examples/workspace/README.md)演示了从选择对象到按原版本引用的完整流程。更多接入细节见[批量决策协议](design-0.3.1.md#3-多工具调用协议)。
 
+### 执行前审批
+
+启用模式目录后，本轮有工具时，框架把 `@approval` 放在环境规则之后、角色之前。它是必需指令，计入上下文预算，已包含在 `messages()` 中。适配器若自行过滤块来源，须保留这项指令。模型看到的工具名称和公开参数不变。提示只用于规划，最终决定由运行时获取。
+
+1. 当前阶段先检查调用 ID、额度、独占工具与重复保护。通过后按原始项数预留一次额度。未配置审批和内置完全访问保留原派发路径。
+2. 其余模式先对整批预检。只向 `Approval.review` 提供可执行项和显式投影的材料。`authorize` 只做一次业务准入，`guard`、目标及资源权限可重复检查。无效项保留原位置。
+3. 自定义策略可用 `request.decide(item -> ...)` 返回 `ApprovalDecision.ALLOW / DENY / PENDING`。外部服务乱序返回时，用 `request.match(List<ApprovalResult.Answer>)` 按原下标匹配。重复、缺失、错批或回调异常返回 `RUNTIME_FAILED`，本批零派发。
+4. 没有等待项时，允许项取得调度容量后复核权限，再进入处理器。任一项等待时，整批都不派发。`Communication.deferTools` 一次取得 `PendingBatch`，保存不可执行的草稿并返回引用。拒绝或无效位置只含状态。处理器没启动的等待项没有成功观察、来源或回执。
+5. 拿到 `NEEDS_INPUT` 和私有引用后，宿主核对归属和具体命令，激活待办。原任务在此结束。用户决定后，宿主按原版本和当前授权提交，核对业务回执。取消与输出失败时只用已有引用对账。
+
+`ReviewSpec.of(risk)` 只声明风险。对 `Tool.bound`，可用 `.material(Edit::reviewMaterial)` 向审批策略提供必要的摘要。若需把不可变的原命令交给受信宿主保存待办，须单独启用 `.allowInputHandoff()`。仅提供摘要时，策略可以直接允许或拒绝，但不能把原命令交给宿主。普通工具没有私有命令，仍可申请人工确认。
+
+无法交接的组合返回 `REJECTED`，应拆开提出。没有通信渠道或未提供引用时返回 `DENIED`，空白引用或保存异常返回 `RUNTIME_FAILED`。旧 `Communication.approve` 与处理器内 `pause` 仍可在旧入口使用。迁移时移除同一动作的旧交互，避免重复要求确认。
+
 ### 读取本轮剩余额度
 
 0.4.0 保留原有的普通和流式 lambda。需要在渠道提示中写入额度时，普通适配器额外覆写 `decide(request, budget)`，流式适配器额外覆写 `stream(request, budget, onText)`。两个接口都保留原抽象方法，供不传额度的调用方使用。
@@ -42,7 +56,7 @@
 
 ### 工具执行后如何结束本轮
 
-原有 `Tool.Handler`、`Reader` 和 `StreamingHandler` 继续返回观察。需要在工具执行后直接结束时，用 `Tool.responding(spec, authorize, handler)` 或 `Tool.bound(...)` 注册。
+普通工具用 `Tool.of(spec, authorize, handler)` 创建。单参数处理器返回文本，双参数处理器接收调用与进度回调并返回 `Tool.Result`。已声明的 `Reader` 和 `StreamingHandler` 仍可直接传入。若业务方法本身也有同名重载，用显式 Lambda 选择所需的签名。需要额外传入私有命令时使用 `Tool.bound(...)`。
 
 | 处理器的返回值 | 运行时行为 |
 | --- | --- |
