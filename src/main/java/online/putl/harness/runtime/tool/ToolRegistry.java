@@ -79,33 +79,86 @@ public final class ToolRegistry {
                             Tool.Attempt attempt, LongConsumer checkVersion, UnaryOperator<Tool> adapter) {
         Objects.requireNonNull(attempt);
         Objects.requireNonNull(checkVersion);
+        return admit(role, turn, version, call, cancelled, attempt.input(), adapter).prepare(attempt, checkVersion);
+    }
+
+    /** An admitted call has a fixed input and target, but still needs a live grant at dispatch. */
+    public final class Admission {
+        private final Tool tool;
+        private final Tool.Invocation invocation;
+        private final int turn;
+        private final long version;
+        private final Observation rejection;
+        private final Exception failure;
+
+        private Admission(Tool tool, Tool.Invocation invocation, int turn, long version) {
+            this.tool = tool;
+            this.invocation = invocation;
+            this.turn = turn;
+            this.version = version;
+            rejection = null;
+            failure = null;
+        }
+
+        private Admission(Observation rejection, Exception failure) {
+            this.rejection = rejection;
+            this.failure = failure;
+            tool = null;
+            invocation = null;
+            turn = rejection.turn();
+            version = rejection.version();
+        }
+
+        public Optional<Observation> rejection() { return Optional.ofNullable(rejection); }
+        public Optional<Exception> failure() { return Optional.ofNullable(failure); }
+        public Optional<String> target() { return invocation == null ? Optional.empty() : invocation.target(); }
+
+        /** Refresh the dynamic grant without repeating an interactive or expensive authorization. */
+        public boolean permitted() {
+            return rejection == null && permitted.test(invocation);
+        }
+
+        public Prepared prepare(Tool.Attempt attempt, LongConsumer checkVersion) {
+            if (rejection != null) {
+                if (failure != null) attempt.failed(failure);
+                return Prepared.rejected(rejection);
+            }
+            if (!permitted()) return denied(turn, version, invocation.call());
+            return new Prepared(() -> execute(tool, invocation, turn, version, attempt, checkVersion), true);
+        }
+    }
+
+    /** Validate once on the owner thread. No Attempt, progress receiver or worker is bound here. */
+    public Admission admit(Role role, int turn, long version, Tool.Call call, BooleanSupplier cancelled,
+                           Object input, UnaryOperator<Tool> adapter) {
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
         var registered = tools.get(call.name());
-        if (registered == null || !role.allowedTools().contains(call.name())) return denied(turn, version, call);
+        if (registered == null || !role.allowedTools().contains(call.name())) return refuse(turn, version, call);
         if (!registered.spec().parameters().keySet().equals(call.arguments().keySet())) {
-            return Prepared.rejected(new Observation(turn, version, call, Status.INVALID_ARGUMENTS,
-                    "Check required argument names"));
+            return new Admission(new Observation(turn, version, call, Status.INVALID_ARGUMENTS,
+                    "Check required argument names"), null);
         }
-        var tool = adapter.apply(registered).bind(attempt.input());
+        var tool = adapter.apply(registered).bind(input);
         if (tool == null) {
-            return Prepared.rejected(new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Invalid tool input"));
+            return new Admission(new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Invalid tool input"), null);
         }
         var invocation = new Tool.Invocation(role, call, cancelled, Optional.ofNullable(targets.get(call.name())));
-        if (!permitted.test(invocation)) return denied(turn, version, call);
+        if (!permitted.test(invocation)) return refuse(turn, version, call);
         checkCancellation(cancelled);
         try {
-            if (!tool.authorize().test(invocation)) return denied(turn, version, call);
+            if (!tool.authorize().test(invocation)) return refuse(turn, version, call);
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (RuntimeException failure) {
-            attempt.failed(failure);
-            return Prepared.rejected(failed(turn, version, call));
+            return new Admission(failed(turn, version, call), failure);
         }
         checkCancellation(cancelled);
-        // Approval may have waited for a user. Refresh the grant without asking twice.
-        if (!permitted.test(invocation)) return denied(turn, version, call);
-        return new Prepared(() -> execute(tool, invocation, turn, version, attempt, checkVersion), true);
+        return new Admission(tool, invocation, turn, version);
+    }
+
+    private Admission refuse(int turn, long version, Tool.Call call) {
+        return new Admission(new Observation(turn, version, call, Status.DENIED, "Tool call denied"), null);
     }
 
     private static Observation execute(Tool tool, Tool.Invocation invocation, int turn, long version,

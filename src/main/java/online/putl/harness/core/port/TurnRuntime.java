@@ -29,6 +29,23 @@ public interface TurnRuntime {
     /** Bind on the loop thread. Only work may run elsewhere. Merge once, in decision order. */
     record Dispatch(Supplier<Observation> work, UnaryOperator<Observation> merge, boolean parallel) {}
 
+    /** Positions are relative to the original decision. Only a late binder can start a handler. */
+    interface Batch {
+        BooleanSupplier cancelled();
+        boolean stopOnFailure();
+        void allow(int index, Function<Tool.Attempt, Dispatch> binder);
+        void reject(int index, Observation observation, Exception failure);
+        void rejectBatch();
+        void defer(Optional<String> reference);
+    }
+
+    /**
+     * Called once after structural checks and reservation. Leave the plan untouched for ordinary binding.
+     * Otherwise supply exactly one late binder or rejection per position, or stop the entire batch.
+     * The plan belongs to the control thread and may only be populated during this callback.
+     */
+    default void preflight(ModelRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible, Batch batch) {}
+
     default Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
         return new Dispatch(() -> execute(request, call, attempt), UnaryOperator.identity(), false);
     }

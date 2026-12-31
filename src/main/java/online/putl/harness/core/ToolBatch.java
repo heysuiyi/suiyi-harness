@@ -7,16 +7,16 @@ import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.*;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Semaphore;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import static online.putl.harness.runtime.observation.Observation.Status.*;
 
 /** One decision. Only the loop thread binds, admits and merges. Workers own disjoint slots. */
-final class ToolBatch {
+final class ToolBatch implements TurnRuntime.Batch {
     private final TurnRuntime turn;
     private final ModelRequest request;
     private final RunOutput output;
@@ -26,6 +26,10 @@ final class ToolBatch {
     private final Semaphore completed = new Semaphore(0);
     private final Cancellation cancellation;
     private boolean interrupted;
+    private RuntimeException preflightError;
+    private boolean planned;
+    RunResult.Status terminal;
+    String reference;
 
     ToolBatch(TurnRuntime turn, ModelRequest request, RunOutput output, ToolRun run, boolean failFast) {
         this.turn = turn;
@@ -45,8 +49,52 @@ final class ToolBatch {
         @Override public boolean getAsBoolean() { return stopping || output.getAsBoolean(); }
     }
 
-    List<Slot> execute(List<Decision.Use> calls, List<ExecutionMode> modes) {
+    @Override public BooleanSupplier cancelled() { return cancellation; }
+    @Override public boolean stopOnFailure() { return failFast; }
+
+    @Override public void allow(int index, Function<Tool.Attempt, TurnRuntime.Dispatch> binder) {
+        position(index).binder = Objects.requireNonNull(binder);
+    }
+
+    private Slot position(int index) {
+        planned = true;
+        var slot = slots.get(index);
+        if (slot.raw != null || slot.binder != null) throw new IllegalStateException("Duplicate batch position");
+        return slot;
+    }
+
+    @Override public void reject(int index, Observation observation, Exception failure) {
+        var slot = position(index);
+        slot.raw = Objects.requireNonNull(observation);
+        slot.admissionFailure = failure;
+        if (slot.stopsRun()) terminal = RunResult.Status.RUNTIME_FAILED;
+    }
+
+    @Override public void rejectBatch() { terminal = RunResult.Status.REJECTED; }
+
+    @Override public void defer(Optional<String> receipt) {
+        reference = receipt.orElse(null);
+        if (reference != null && reference.isBlank()) {
+            reference = null;
+            throw new IllegalStateException("Empty handoff reference");
+        }
+        terminal = reference == null ? RunResult.Status.DENIED : RunResult.Status.NEEDS_INPUT;
+    }
+
+    List<Slot> execute(List<Decision.Use> calls, List<ExecutionMode> modes, Map<String, Tool.Spec> visible) {
         for (int i = 0; i < calls.size(); i++) slots.add(new Slot(i, modes.get(i)));
+        try {
+            turn.preflight(request, calls, visible, this);
+            if (planned && terminal == null) {
+                for (var slot : slots) {
+                    if (slot.binder == null && slot.raw == null) throw new IllegalStateException("Missing batch position");
+                }
+            }
+        } catch (RuntimeException problem) {
+            preflightError = problem;
+            return slots;
+        }
+        if (terminal != null) return slots;
         int active = 0;
         try {
             for (var slot : slots) {
@@ -56,6 +104,7 @@ final class ToolBatch {
                 if (waitFor > 0) completed.acquire(waitFor);
                 active -= waitFor;
                 if (cancellation.getAsBoolean()) break;
+                if (slot.raw != null) continue;
                 try {
                     slot.bind(calls.get(slot.index));
                     if (cancellation.getAsBoolean()) {
@@ -91,6 +140,7 @@ final class ToolBatch {
     void checkTermination() {
         for (var slot : slots) if (slot.error instanceof Error fatal) throw fatal;
         if (output.getAsBoolean() || interrupted) throw new CancellationException();
+        if (preflightError != null) throw preflightError;
         for (var slot : slots) {
             if (slot.error instanceof RuntimeException cause && !(cause instanceof CancellationException)) throw cause;
         }
@@ -103,6 +153,8 @@ final class ToolBatch {
         final int index;
         private final ExecutionMode mode;
         private TurnRuntime.Dispatch dispatch;
+        private Function<Tool.Attempt, TurnRuntime.Dispatch> binder;
+        private Exception admissionFailure;
         private Tool.Attempt attempt;
         private long start;
         long elapsed;
@@ -120,7 +172,7 @@ final class ToolBatch {
             attempt = new Tool.Attempt(text -> {
                 if (!cancellation.stopping) output.tool(request.turn(), index, text);
             }, use.data().value());
-            dispatch = turn.bind(request, use.call(), attempt, cancellation);
+            dispatch = binder == null ? turn.bind(request, use.call(), attempt, cancellation) : binder.apply(attempt);
         }
 
         private void executeOnWorker() {
@@ -147,7 +199,7 @@ final class ToolBatch {
         }
 
         Observation merge() {
-            return raw == null ? null : dispatch.merge().apply(raw);
+            return raw == null || dispatch == null ? raw : dispatch.merge().apply(raw);
         }
 
         boolean terminalViolation() {
@@ -167,6 +219,8 @@ final class ToolBatch {
 
         RunResult.Failure failure() {
             if (raw != null && raw.status() == FAILED) {
+                if (attempt == null) return new RunResult.Failure(RunResult.Failure.Source.TOOL_AUTHORIZATION,
+                        Optional.ofNullable(admissionFailure));
                 return new RunResult.Failure(attempt.started() ? RunResult.Failure.Source.TOOL_EXECUTION
                         : RunResult.Failure.Source.TOOL_AUTHORIZATION, attempt.takeFailure());
             }

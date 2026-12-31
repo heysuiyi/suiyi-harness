@@ -10,6 +10,7 @@ import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.ExecutionMode;
+import online.putl.harness.runtime.tool.Tool;
 
 import java.util.*;
 import java.util.concurrent.CancellationException;
@@ -225,22 +226,25 @@ public final class AgentLoop {
                 if (!seen.add(use.call().id())) return stop(DUPLICATE_CALL, "Call id already used");
             }
             if (calls.size() > budgets.available()) return stop(TOOL_LIMIT, "Tool call limit reached");
-            var visible = new HashSet<String>();
-            request.tools().forEach(t -> visible.add(t.name()));
-            var modes = calls.stream().map(use -> visible.contains(use.call().name())
+            var visible = new HashMap<String, Tool.Spec>();
+            request.tools().forEach(t -> visible.put(t.name(), t));
+            var modes = calls.stream().map(use -> visible.containsKey(use.call().name())
                     ? turn.mode(use.call().name()) : ExecutionMode.SERIAL).toList();
             if (calls.size() > 1 && modes.contains(ExecutionMode.SINGLE)) {
                 return stop(REJECTED, "Tool requires a separate decision");
             }
-            if (repetitions != null && repetitions.matches(request, calls, history, visible)) {
+            if (repetitions != null && repetitions.matches(request, calls, history, visible.keySet())) {
                 return stop(NO_PROGRESS, "Repeated tool call without progress");
             }
             budgets.reserve(calls.size());
             var batch = new ToolBatch(turn, request, output, budgets, tools.stopOnFailure());
-            var slots = batch.execute(calls, modes);
+            var slots = batch.execute(calls, modes, Collections.unmodifiableMap(visible));
+            if (batch.reference != null) reference = batch.reference;
             var completion = merge(turn, request.turn(), slots);
             batch.checkTermination();
             turn.checkVersion(request.context().version());
+            if (batch.terminal == REJECTED) return stop(REJECTED, "Submit operations separately");
+            if (batch.terminal == DENIED) return stop(DENIED, "Host handoff unavailable");
             if (slots.stream().anyMatch(ToolBatch.Slot::terminalViolation)) {
                 return stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
             }
