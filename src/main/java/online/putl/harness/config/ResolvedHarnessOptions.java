@@ -13,24 +13,22 @@ public record ResolvedHarnessOptions(Runtime runtime, Tools tools, Context conte
 
     public record Runtime(int maxTurns, int maxConflictReplans) {
         public Runtime {
-            RuntimeOptions.checkTurns(maxTurns);
-            RuntimeOptions.checkReplans(maxConflictReplans);
+            Limit.TURNS.check(maxTurns);
+            Limit.REPLANS.check(maxConflictReplans);
         }
     }
 
     public record Tools(int maxCallsPerTurn, int maxToolCalls, int maxConcurrency, ToolFailurePolicy failurePolicy) {
         public Tools {
-            ToolOptions.checkPerTurn(maxCallsPerTurn);
-            ToolOptions.checkTotal(maxToolCalls);
-            ToolOptions.checkConcurrency(maxConcurrency);
+            Limit.PER_TURN.check(maxCallsPerTurn);
+            Limit.TOTAL.check(maxToolCalls);
+            Limit.CONCURRENCY.check(maxConcurrency);
             Objects.requireNonNull(failurePolicy, "tools.failurePolicy");
         }
     }
 
     public record Context(int maxContextUnits) {
-        public Context {
-            ContextOptions.checkUnits(maxContextUnits);
-        }
+        public Context { Limit.UNITS.check(maxContextUnits); }
     }
 
     public record Observation(TraceLevel traceLevel) {

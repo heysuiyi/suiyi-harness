@@ -53,25 +53,15 @@ public record HarnessOptions(RuntimeOptions runtime, ToolOptions tools, ContextO
 
         private Builder() {}
 
-        public Builder runtime(Consumer<RuntimeOptions.Builder> configure) {
-            configure.accept(runtime);
+        private <T> Builder configure(T group, Consumer<T> configure) {
+            configure.accept(group);
             return this;
         }
 
-        public Builder tools(Consumer<ToolOptions.Builder> configure) {
-            configure.accept(tools);
-            return this;
-        }
-
-        public Builder context(Consumer<ContextOptions.Builder> configure) {
-            configure.accept(context);
-            return this;
-        }
-
-        public Builder observation(Consumer<ObservationOptions.Builder> configure) {
-            configure.accept(observation);
-            return this;
-        }
+        public Builder runtime(Consumer<RuntimeOptions.Builder> f) { return configure(runtime, f); }
+        public Builder tools(Consumer<ToolOptions.Builder> f) { return configure(tools, f); }
+        public Builder context(Consumer<ContextOptions.Builder> f) { return configure(context, f); }
+        public Builder observation(Consumer<ObservationOptions.Builder> f) { return configure(observation, f); }
 
         public HarnessOptions build() {
             return new HarnessOptions(runtime.build(), tools.build(), context.build(), observation.build());
