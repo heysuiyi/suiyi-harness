@@ -4,7 +4,7 @@
 
 [快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
 
-**[0.4.1 正式版](docs/release-0.4.1.md)** 支持用 `@Agent` 和 `AGENT.md` 定义助手，多个助手可以共享 `SKILL.md`，按任务激活技能。Maven 坐标为 `online.putl:suiyi-harness:0.4.1`。
+**[0.4.2 正式版](docs/release-0.4.2.md)** 支持[按任务选择审批模式](#按任务选择审批模式)、批量确认和自定义代审。升级时请先迁移工具工厂并重新编译。详见[升级指南](docs/release-0.4.2.md#从-041-升级)与[验证记录](docs/progress-0.4.2.md)。
 
 ## 能解决什么问题
 
@@ -12,21 +12,22 @@
 
 页面把用户选中的文章、版本和位置交给工作区。模型可以一次申请读取三篇，框架逐项检查权限，在并发上限内执行，再按请求顺序返回结果。用户点击回答中的来源时，应用按引用定位到对应版本和选区。
 
-需要改稿时，工具可以先创建提案并暂停任务。用户确认后，业务服务重新核对权限和稿件版本，避免覆盖其他人的修改。[并发编辑示例](examples/workspace/README.md#两个会话同时提交)演示了两个会话同时修改一篇文章时的处理过程。
+需要改稿时，用户可以一次确认多篇修改。只要本批有一项待确认，所有修改都会等到宿主接手。确认后，业务服务重新核对权限和稿件版本，避免覆盖其他人的修改。[并发编辑示例](examples/workspace/README.md#两个会话同时提交)演示了两个会话同时修改一篇文章时的处理过程。
 
 ## 快速开始
 
-安装 JDK 17+ 和 Maven。以下命令在仓库根目录用 Windows PowerShell 执行。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。两个示例均在本地模拟模型决策，无需 API 密钥。
+安装 JDK 17+ 和 Maven。以下命令在仓库根目录用 Windows PowerShell 执行。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。示例均在本地模拟模型决策，无需 API 密钥。
 
 ### 运行写作与审稿示例
 
 ```powershell
 mvn install
 mvn -f examples/agents/pom.xml verify
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1.jar" online.putl.example.agents.WritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.agents.WritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.agents.BatchWritingExample
 ```
 
-控制台先输出写作建议、独立审稿报告和选区预览，随后演示三种审批方式。示例中的两次保存分别针对两篇稿件。
+`WritingExample` 先输出写作建议、独立审稿报告和选区预览，随后演示原有提案流程。`BatchWritingExample` 用同一组两篇初稿分别演示本人确认、代审与完全访问。
 
 ```text
 由我批准  待确认 → 已保存 v2
@@ -43,7 +44,7 @@ java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1.jar" online.
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml verify
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址，试试这两个操作。
@@ -55,17 +56,44 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1.jar" onli
 
 ### 用于其他项目
 
-配置 Nexus 聚合仓库 `maven-public` 的读取权限，在业务项目中加入以下依赖。也可以在本仓库根目录执行 `mvn install`，将同一版本安装到本地 Maven 仓库。
+在本仓库根目录执行 `mvn install` 将 0.4.2 安装到本机 Maven 仓库，然后在业务项目中声明依赖。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.4.1</version>
+  <version>0.4.2</version>
 </dependency>
 ```
 
-从 0.4.0 升级时，已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。详见 [0.4.1 升级指南](docs/release-0.4.1.md)和[兼容性验证](docs/progress-0.4.1.md#构建与兼容性)。
+## 按任务选择审批模式
+
+已有的 `session.run(task)` 和 `session.run(task, initialSkills)` 可以继续使用。需要指定本次选择时，产品先验证用户能否使用该模式，再传入已登记的 ID。
+
+```java
+var read = Tool.of(readSpec, access::canRead, articles::read);
+var edit = Tool.bound(editSpec, Edit.class, Edit::valid, access::canEdit, articles::edit);
+
+var writer = Harness.builder().model(model)
+        .workspace(Workspace.builder().communication(ctx -> ctx.input(Communication.class)).build())
+        .tool(read, ExecutionMode.PARALLEL, ReviewSpec.of(RiskLevel.LOW))
+        .tool(edit, ExecutionMode.SERIAL,
+                ReviewSpec.of(RiskLevel.NORMAL).allowInputHandoff().material(Edit::reviewMaterial))
+        .standardApprovals()
+        .maxCallsPerTurn(3).maxToolCalls(6).maxTurns(3)
+        .build();
+
+try (var session = writer.open(channel)) {
+    return session.newRun(task).approvalMode(verifiedModeId).run();
+}
+```
+
+模型适配器通过 `new Decision.Use(call).withInput(editCommand)` 传入不可变的 `Edit`。命令类型只在 `Tool.bound` 声明一次。`material` 选择交给审核者的内容，`allowInputHandoff()` 允许把原命令交给受信宿主保存待办。两者分别启用。审批类型位于 `online.putl.harness.approval`。完整应用见 [BatchWritingExample](examples/agents/src/main/java/online/putl/example/agents/BatchWritingExample.java)。
+
+- 通过 `writer.approvalModes()` 和 `writer.defaultApprovalId()` 读取目录。产品负责过滤选项、保存偏好和重新核验。Session 不记忆上次选择。需要技能时可加 `.skills("proofread")`。每个 `newRun(task)` 对象只能启动一次。
+- `standardApprovals()` 默认选择 `manual`，低风险直接执行，普通与高风险交本人确认。显式选择 `full-access` 后，各风险等级均不再逐项询问。真实权限、目标与版本仍须有效。未启用目录的入口保留旧行为。
+- 启用目录时所有工具都要登记风险。自定义模式用 `.approvalMode(id, name, description, approval)` 注册，独立目录另设 `.defaultApproval(id)`。参考[独立审核助手](examples/agents/src/main/java/online/putl/example/agents/AgentApproval.java)。
+- 在 `Communication.deferTools(batch)` 中保存一份未激活的命令清单，返回私有引用。只在结果为 `NEEDS_INPUT` 且核对归属后展示。确认时由业务服务按原命令重新核验和提交。详见[执行协议](docs/loop.md#执行前审批)。
 
 ## Agent 与共享技能
 
@@ -157,7 +185,7 @@ public class TitleDemo {
         WorkspaceModule selection = w -> w.resource(Article.class, c -> c.input(Article.class));
         WorkspaceModule reader = w -> w.resource("reader", c -> {
             var article = c.get(Article.class);
-            c.tool(new Tool(new Tool.Spec("read_title", "读取已发布文章的标题", Map.of()),
+            c.tool(Tool.of(new Tool.Spec("read_title", "读取已发布文章的标题", Map.of()),
                     call -> article.published(), call -> article.title()));
         }, Article.class);
 
@@ -241,10 +269,10 @@ var result = harness.run("请把「审核完成后方可发布」改写成更易
 
 ### 2. 把一个已有方法开放给 Agent
 
-只读当前文章时，可以直接注册工具。下面的 `articles` 代表现有文章服务，`userId` 和带版本的 `articleRef` 由应用根据登录态和页面选择确定。这种写法也适用于 0.3.1。
+只读当前文章时，可以直接注册工具。下面的 `articles` 代表现有文章服务，`userId` 和带版本的 `articleRef` 由应用根据登录态和页面选择确定。
 
 ```java
-var read = new Tool(
+var read = Tool.of(
         new Tool.Spec("read_article", "读取当前文章的摘录", Map.of()),
         call -> articles.canRead(userId, articleRef),
         call -> articles.readExcerpt(userId, articleRef));
@@ -315,7 +343,7 @@ try (var space = harness.openWorkspace(workspaceId, verifiedScope);
 
 | 工具执行模式 | 适用情况 |
 | --- | --- |
-| `SINGLE`（默认） | 独占本轮。适合审批、暂停或直接完成任务的操作 |
+| `SINGLE`（默认） | 独占本轮。适合旧同步弹窗、处理器内暂停或直接完成任务的操作 |
 | `SERIAL` | 允许同轮提出多个请求，按顺序逐项执行 |
 | `PARALLEL` | 允许独立操作在 `maxConcurrency` 上限内同时执行 |
 
@@ -337,7 +365,7 @@ var options = HarnessOptions.builder()
 - `maxContextUnits` 以 UTF-16 码元计算选入的文本长度。渠道的完整请求窗口由[模型适配器单独估算](docs/loop.md#每轮模型能看到什么)。
 - `LIFECYCLE` 只向诊断监听器发送每个阶段的开始和结束事件。默认 `TOOLS` 还发送逐项工具结果。切换级别不影响运行轨迹或额度。
 
-**审批与写入由业务服务负责。** 工具先保存提案，再用 `Tool.Result.pause(key)` 返回待确认记录的引用。应用收到 `NEEDS_INPUT` 且 `pauseReference()` 有值时才展示确认入口。确认时由业务服务[原子校验权限、版本和必要依赖](docs/design-0.3.1.md#6-工作区乐观并发)，并保存幂等回执。
+**兼容原有提案工具。** 旧工具仍可先保存提案，再用 `Tool.Result.pause(key)` 返回引用。迁移到执行前审批时，同一动作只保留一条确认路径。确认时由业务服务[原子校验权限、版本和必要依赖](docs/design-0.3.1.md#6-工作区乐观并发)，并保存幂等回执。
 
 已确认发生冲突且变更未生效时，工具可返回 `Tool.Result.conflict(safeMessage)` 让模型在预算内重新判断。取消或提交结果未知时先查回执，避免重复写入。详见[返回状态与重试](docs/loop.md#返回状态与重试)。
 
@@ -370,7 +398,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "../../target/suiyi-harness-0.4.1.jar"
+$jar = "../../target/suiyi-harness-0.4.2.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
@@ -382,6 +410,7 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 
 ## 进一步阅读
 
+- [0.4.2 按任务选择审批模式与批量确认工具调用](docs/design-0.4.2.md) · [实现与验证](docs/progress-0.4.2.md)
 - [0.4.1 Agent 与模块复用设计](docs/design-0.4.1.md) · [按入口装配工作区](docs/design-0.4.1.md#32-用同一模块装配不同工作区) · [实现与验收](docs/progress-0.4.1.md)
 - [工作区与会话](docs/workspace.md) · [模型接入与运行结果](docs/loop.md)
 - [0.4.0 强类型配置与可组合模块](docs/design-0.4.0.md) · [迁移已有工作区](docs/design-0.4.0.md#83-迁移已有工作区) · [实现与验收](docs/progress-0.4.0.md)
