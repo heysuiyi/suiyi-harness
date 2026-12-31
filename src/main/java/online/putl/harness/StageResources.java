@@ -1,22 +1,12 @@
 package online.putl.harness;
 
 import online.putl.harness.ContextAssembler.Block;
-import online.putl.harness.client.ModelRequest;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelResources;
+import online.putl.harness.client.*;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.StringJoiner;
-import java.util.UUID;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -28,21 +18,25 @@ final class StageResources {
     private final Role role;
     private final List<ResourceRef> submitted;
     private final Map<String, Resource> pinned = new LinkedHashMap<>();
+    private List<Block> inputs;
     // Stable names keep repeated queries deterministic. Only the per-request maps below grant access.
     private final Map<ResourceRef, String> aliases = new HashMap<>();
     private final Map<Continuation, Cursor> continuations = new HashMap<>();
     private final Consumer<ResourceEvent> events;
-    private final Map<String, Page> pages = new HashMap<>();
-    private final Map<String, Read> reads = new HashMap<>();
+    private final Map<String, Exchange> exchanges = new HashMap<>();
     private final Map<String, Observation> annotated = new HashMap<>();
     private final Map<String, ResourceRef> visible = new HashMap<>();
-    private final Map<String, Cursor> cursors = new HashMap<>();
+    private final Map<String, Continuation> cursors = new HashMap<>();
     private final Map<String, Citation> sources = new HashMap<>();
 
     private record Continuation(String tool, String query, String raw) {}
     private record Cursor(String token, Continuation value) {}
-    private record Page(Map<String, Resource> items, Cursor cursor, String text) {}
-    private record Read(ResourceRef ref, String source) {}
+    private sealed interface Exchange { List<ResourceRef> refs(); }
+    private record Page(Map<String, Resource> items, Cursor cursor, String text, List<ResourceRef> refs)
+            implements Exchange {}
+    private record Read(ResourceRef ref, String source) implements Exchange {
+        public List<ResourceRef> refs() { return List.of(ref); }
+    }
 
     StageResources(ResourceDirectory directory, Role role, List<ResourceRef> submitted, Consumer<ResourceEvent> events) {
         this.directory = directory;
@@ -55,30 +49,25 @@ final class StageResources {
         return prefix + UUID.randomUUID().toString().replace("-", "");
     }
 
-    /** Resolve inside the first turn so revocation and conflicts are ordinary run outcomes. */
-    private void pin() {
-        if (directory == null) throw new SecurityException("No resource scope");
-        for (var resource : directory.requireAll(role, DESCRIBE, submitted).values()) {
-            pinned.putIfAbsent(alias(resource.ref()), resource);
-        }
-    }
+    private String alias(ResourceRef ref) { return aliases.computeIfAbsent(ref, ignored -> token("r")); }
 
-    private String alias(ResourceRef ref) {
-        return aliases.computeIfAbsent(ref, ignored -> token("r"));
-    }
-
+    /** Pin once inside the first turn. SEND permission is still checked for every request. */
     List<Block> inputs() {
         if (submitted.isEmpty()) return List.of();
-        if (pinned.isEmpty()) pin();
+        if (inputs != null) return inputs;
+        if (directory == null) throw new SecurityException("No resource scope");
         var blocks = new ArrayList<Block>();
-        pinned.forEach((alias, resource) -> {
+        for (var resource : directory.requireAll(role, DESCRIBE, submitted).values()) {
+            String alias = alias(resource.ref());
+            if (pinned.putIfAbsent(alias, resource) != null) continue;
             var descriptor = resource.descriptor();
             blocks.add(Block.data("@resource/" + alias, describe(alias, descriptor), 0, true));
             if (!descriptor.description().isEmpty()) {
                 blocks.add(Block.data(detail(alias), "ref=" + alias + " " + descriptor.description(), 0, false));
             }
-        });
-        return blocks;
+        }
+        inputs = List.copyOf(blocks);
+        return inputs;
     }
 
     private static String describe(String alias, ResourceDescriptor descriptor) {
@@ -100,7 +89,7 @@ final class StageResources {
     void record(ResourceAdapters.Call call, Tool.Result result) {
         if (result.status() != Observation.Status.SUCCESS) return;
         var actual = call.source(result);
-        reads.put(call.invocation().call().id(), actual == null
+        exchanges.put(call.invocation().call().id(), actual == null
                 ? new Read(call.ref(), null) : new Read(actual, token("e")));
     }
 
@@ -108,26 +97,23 @@ final class StageResources {
         String key = call.arguments().get("cursor");
         if (key.isEmpty()) return true;
         var cursor = cursors.get(key);
-        return cursor != null && call.name().equals(cursor.value().tool())
-                && call.arguments().get("text").equals(cursor.value().query());
+        return cursor != null && call.name().equals(cursor.tool())
+                && call.arguments().get("text").equals(cursor.query());
     }
 
     Supplier<ResourcePage> discovery(String provider, Tool.Call call, int pageSize) {
-        var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(c -> c.value().raw());
+        var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(Continuation::raw);
         var query = new ResourceQuery(call.arguments().get("text"), pageSize, cursor);
-        return () -> fetch(directory, role, provider, query);
+        return () -> fetch(provider, query);
     }
 
-    private static ResourcePage fetch(ResourceDirectory directory, Role role, String provider, ResourceQuery query) {
+    private ResourcePage fetch(String provider, ResourceQuery query) {
         var page = directory.discover(role, provider, query);
         var results = new LinkedHashMap<ResourceRef, Resource>();
         var unresolved = page.items().stream().map(Resource::ref).filter(r -> r.revision().isEmpty()).toList();
         var descriptions = directory.requireAll(role, DESCRIBE, unresolved);
         for (var item : page.items()) {
-            var ref = item.ref();
-            if (ref.revision().isEmpty()) {
-                ref = descriptions.get(ref).ref();
-            }
+            var ref = descriptions.getOrDefault(item.ref(), item).ref();
             if (results.putIfAbsent(ref, new Resource(ref, item.descriptor())) != null) {
                 throw new IllegalStateException("Duplicate resolved candidate");
             }
@@ -147,30 +133,25 @@ final class StageResources {
         var next = page.nextCursor().map(raw -> continuations.computeIfAbsent(
                 new Continuation(call.name(), call.arguments().get("text"), raw), key -> new Cursor(token("p"), key))).orElse(null);
         if (next != null) text.add("cursor=" + next.token());
-        var projected = new Page(results, next, text.toString());
-        pages.put(call.id(), projected);
-        return new Observation(observation.turn(), observation.version(), call, observation.status(), projected.text());
+        var body = text.toString();
+        exchanges.put(call.id(), new Page(results, next, body, page.items().stream().map(Resource::ref).toList()));
+        return new Observation(observation.turn(), observation.version(), call, observation.status(), body);
     }
 
     void observed(Observation result) {
         if (result.status() != Observation.Status.SUCCESS) return;
         String id = result.call().id();
-        var page = pages.get(id);
-        if (page != null) {
-            events.accept(new ResourceEvent(ResourceEvent.Kind.DISCOVERED, id,
-                    page.items().values().stream().map(Resource::ref).toList()));
-        }
-        var read = reads.get(id);
-        if (read != null && read.source() != null) {
-            events.accept(new ResourceEvent(ResourceEvent.Kind.OBSERVED, id, List.of(read.ref())));
-        }
+        var exchange = exchanges.get(id);
+        if (exchange == null || exchange instanceof Read read && read.source() == null) return;
+        var kind = exchange instanceof Page ? ResourceEvent.Kind.DISCOVERED : ResourceEvent.Kind.OBSERVED;
+        events.accept(new ResourceEvent(kind, id, exchange.refs()));
     }
 
     /** Called after rendering only for intact exchanges, before the budget pass. */
     Observation annotate(Observation raw) {
         var id = raw.call().id();
-        var read = reads.get(id);
-        if (read == null || read.source() == null || raw.status() != Observation.Status.SUCCESS) return raw;
+        if (!(exchanges.get(id) instanceof Read read) || read.source() == null
+                || raw.status() != Observation.Status.SUCCESS) return raw;
         return annotated.computeIfAbsent(id, ignored -> new Observation(raw.turn(), raw.version(), raw.call(),
                 raw.status(), "source=" + read.source() + "\n" + raw.text(), raw.evidence()));
     }
@@ -179,12 +160,8 @@ final class StageResources {
         var refs = new LinkedHashSet<ResourceRef>();
         pinned.values().forEach(resource -> refs.add(resource.ref()));
         for (var observation : request.observations()) {
-            if (observation.status() != Observation.Status.SUCCESS) continue;
-            var id = observation.call().id();
-            var page = pages.get(id);
-            if (page != null) page.items().values().forEach(item -> refs.add(item.ref()));
-            var read = reads.get(id);
-            if (read != null) refs.add(read.ref());
+            var exchange = exchanges.get(observation.call().id());
+            if (exchange != null && observation.status() == Observation.Status.SUCCESS) refs.addAll(exchange.refs());
         }
         return directory.requireAll(role, SEND, refs);
     }
@@ -219,7 +196,7 @@ final class StageResources {
 
     /** Rebuild the live grant set from exactly the blocks selected by this budget pass. */
     ModelRequest select(ModelRequest request) {
-        if (pinned.isEmpty() && pages.isEmpty() && reads.isEmpty()) return request;
+        if (pinned.isEmpty() && exchanges.isEmpty()) return request;
         visible.clear();
         sources.clear();
         cursors.clear();
@@ -234,8 +211,8 @@ final class StageResources {
         for (var observation : request.observations()) {
             if (observation.status() != Observation.Status.SUCCESS) continue;
             var id = observation.call().id();
-            var page = pages.get(id);
-            if (page != null) {
+            var exchange = exchanges.get(id);
+            if (exchange instanceof Page page) {
                 boolean intact = page.text().equals(observation.text());
                 page.items().forEach((alias, resource) -> {
                     var projected = target(alias, resource, true, authorized);
@@ -245,14 +222,11 @@ final class StageResources {
                     }
                 });
                 if (intact && page.cursor() != null) {
-                    cursors.put(page.cursor().token(), page.cursor());
+                    cursors.put(page.cursor().token(), page.cursor().value());
                     selectedCursors.put(id, page.cursor().token());
                 }
-            }
-            var read = reads.get(id);
-            if (read == null) continue;
-            // Only the exact annotation selected by TurnInputs carries provenance, never a parsed string.
-            if (annotated.get(id) == observation) {
+            } else if (exchange instanceof Read read && annotated.get(id) == observation) {
+                // Only the exact annotation selected by TurnInputs carries provenance.
                 sources.put(read.source(), new Citation(read.ref(), observation.call().name()));
                 selectedSources.put(id, read.source());
             }
