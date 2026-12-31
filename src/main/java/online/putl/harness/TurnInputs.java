@@ -8,13 +8,7 @@ import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 
@@ -31,46 +25,45 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
                           UnaryOperator<Observation> annotateIntact, String limits) {
         List<Block> instructions = environment.instructions().stream()
                 .map(i -> new Block(Kind.INSTRUCTION, "@rule/" + i.source(), i.text(), 0, true)).toList();
-        var inputs = new ArrayList<>(targets);
+        var inputs = new ArrayList<List<Block>>();
+        targets.forEach(block -> inputs.add(List.of(block)));
         var writable = role.writable().isEmpty() ? "" : " writable=" + new TreeSet<>(role.writable());
-        inputs.add(Block.data("@turn", "turn=" + turn + "/" + maxTurns + writable + limits, 0, true));
-        if (!environment.location().isBlank()) {
-            inputs.add(Block.data("@location", environment.location(), 0, true));
-        }
-        new TreeMap<>(environment.facts()).forEach((name, value) ->
-                inputs.add(Block.data("@fact/" + name, value, 0, true)));
-        for (var tool : tools) {
-            inputs.add(Block.data("@tool/" + tool.name(), tool.describe(), 0, true));
-        }
+        inputs.add(required("@turn", "turn=" + turn + "/" + maxTurns + writable + limits));
+        if (!environment.location().isBlank()) inputs.add(required("@location", environment.location()));
+        new TreeMap<>(environment.facts()).forEach((name, value) -> inputs.add(required("@fact/" + name, value)));
+        for (var tool : tools) inputs.add(required("@tool/" + tool.name(), tool.describe()));
+
         // Selection prefers recent evidence. Native tool exchanges retain chronological order.
         var projected = new LinkedHashMap<String, Observation>();
-        var sizes = new HashMap<Integer, Integer>();
-        var groups = new HashMap<String, Integer>();
-        for (var raw : history) sizes.merge(raw.turn(), 1, Integer::sum);
         var coverage = new ReadCoverage();
-        int index = 0;
-        for (var raw : history) {
-            int size = sizes.get(raw.turn());
-            String source = "@observation/" + raw.turn();
-            if (size > 1) {
-                source += "/" + index;
-                if (index == 0) groups.put(source, size);
-                index = (index + 1) % size;
+        for (int start = 0; start < history.size();) {
+            int origin = history.get(start).turn();
+            int end = start + 1;
+            while (end < history.size() && history.get(end).turn() == origin) end++;
+            var group = new ArrayList<Block>(end - start);
+            for (int i = start; i < end; i++) {
+                var raw = history.get(i);
+                var source = "@observation/" + origin + (end - start == 1 ? "" : "/" + (i - start));
+                var output = renderer.project(raw, turn - origin);
+                boolean intact = raw.text().equals(output.text()) && raw.evidence().equals(output.evidence());
+                var observation = intact ? annotateIntact.apply(raw) : new Observation(origin, raw.version(),
+                        raw.call(), raw.status(), output.text(), output.evidence());
+                projected.put(source, observation);
+                if (intact && raw.evidence().size() == 1 && assembler.canReplaceRead(raw.call().name())) {
+                    coverage.reads.put(source, raw);
+                }
+                group.add(Block.data(source, observation.describe(), origin, origin == turn - 1));
             }
-            var output = renderer.project(raw, turn - raw.turn());
-            boolean unchanged = raw.text().equals(output.text()) && raw.evidence().equals(output.evidence());
-            var observation = unchanged ? annotateIntact.apply(raw)
-                    : new Observation(raw.turn(), raw.version(), raw.call(), raw.status(), output.text(), output.evidence());
-            projected.put(source, observation);
-            if (unchanged && raw.evidence().size() == 1 && assembler.canReplaceRead(raw.call().name())) {
-                coverage.reads.put(source, raw);
-            }
-            boolean latest = observation.turn() == turn - 1;
-            inputs.add(Block.data(source, observation.describe(), observation.turn(), latest));
+            inputs.add(group);
+            start = end;
         }
-        var context = assembler.assemble(view, role, task, instructions, inputs, groups, coverage::select);
+        var context = assembler.assemble(view, role, task, instructions, inputs, coverage::select);
         context.omitted().forEach(projected::remove);
         return new ModelRequest(turn, context, tools, List.copyOf(projected.values()), cancelled);
+    }
+
+    private static List<Block> required(String source, String text) {
+        return List.of(Block.data(source, text, 0, true));
     }
 
     /** One budget pass, newest first. Only a selected, unmodified read can replace another. */

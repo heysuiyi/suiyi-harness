@@ -1,13 +1,6 @@
 package online.putl.harness;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.ConcurrentModificationException;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
@@ -61,9 +54,7 @@ public final class ContextAssembler {
         return new ContextAssembler(budget, measure, contributors, tools);
     }
 
-    boolean canReplaceRead(String tool) {
-        return replaceableReads.contains(tool);
-    }
+    boolean canReplaceRead(String tool) { return replaceableReads.contains(tool); }
 
     /** Include one artifact if readable. Missing required input stops the turn. */
     public static Contributor artifact(String key, int priority, boolean required) {
@@ -92,41 +83,39 @@ public final class ContextAssembler {
     }
 
     public static final class BudgetExceeded extends IllegalStateException {
-        public BudgetExceeded(String source) {
-            super("Budget exceeded at " + source);
-        }
+        public BudgetExceeded(String source) { super("Budget exceeded at " + source); }
     }
 
-    Context assemble(ArtifactStore.Snapshot view, Role role, String task, List<Block> rules, List<Block> inputs,
-                     Map<String, Integer> groupSizes, Predicate<List<Block>> selectIfFits) {
+    /** A candidate is one indivisible budget unit, including all results of a batch. */
+    Context assemble(ArtifactStore.Snapshot view, Role role, String task, List<Block> rules,
+                     List<List<Block>> data, Predicate<List<Block>> selectIfFits) {
         if (task.isBlank()) throw new IllegalArgumentException("Empty task");
-        var candidates = new ArrayList<>(rules);
+        var candidates = new ArrayList<List<Block>>();
+        rules.forEach(rule -> candidates.add(List.of(rule)));
         if (!role.instructions().isBlank()) {
-            candidates.add(new Block(Kind.INSTRUCTION, "role", role.instructions(), 0, true));
+            candidates.add(List.of(new Block(Kind.INSTRUCTION, "role", role.instructions(), 0, true)));
         }
-        candidates.add(new Block(Kind.TASK, "task", task, 0, true));
-        var data = new ArrayList<>(inputs);
+        candidates.add(List.of(new Block(Kind.TASK, "task", task, 0, true)));
+        int fixed = candidates.size();
+        candidates.addAll(data);
         for (var contributor : contributors) {
             for (var block : contributor.contribute(view, role, task)) {
                 if (block.kind() != Kind.DATA) throw new IllegalArgumentException("Expected data");
                 if (block.source().startsWith("@")) {
                     throw new IllegalArgumentException("Reserved runtime source: " + block.source());
                 }
-                data.add(block);
+                candidates.add(List.of(block));
             }
         }
-        data.sort(Comparator.comparing(Block::required).thenComparingInt(Block::priority).reversed());
-        candidates.addAll(data);
+        var priority = Comparator.comparing(Block::required).thenComparingInt(Block::priority).reversed();
+        candidates.subList(fixed, candidates.size()).sort(Comparator.comparing(group -> group.get(0), priority));
 
         Set<String> sources = new HashSet<>();
         var included = new ArrayList<Block>();
         var omitted = new ArrayList<String>();
         int used = 0;
-        // Members of one decision have identical priority and remain adjacent after the stable sort.
-        for (int i = 0; i < candidates.size();) {
-            var first = candidates.get(i);
-            int end = i + groupSizes.getOrDefault(first.source(), 1);
-            var group = candidates.subList(i, end);
+        for (var group : candidates) {
+            var first = group.get(0);
             long cost = 0;
             for (var block : group) {
                 if (!sources.add(block.source())) throw new IllegalArgumentException("Duplicate source: " + block.source());
@@ -142,7 +131,6 @@ public final class ContextAssembler {
             } else {
                 group.forEach(block -> omitted.add(block.source()));
             }
-            i = end;
         }
         return new Context(view.version(), role.id(), included, omitted, used);
     }
