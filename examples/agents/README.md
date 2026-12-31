@@ -9,7 +9,7 @@
 ```powershell
 mvn install
 mvn -f examples/agents/pom.xml verify
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.agents.WritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1.jar" online.putl.example.agents.WritingExample
 ```
 
 在 macOS 或 Linux 上把类路径中的分号替换为冒号。程序依次输出写作建议、独立审稿报告、选区预览和应用结果，最后演示三种审批方式。示例中两次成功改稿各自作用于不同的初稿，保存版本均为 v2。

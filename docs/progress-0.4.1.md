@@ -1,6 +1,6 @@
-# 0.4.1 开发版实现与验收
+# 0.4.1 正式版实现与验收
 
-本次复核以 [0.4.0 正式版](release-0.4.0.md) 为基线。构建版本为 `0.4.1-SNAPSHOT`。按[设计文档的 35 项验收标准](design-0.4.1.md#9-验收标准)分别检查核心、业务示例和兼容性。
+本次复核以 [0.4.0 正式版](release-0.4.0.md) 为基线。构建版本为 [0.4.1](release-0.4.1.md)。按[设计文档的 35 项验收标准](design-0.4.1.md#9-验收标准)分别检查核心、业务示例和兼容性。
 
 ## 实现范围
 
@@ -25,10 +25,10 @@ mvn install
 mvn -f examples/agents/pom.xml verify
 mvn -f examples/workspace/pom.xml verify
 mvn -f examples/inspection/pom.xml verify
-jdeps --print-module-deps target/suiyi-harness-0.4.1-SNAPSHOT.jar
+jdeps --print-module-deps target/suiyi-harness-0.4.1.jar
 ```
 
-- 从 Git 导出的独立源码目录中，核心 268 项有 267 项通过。与基线相同，Windows 账户没有创建符号链接的权限，`ProjectEnvironmentTest.rejectsSymbolicLinksForBothDirectoriesAndRules` 跳过。Agent 示例 18 项和文档工作区 9 项全部通过。
+- 从 Git 导出的独立源码目录中，核心 269 项有 268 项通过。与基线相同，Windows 账户没有创建符号链接的权限，`ProjectEnvironmentTest.rejectsSymbolicLinksForBothDirectoriesAndRules` 跳过。Agent 示例 18 项和文档工作区 10 项全部通过。
 - 运行 [WritingExample](../examples/agents/src/main/java/online/putl/example/agents/WritingExample.java)、并发编辑和三个 Inspection 入口。并发编辑得到一次成功与一次冲突。Inspection 工程没有单元测试。
-- 对照旧 JAR 与新 JAR，旧版 957 项公开或受保护的类型、成员及记录结构全部保留。`javap` 显示主版本 61，`jdeps` 只列出 `java.base`。
+- 对照 0.4.0 与 0.4.1 的 JAR，公开或受保护的类型、成员及记录结构从 957 项增加到 986 项，旧版 957 项全部保留。`javap` 显示主版本 61，`jdeps` 只列出 `java.base`。
 - 编程、写作、审批、提案、流式示例，以及 `Inspection`、`SharedWorkspace`、`ConfirmedUpdate` 共 8 个入口，分别以旧字节码搭配旧 JAR、旧字节码搭配新 JAR、重新编译搭配新 JAR 运行，三组输出一致。

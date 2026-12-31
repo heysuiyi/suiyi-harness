@@ -4,10 +4,7 @@
 
 [快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
 
-| 版本 | 如何获取 | 适用场景 |
-| --- | --- | --- |
-| [0.4.1-SNAPSHOT 开发版](docs/progress-0.4.1.md) | 在当前源码根目录执行 `mvn install` | 使用 `@Agent`、`AGENT.md`、`SKILL.md` 和按任务激活的共享技能 |
-| [0.4.0 正式版](docs/release-0.4.0.md) | 通过 Nexus 的 `maven-public` 获取 | 使用 `HarnessOptions`、`WorkspaceModule` 和每轮额度快照 |
+**[0.4.1 正式版](docs/release-0.4.1.md)** 支持用 `@Agent` 和 `AGENT.md` 定义助手，多个助手可以共享 `SKILL.md`，按任务激活技能。Maven 坐标为 `online.putl:suiyi-harness:0.4.1`。
 
 ## 能解决什么问题
 
@@ -26,7 +23,7 @@
 ```powershell
 mvn install
 mvn -f examples/agents/pom.xml verify
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.agents.WritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1.jar" online.putl.example.agents.WritingExample
 ```
 
 控制台先输出写作建议、独立审稿报告和选区预览，随后演示三种审批方式。示例中的两次保存分别针对两篇稿件。
@@ -46,7 +43,7 @@ java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml verify
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址，试试这两个操作。
@@ -58,17 +55,17 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.1-SNAPSHOT.
 
 ### 用于其他项目
 
-使用 **0.4.1 的 Agent 和技能接口**时，先在本仓库执行 `mvn install`，再在业务项目中加入以下依赖。
+配置 Nexus 聚合仓库 `maven-public` 的读取权限，在业务项目中加入以下依赖。也可以在本仓库根目录执行 `mvn install`，将同一版本安装到本地 Maven 仓库。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.4.1-SNAPSHOT</version>
+  <version>0.4.1</version>
 </dependency>
 ```
 
-使用 Nexus 正式版时，配置 `maven-public` 的读取权限，将 `<version>` 设为 `0.4.0`。已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。可参考 [0.4.0 升级指南](docs/release-0.4.0.md)和 [0.4.1 兼容性验证](docs/progress-0.4.1.md#构建与兼容性)。
+从 0.4.0 升级时，已有的 `Harness.builder()`、`Workspace` 和普通、流式模型 lambda 可以继续使用。详见 [0.4.1 升级指南](docs/release-0.4.1.md)和[兼容性验证](docs/progress-0.4.1.md#构建与兼容性)。
 
 ## Agent 与共享技能
 
@@ -322,7 +319,7 @@ try (var space = harness.openWorkspace(workspaceId, verifiedScope);
 | `SERIAL` | 允许同轮提出多个请求，按顺序逐项执行 |
 | `PARALLEL` | 允许独立操作在 `maxConcurrency` 上限内同时执行 |
 
-例如，允许模型一轮申请读取三篇文章，同时最多执行两项。0.4.0 可以把这组参数交给多个助手复用。以下配置类型均位于 [online.putl.harness.config](src/main/java/online/putl/harness/config/)。
+例如，允许模型一轮申请读取三篇文章，同时最多执行两项。多个助手可以复用这组参数。以下配置类型均位于 [online.putl.harness.config](src/main/java/online/putl/harness/config/)。
 
 ```java
 var options = HarnessOptions.builder()
@@ -373,7 +370,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "../../target/suiyi-harness-0.4.1-SNAPSHOT.jar"
+$jar = "../../target/suiyi-harness-0.4.1.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate

@@ -1,6 +1,6 @@
 # suiyi-harness 0.4.1 设计 · Agent 身份、模块复用与显式调用
 
-**0.4.1-SNAPSHOT 开发版。** 基线为 [0.4.0 正式版](release-0.4.0.md)（[`f0ab2f3`](https://github.com/heysuiyi/suiyi-harness/commit/f0ab2f3d6f53bbd8fbd4e31cff252eda30db69ef)）。目标环境为 Java 17+，核心继续只依赖 `java.base`。新增接口和[普通 Java 示例](../examples/agents/README.md)已实现。下文的界面、Spring 装配和 Chat Book 迁移为应用侧设计。
+**[0.4.1 正式版](release-0.4.1.md)。** 基线为 [0.4.0 正式版](release-0.4.0.md)（[`f0ab2f3`](https://github.com/heysuiyi/suiyi-harness/commit/f0ab2f3d6f53bbd8fbd4e31cff252eda30db69ef)）。目标环境为 Java 17+，核心继续只依赖 `java.base`。新增接口和[普通 Java 示例](../examples/agents/README.md)已实现。下文的界面、Spring 装配和 Chat Book 迁移为应用侧设计。
 
 **一段对话只绑定一个 Agent。** 在写作对话中，始终由写作助手回复。作者选中文章正文后，可以在编辑器中点击「润色」。审批和独立审稿各有自己的业务入口与执行上下文，不参与聊天。
 
@@ -203,7 +203,7 @@ flowchart LR
 
 ### 3.1 最小公开接口
 
-下表为**开发版新增的接口**。[Agent、AgentDefinition 和 Skill](../src/main/java/online/putl/harness/agent/) 位于 `online.putl.harness.agent`。原有公开类型保留包名和签名。
+下表列出 **0.4.1 新增的接口**。[Agent、AgentDefinition 和 Skill](../src/main/java/online/putl/harness/agent/) 位于 `online.putl.harness.agent`。原有公开类型保留包名和签名。
 
 | 入口 | 约定 |
 | --- | --- |
