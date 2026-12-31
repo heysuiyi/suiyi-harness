@@ -24,7 +24,7 @@ Harness.build()        固定模型、通用工具、工作区定义和运行方
         WorkspaceView  按角色和任务收集当前环境、指令、开关和操作目标
         WorkspaceTurn  组装模型请求，绑定本轮所见工具和目标
         ModelClient    Use → 单次调用，Batch → 多次调用，Ask → 提问，Finish → 验收
-        ToolScheduler  按声明分组，ToolBatch 逐项授权、执行并按原序汇总
+        ToolScheduler  按相邻模式识别并行组，ToolBatch 逐项授权、执行并按原序汇总
     Session.close()    清理读取记录、订阅和会话自有对象
   WorkspaceHandle.close()  在会话与资源访问全部结束后释放提供者自有对象
 ```
@@ -44,7 +44,7 @@ Harness.build()        固定模型、通用工具、工作区定义和运行方
 | [HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java) | 用 `Plan` 指定阶段和验收条件，分配剩余轮次，将进度交给当前会话 |
 | [ArtifactStore](../src/main/java/online/putl/harness/ArtifactStore.java) | 只保存一次任务内的阶段成果，按角色检查读写权限与提交版本 |
 | [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) | 依赖 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java) 和 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java)，推进决策、调用与验收 |
-| [ToolRun](../src/main/java/online/putl/harness/core/ToolRun.java)、[ToolScheduler](../src/main/java/online/putl/harness/core/ToolScheduler.java)、[ToolBatch](../src/main/java/online/putl/harness/core/ToolBatch.java) | 分别管理运行内共享的额度和线程池、按工具模式制定分组计划、执行一次决策并按位置汇总 |
+| [ToolRun](../src/main/java/online/putl/harness/core/ToolRun.java)、[ToolScheduler](../src/main/java/online/putl/harness/core/ToolScheduler.java)、[ToolBatch](../src/main/java/online/putl/harness/core/ToolBatch.java) | 分别管理运行内共享的额度和线程池、按位置识别并行组与串行屏障、执行一次决策并按位置汇总 |
 | [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) | 按名称注册工具，检查调用参数、权限和审批，记录执行结果 |
 | [SnapshotResources](../src/main/java/online/putl/harness/resources/SnapshotResources.java) | 可选的文本资源实现，按当前读取范围选择目录规则与技能摘要 |
 

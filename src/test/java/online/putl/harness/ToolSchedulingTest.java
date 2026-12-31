@@ -70,6 +70,15 @@ class ToolSchedulingTest {
         assertThrows(IllegalArgumentException.class, () -> Harness.builder().maxConcurrency(0));
     }
 
+    @Test void isolatedParallelCallsStayOnTheOwnerAcrossBarriers() {
+        var read = new Tool(spec, i -> true, i -> Thread.currentThread() == owner ? "owner" : "worker");
+        var wait = new Tool(new Tool.Spec("wait", "Wait", Map.of()), i -> true, i -> "wait");
+        var result = Harness.builder().tool(read, PARALLEL).tool(wait, SERIAL).maxCallsPerTurn(3).maxConcurrency(3)
+                .model(r -> r.turn() == 1 ? Decision.batch(read(0), new Tool.Call("1", "wait", Map.of()), read(2))
+                        : new Decision.Finish("done")).build().run("read");
+        assertEquals(List.of("owner", "wait", "owner"), result.observations().stream().map(Observation::text).toList());
+    }
+
     @Test void progressMayArriveOutOfOrderButFeedbackAndDiagnosticsFollowInput() {
         var first = new CountDownLatch(1);
         var second = new CountDownLatch(1);

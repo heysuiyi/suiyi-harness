@@ -5,8 +5,7 @@ import online.putl.harness.client.ModelRequest;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.runtime.observation.Observation;
-import online.putl.harness.runtime.tool.ExecutionMode;
-import online.putl.harness.runtime.tool.Tool;
+import online.putl.harness.runtime.tool.*;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -48,43 +47,30 @@ final class ToolBatch {
 
     List<Slot> execute(List<Decision.Use> calls, List<ExecutionMode> modes) {
         for (int i = 0; i < calls.size(); i++) slots.add(new Slot(i, modes.get(i)));
-        for (var group : ToolScheduler.plan(modes, run.concurrency())) {
-            if (cancellation.getAsBoolean()) break;
-            executeGroup(group, calls);
-        }
-        if (interrupted) Thread.currentThread().interrupt();
-        return slots;
-    }
-
-    private void executeGroup(ToolScheduler.Group group, List<Decision.Use> calls) {
         int active = 0;
         try {
-            for (int i = group.start(); i < group.end(); i++) {
-                if (active == group.capacity()) {
-                    completed.acquire();
-                    active--;
-                }
+            for (var slot : slots) {
+                boolean parallel = run.concurrency() > 1 && ToolScheduler.parallel(modes, slot.index);
+                // Wait for one free worker or drain the whole group before a serial barrier.
+                int waitFor = parallel ? Math.max(0, active + 1 - run.concurrency()) : active;
+                if (waitFor > 0) completed.acquire(waitFor);
+                active -= waitFor;
                 if (cancellation.getAsBoolean()) break;
-                var slot = slots.get(i);
                 try {
-                    slot.bind(calls.get(i));
+                    slot.bind(calls.get(slot.index));
                     if (cancellation.getAsBoolean()) {
                         slot.close();
                         break;
                     }
-                    if (group.capacity() > 1 && slot.dispatch.parallel()) {
-                        run.submit(() -> {
-                            try { slot.execute(); }
-                            finally { completed.release(); }
-                        });
+                    if (parallel && slot.dispatch.parallel()) {
+                        run.submit(slot::executeOnWorker);
                         active++;
-                    } else {
-                        slot.execute();
-                    }
+                    } else slot.execute();
                 } catch (RuntimeException | Error failure) {
                     slot.error = failure;
                     slot.close();
                     cancellation.stopping = true;
+                    break;
                 }
             }
         } catch (InterruptedException stop) {
@@ -97,6 +83,8 @@ final class ToolBatch {
             // Cancelling a Future cannot prove the worker has left the host handler.
             if (active != 0) completed.acquireUninterruptibly(active);
         }
+        if (interrupted) Thread.currentThread().interrupt();
+        return slots;
     }
 
     /** Called only after publishing real observations, including those returned during cancellation. */
@@ -135,6 +123,11 @@ final class ToolBatch {
                 if (channel != null && !cancellation.stopping) channel.accept(text);
             }, use.data().value());
             dispatch = turn.bind(request, use.call(), attempt, cancellation);
+        }
+
+        private void executeOnWorker() {
+            try { execute(); }
+            finally { completed.release(); }
         }
 
         private void execute() {
