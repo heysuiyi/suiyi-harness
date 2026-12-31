@@ -95,6 +95,9 @@ final class AgentConfiguration {
         var identity = AgentDefinition.from(ApprovalAgent.class);
         var materials = Workspace.builder().install(ArticleModules.NO_TOOLS).resource("materials", ctx -> {
             var input = ctx.input(ApprovalAgent.Material.class);
+            ctx.communication(new Communication() {
+                @Override public boolean cancelled() { return input.cancelled().getAsBoolean(); }
+            });
             ctx.authorizingRequests(request -> input.canSend().getAsBoolean());
             ctx.data((snapshot, role, task) -> List.of(
                     Block.data("proposal/request", input.request(), 0, true),
