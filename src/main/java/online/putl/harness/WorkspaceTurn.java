@@ -8,17 +8,10 @@ import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
-import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ExecutionMode;
-import online.putl.harness.runtime.tool.ToolRegistry;
+import online.putl.harness.runtime.tool.*;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
-import java.util.function.UnaryOperator;
+import java.util.*;
+import java.util.function.*;
 
 /** The input and the tool dispatch share this decision's snapshot and host bindings. */
 record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
@@ -32,19 +25,19 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
                 new StageResources(null, role, List.of(), ignored -> {}));
     }
 
-    @Override
-    public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled) {
+    @Override public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+                                          BooleanSupplier cancelled) {
         return prepare(task, turn, maxTurns, history, cancelled, -1);
     }
 
     @Override public ExecutionMode mode(String name) { return tools.mode(name); }
 
-    @Override
-    public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
-                                BooleanSupplier cancelled, int availableCalls) {
+    @Override public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+                                          BooleanSupplier cancelled, int availableCalls) {
         var view = artifacts.view(role);
         if (!history.isEmpty()) checkVersion(history.get(0).version());
-        var visible = tools.visible(role).stream().filter(t -> !disabled.contains(t.name())).toList();
+        var visible = tools.visible(role);
+        if (!disabled.isEmpty()) visible = visible.stream().filter(t -> !disabled.contains(t.name())).toList();
         var inputs = new TurnInputs(environment, visible, history, renderer);
         String limits = availableCalls < 0 ? "" : " maxCalls=" + availableCalls + " singleOnly="
                 + visible.stream().map(Tool.Spec::name).filter(n -> mode(n) == ExecutionMode.SINGLE).toList();
@@ -53,33 +46,29 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
         return resources.select(request);
     }
 
-    @Override
-    public void checkVersion(long expected) {
-        artifacts.checkVersion(expected);
-    }
+    @Override public void checkVersion(long expected) { artifacts.checkVersion(expected); }
 
-    @Override
-    public Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
+    @Override public Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
         var dispatch = bind(request, call, attempt, request.cancelled());
         return dispatch.merge().apply(dispatch.work().get());
     }
 
-    @Override
-    public Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
+    @Override public Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
         long version = request.context().version();
-        artifacts.checkVersion(version);
+        checkVersion(version);
         // A grant added after preparation only becomes visible on the next decision.
         if (request.tools().stream().noneMatch(spec -> spec.name().equals(call.name()))) {
             return new Dispatch(() -> new Observation(request.turn(), version, call, Observation.Status.DENIED,
                     "Tool call denied"), UnaryOperator.identity(), false);
         }
         var binding = new ResourceAdapters.Binding(resources);
-        var prepared = tools.prepare(role, request.turn(), version, call, stop, attempt, artifacts::checkVersion, binding::bind);
-        return new Dispatch(prepared.work(), binding::merge, prepared.authorized() && mode(call.name()) == ExecutionMode.PARALLEL);
+        var prepared = tools.prepare(role, request.turn(), version, call, stop, attempt,
+                artifacts::checkVersion, binding::bind);
+        boolean parallel = prepared.authorized() && mode(call.name()) == ExecutionMode.PARALLEL;
+        return new Dispatch(prepared.work(), binding::merge, parallel);
     }
 
-    @Override
-    public void observed(Observation result) {
+    @Override public void observed(Observation result) {
         result.evidence().forEach(onRead);
         resources.observed(result);
     }
@@ -88,13 +77,9 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
         return resources.resolveCitations(finish);
     }
 
-    @Override
-    public Optional<Citation> citation(String sourceId) {
-        return resources.citation(sourceId);
-    }
+    @Override public Optional<Citation> citation(String sourceId) { return resources.citation(sourceId); }
 
-    @Override
-    public long commit(long version, Map<String, String> changes) {
+    @Override public long commit(long version, Map<String, String> changes) {
         return artifacts.commit(version, role, changes);
     }
 }

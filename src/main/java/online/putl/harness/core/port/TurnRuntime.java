@@ -7,12 +7,8 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ExecutionMode;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
+import java.util.*;
+import java.util.function.*;
 
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
 public interface TurnRuntime {
