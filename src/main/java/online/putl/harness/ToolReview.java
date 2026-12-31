@@ -18,10 +18,10 @@ import static online.putl.harness.runtime.observation.Observation.Status.*;
 final class ToolReview {
     private static final String DIRECT_HINT = "本轮可用工具均无需逐次确认。";
     private final Approval policy;
-    private final Map<String, ReviewSpec> specs;
+    private final Map<String, ReviewSpec<?>> specs;
     private final Communication host;
 
-    ToolReview(Approval policy, Map<String, ReviewSpec> specs, Communication host) {
+    ToolReview(Approval policy, Map<String, ReviewSpec<?>> specs, Communication host) {
         this.policy = policy;
         this.specs = specs;
         this.host = host;
@@ -72,8 +72,15 @@ final class ToolReview {
         }
     }
 
-    private record Candidate(Decision.Use use, ReviewSpec spec, ResourceAdapters.Binding binding,
-                             ToolRegistry.Admission admission) {}
+    private record Candidate(Decision.Use use, ReviewSpec<?> spec, ResourceAdapters.Binding binding,
+                             ToolRegistry.Admission admission) {
+        // The registration pairs Tool<T> with ReviewSpec<? super T>. Admission has checked this
+        // exact input against the tool's class before it reaches the heterogeneous candidate list.
+        @SuppressWarnings("unchecked")
+        ApprovalItem item(int index, ApprovalTool tool) {
+            return ((ReviewSpec<Object>) spec).item(index, tool, use.data().value());
+        }
+    }
 
     private final class Review {
         private final WorkspaceTurn turn;
@@ -108,11 +115,6 @@ final class ToolReview {
                 }
                 var spec = specs.get(name);
                 var input = use.data().value();
-                if (!spec.accepts(input)) {
-                    reject(i, new Observation(request.turn(), version, use.call(), INVALID_ARGUMENTS,
-                            "Invalid tool input"), null);
-                    continue;
-                }
                 var binding = new ResourceAdapters.Binding(turn.resources());
                 var admission = turn.tools().admit(turn.role(), request.turn(), version, use.call(),
                         batch.cancelled(), input, binding::bind);
@@ -158,7 +160,7 @@ final class ToolReview {
                 }
                 int index = i;
                 var tool = describe(visible.get(candidate.use.call().name()), turn.tools());
-                items.add(callback(() -> candidate.spec.item(index, tool, candidate.use.data().value())));
+                items.add(callback(() -> candidate.item(index, tool)));
             }
             return items;
         }

@@ -20,7 +20,7 @@ public final class Harness {
     private final List<Skill> skills;
     private final Map<String, Tool<?>> tools;
     private final ApprovalRegistry approvals;
-    private final Map<String, ReviewSpec> reviews;
+    private final Map<String, ReviewSpec<?>> reviews;
     private final HarnessRuntime.Runner runtime;
     private final ResolvedHarnessOptions options;
 
@@ -102,7 +102,7 @@ public final class Harness {
 
     public static final class Builder {
         private final Map<String, Tool<?>> tools = new LinkedHashMap<>();
-        private final Map<String, ReviewSpec> reviews = new HashMap<>();
+        private final Map<String, ReviewSpec<?>> reviews = new HashMap<>();
         private final List<ApprovalRegistry.Registration> approvals = new ArrayList<>();
         private final List<String> defaults = new ArrayList<>();
         private ModelClient model;
@@ -124,7 +124,7 @@ public final class Harness {
         public Builder tool(Tool<?> tool) { ToolRegistry.register(tools, tool); return this; }
         public Builder tool(Tool<?> tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
 
-        public Builder tool(Tool<?> tool, ExecutionMode mode, ReviewSpec review) {
+        public <T> Builder tool(Tool<T> tool, ExecutionMode mode, ReviewSpec<? super T> review) {
             Objects.requireNonNull(review);
             tool(tool, mode);
             reviews.put(tool.spec().name(), review);

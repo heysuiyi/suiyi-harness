@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Definitions are shared. Eligibility is fixed at open and activation lasts for one serial run. */
 final class SessionSkills {
-    static final ReviewSpec LOADER = ReviewSpec.of(RiskLevel.LOW);
+    static final ReviewSpec<Object> LOADER = ReviewSpec.of(RiskLevel.LOW);
     private final Map<String, Skill> available = new LinkedHashMap<>();
     private final Set<String> active = new HashSet<>();
     private List<ContextAssembler.Block> catalog;

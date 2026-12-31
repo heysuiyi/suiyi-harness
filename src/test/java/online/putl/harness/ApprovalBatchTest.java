@@ -48,7 +48,7 @@ class ApprovalBatchTest {
         return new Decision.Batch(java.util.stream.IntStream.range(0, n).mapToObj(ApprovalBatchTest::edit).toList());
     }
 
-    private final ReviewSpec review = ReviewSpec.bound(HIGH, Edit.class, e -> {
+    private final ReviewSpec<Edit> review = ReviewSpec.of(HIGH).allowInputHandoff().material(e -> {
         projected++;
         return new Diff(e.text());
     });
@@ -63,8 +63,12 @@ class ApprovalBatchTest {
             });
 
     private Harness.Builder builder(Decision decision) {
+        return builder(decision, review);
+    }
+
+    private Harness.Builder builder(Decision decision, ReviewSpec<? super Edit> spec) {
         return Harness.builder().standardApprovals().workspace(ctx -> ctx.communication(channel))
-                .tool(tool, SERIAL, review).maxCallsPerTurn(8).maxToolCalls(8).maxTurns(2)
+                .tool(tool, SERIAL, spec).maxCallsPerTurn(8).maxToolCalls(8).maxTurns(2)
                 .traceLevel(TraceLevel.TOOLS).observe(e -> {
                     if (e instanceof RunEvent.ToolFinished finished) events.add(finished);
                 }).model(thenFinish(decision, "ok"));
@@ -143,6 +147,74 @@ class ApprovalBatchTest {
         assertEquals(1, projected);
         assertEquals(1, saved.size());
         assertEquals(List.of("private-0", "private-0"), writes);
+    }
+
+    @Test void exposingADiffDoesNotAuthorizeSavingTheCommand() {
+        var materialOnly = ReviewSpec.of(HIGH).material(Edit::text);
+        var waiting = reviewed(builder(edit(0), materialOnly), request -> {
+            var item = request.items().get(0);
+            assertEquals("diff-0", item.material(String.class).orElseThrow());
+            assertTrue(item.material(Edit.class).isEmpty());
+            return request.decide(i -> PENDING);
+        });
+        assertEquals(REJECTED, waiting.status());
+        assertTrue(saved.isEmpty());
+        assertTrue(writes.isEmpty());
+
+        var direct = reviewed(builder(edit(1), materialOnly), request -> request.decide(i -> ALLOW));
+        assertEquals(COMPLETED, direct.status());
+        assertEquals(List.of("private-1"), writes);
+    }
+
+    @Test void explicitHandoffCanKeepTheCommandEntirelyOutOfReview() {
+        var risk = ReviewSpec.of(HIGH);
+        var hostOnly = risk.allowInputHandoff();
+        var result = reviewed(builder(edit(0), hostOnly), request -> {
+            var item = request.items().get(0);
+            assertEquals(HIGH, item.risk());
+            assertTrue(item.material(Object.class).isEmpty());
+            return request.decide(i -> PENDING);
+        });
+        assertEquals(NEEDS_INPUT, result.status());
+        assertEquals(edit(0).data().value(), saved.get(0).items().get(0).command().orElseThrow()
+                .input(Edit.class).orElseThrow());
+        assertEquals(REJECTED, builder(edit(1), risk).build().run("x").status());
+        assertEquals(1, saved.size());
+        assertTrue(writes.isEmpty());
+    }
+
+    @Test void bothWorkspaceRegistrationsInferTheCommandAndKeepTheProjectionOnHandoff() {
+        var staticTools = Workspace.builder().tool(tool, SERIAL,
+                ReviewSpec.of(HIGH).material(Edit::text).allowInputHandoff()).communication(c -> channel).build();
+        Workspace dynamicTools = c -> {
+            c.communication(channel);
+            c.tool(tool, SERIAL, ReviewSpec.of(HIGH).allowInputHandoff().material(e -> e.text()));
+        };
+        for (var workspace : List.of(staticTools, dynamicTools)) {
+            var setup = Harness.builder().model(thenFinish(edit(0), "ok")).standardApprovals().workspace(workspace);
+            var result = reviewed(setup, request -> {
+                assertEquals("diff-0", request.items().get(0).material(String.class).orElseThrow());
+                return request.decide(i -> PENDING);
+            });
+            assertEquals(NEEDS_INPUT, result.status());
+        }
+        assertEquals(2, saved.size());
+        assertTrue(writes.isEmpty());
+    }
+
+    @Test void invalidInputNeverReachesMaterialAndBrokenProjectionNeverDispatches() {
+        var invalid = useTool("bad", "edit").withInput("not an edit");
+        var result = reviewed(builder(invalid), r -> fail("invalid input was reviewed"));
+        assertEquals(Observation.Status.INVALID_ARGUMENTS, result.observations().get(0).status());
+        assertEquals(0, authorized);
+        assertEquals(0, projected);
+        var failed = reviewed(builder(edit(0), ReviewSpec.of(HIGH).material(e -> {
+            throw new IllegalArgumentException(e.target());
+        })), r -> fail("no review material"));
+        assertEquals(RUNTIME_FAILED, failed.status());
+        assertFalse(failed.toString().contains("private-0"));
+        assertTrue(saved.isEmpty());
+        assertTrue(writes.isEmpty());
     }
 
     @Test void pendingHoldsEvenAllowedItemsAndExcludesUnsafePositionsFromTheReceipt() {

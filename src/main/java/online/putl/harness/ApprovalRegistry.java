@@ -44,7 +44,7 @@ final class ApprovalRegistry {
         return explicit == null ? defaultId.map(modes::get).orElse(null) : modes.get(explicit);
     }
 
-    void validate(Set<String> tools, Map<String, ReviewSpec> specs) {
+    void validate(Set<String> tools, Map<String, ReviewSpec<?>> specs) {
         if (enabled() && !tools.equals(specs.keySet())) {
             throw new IllegalStateException("Each tool requires its own review specification");
         }

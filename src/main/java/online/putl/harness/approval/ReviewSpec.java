@@ -3,33 +3,38 @@ package online.putl.harness.approval;
 import java.util.Objects;
 import java.util.function.Function;
 
-/** Host-only registration. Supply immutable commands and project only data authorized for the reviewer. */
-public final class ReviewSpec {
+/** Immutable host configuration. Review material and handing a command to the host are separate opt-ins. */
+public final class ReviewSpec<T> {
     private final RiskLevel risk;
-    private final Class<?> type;
-    private final Function<Object, ?> projection;
+    private final boolean handoff;
+    private final Function<? super T, ?> projection;
 
-    private ReviewSpec(RiskLevel risk, Class<?> type, Function<Object, ?> projection) {
+    private ReviewSpec(RiskLevel risk, boolean handoff, Function<? super T, ?> projection) {
         this.risk = Objects.requireNonNull(risk);
-        this.type = type;
+        this.handoff = handoff;
         this.projection = projection;
     }
 
-    /** No private input is disclosed to the reviewer or eligible for handoff. */
-    public static ReviewSpec of(RiskLevel risk) { return new ReviewSpec(risk, null, null); }
+    /** Risk alone applies to any tool, without disclosing a private command. */
+    public static ReviewSpec<Object> of(RiskLevel risk) {
+        return new ReviewSpec<>(risk, false, null);
+    }
 
-    /** Opt in to handing the original typed command to the trusted host, separately from its projection. */
-    public static <T> ReviewSpec bound(RiskLevel risk, Class<T> type, Function<? super T, ?> project) {
-        Objects.requireNonNull(type);
-        Objects.requireNonNull(project);
-        return new ReviewSpec(risk, type, value -> project.apply(type.cast(value)));
+    /** Permit the trusted host to receive the original immutable command in a pending batch. */
+    public ReviewSpec<T> allowInputHandoff() {
+        return handoff ? this : new ReviewSpec<>(risk, true, projection);
+    }
+
+    /** Only this projection is visible to the reviewer. The tool supplies the command type. */
+    public <C extends T> ReviewSpec<C> material(Function<? super C, ?> project) {
+        return new ReviewSpec<>(risk, handoff, Objects.requireNonNull(project));
     }
 
     public RiskLevel risk() { return risk; }
-    public boolean accepts(Object input) { return type == null || type.isInstance(input); }
-    public boolean canDefer(Object input) { return type == null ? input == null : type.isInstance(input); }
+    public boolean canDefer(Object input) { return input == null || handoff; }
 
-    public ApprovalItem item(int index, ApprovalTool tool, Object input) {
-        return new ApprovalItem(index, tool, projection == null ? null : Objects.requireNonNull(projection.apply(input)));
+    public ApprovalItem item(int index, ApprovalTool tool, T input) {
+        var material = projection == null || input == null ? null : Objects.requireNonNull(projection.apply(input));
+        return new ApprovalItem(index, tool, material);
     }
 }
