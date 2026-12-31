@@ -79,7 +79,7 @@ public final class Harness {
 
     Session openSession(ResourceDirectory directory, Runnable release, Object[] inputs) {
         var context = new WorkspaceContext(List.of(inputs), tools, directory);
-        try {
+        return OwnedResources.open(() -> {
             workspace.prepare(context);
             var state = agent ? new SessionSkills() : null;
             if (!skills.isEmpty()) {
@@ -89,14 +89,7 @@ public final class Harness {
             context.initialize(options.context().maxContextUnits());
             if (!skills.isEmpty()) state.resolve(skills, context.toolNames());
             return new Session(context, runtime, release, state);
-        } catch (RuntimeException | Error failure) {
-            try {
-                context.close();
-            } catch (RuntimeException cleanup) {
-                failure.addSuppressed(cleanup);
-            }
-            throw failure;
-        }
+        }, context::close);
     }
 
     /** A one-shot run never retains the temporary workspace. */

@@ -208,19 +208,21 @@ public final class WorkspaceContext {
         listeners.clear();
         histories.values().forEach(ReadHistory::clear);
         histories.clear();
-        var error = owned.release();
-        directory = null;
-        bindings.clear();
-        inputs = List.of();
-        permitted = invocation -> false;
-        send = request -> false;
-        tools.clear();
-        resources.clear();
-        views.clear();
-        data.clear();
-        channel = null;
-        assembler = null;
-        if (error != null) throw error;
+        try {
+            owned.close();
+        } finally {
+            directory = null;
+            bindings.clear();
+            inputs = List.of();
+            permitted = invocation -> false;
+            send = request -> false;
+            tools.clear();
+            resources.clear();
+            views.clear();
+            data.clear();
+            channel = null;
+            assembler = null;
+        }
     }
 
     private void configuring() {
