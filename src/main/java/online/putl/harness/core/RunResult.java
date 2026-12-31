@@ -4,11 +4,7 @@ import online.putl.harness.observability.InputTrace;
 import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.OptionalLong;
+import java.util.*;
 
 /** Host-only result. Observations may contain private data and must not be shared implicitly. */
 public record RunResult(Status status, String message, OptionalLong committedVersion,
@@ -68,9 +64,7 @@ public record RunResult(Status status, String message, OptionalLong committedVer
     public Optional<Failure> failure() { return Optional.ofNullable(details.failure); }
 
     /** Recheck current user access when following these locations. */
-    public List<Citation> citations() {
-        return status == Status.COMPLETED ? details.citations : List.of();
-    }
+    public List<Citation> citations() { return status == Status.COMPLETED ? details.citations : List.of(); }
 
     public <T> List<T> metadata(Class<T> type) {
         return details.metadata.stream().filter(type::isInstance).map(type::cast).toList();

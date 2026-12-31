@@ -4,26 +4,18 @@ import online.putl.harness.resource.Citation;
 import online.putl.harness.resource.ResourceRef;
 import online.putl.harness.runtime.tool.Tool;
 
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.function.Function;
 
 /** One model decision. A batch contains independent calls with all arguments already known. */
 public sealed interface Decision {
     /** The adapter owns the lifetime and immutability of any attached DTOs. */
     final class Data {
-        private static final Data EMPTY = new Data(null, null);
+        private static final Data EMPTY = new Data(null, null, List.of(), List.of());
         private final Object value;
         private final Object metadata;
         private final List<String> sourceIds;
         private final List<Citation> citations;
-
-        private Data(Object value, Object metadata) {
-            this(value, metadata, List.of(), List.of());
-        }
 
         private Data(Object value, Object metadata, List<String> sourceIds, List<Citation> citations) {
             this.value = value;
@@ -55,18 +47,16 @@ public sealed interface Decision {
 
         public Use(Tool.Call call) { this(call, Data.EMPTY); }
 
-        @Override public Use withMetadata(Object metadata) {
-            return new Use(call, data.withMetadata(metadata));
-        }
+        @Override public Use withMetadata(Object meta) { return new Use(call, data.withMetadata(meta)); }
 
         /** Bind the private argument to this dispatch only. The call contains public fields only. */
         public Use withInput(Object input) {
-            return new Use(call, new Data(Objects.requireNonNull(input), data.metadata()));
+            return new Use(call, new Data(Objects.requireNonNull(input), data.metadata, List.of(), List.of()));
         }
     }
 
     static Batch batch(Tool.Call... calls) {
-        return new Batch(java.util.Arrays.stream(calls).map(Use::new).toList());
+        return new Batch(Arrays.stream(calls).map(Use::new).toList());
     }
 
     record Batch(List<Use> calls, Data data) implements Decision {
@@ -81,9 +71,7 @@ public sealed interface Decision {
 
         public Batch(List<Use> calls) { this(calls, Data.EMPTY); }
 
-        @Override public Batch withMetadata(Object metadata) {
-            return new Batch(calls, data.withMetadata(metadata));
-        }
+        @Override public Batch withMetadata(Object meta) { return new Batch(calls, data.withMetadata(meta)); }
     }
 
     record Finish(String answer, Map<String, String> changes, Data data) implements Decision {
@@ -93,20 +81,13 @@ public sealed interface Decision {
             Objects.requireNonNull(data);
         }
 
-        public Finish(String answer, Map<String, String> changes) {
-            this(answer, changes, Data.EMPTY);
-        }
+        public Finish(String answer, Map<String, String> changes) { this(answer, changes, Data.EMPTY); }
+        public Finish(String answer) { this(answer, Map.of()); }
 
-        public Finish(String answer) {
-            this(answer, Map.of());
-        }
-
-        @Override public Finish withMetadata(Object metadata) {
-            return new Finish(answer, changes, data.withMetadata(metadata));
-        }
+        @Override public Finish withMetadata(Object meta) { return new Finish(answer, changes, data.withMetadata(meta)); }
 
         public Finish withValue(Object value) {
-            return new Finish(answer, changes, new Data(Objects.requireNonNull(value), data.metadata(),
+            return new Finish(answer, changes, new Data(Objects.requireNonNull(value), data.metadata,
                     data.sourceIds, data.citations));
         }
 
@@ -146,8 +127,6 @@ public sealed interface Decision {
 
         public Ask(String question) { this(question, Data.EMPTY); }
 
-        @Override public Ask withMetadata(Object metadata) {
-            return new Ask(question, data.withMetadata(metadata));
-        }
+        @Override public Ask withMetadata(Object meta) { return new Ask(question, data.withMetadata(meta)); }
     }
 }
