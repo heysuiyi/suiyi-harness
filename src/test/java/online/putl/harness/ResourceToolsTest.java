@@ -2,7 +2,6 @@ package online.putl.harness;
 
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -10,19 +9,14 @@ import online.putl.harness.runtime.tool.ExecutionMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.*;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import static online.putl.harness.ResourceFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.resource.ResourceAccess.Purpose.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,7 +25,6 @@ class ResourceToolsTest {
     private final ResourceRef a = ref("private-A");
     private final ResourceRef b = ref("private-B");
     private final TaskRequest task = new TaskRequest("inspect", List.of(a), WorkspaceFocus.EMPTY);
-    private final Tool.Spec spec = new Tool.Spec("inspect", "inspect", Map.of("ref", "target"));
     private final List<ResourceEvent> events = new ArrayList<>();
     private final List<ResourceQuery> searches = new ArrayList<>();
     private final AtomicBoolean revoked = new AtomicBoolean();
@@ -69,7 +62,7 @@ class ResourceToolsTest {
                     c.on(ResourceEvent.class, (actor, event) -> events.add(event));
                     var tools = c.resourceTools();
                     c.tool(tools.discoveryTool("find", "main", 2));
-                    c.tool(tools.on("main", spec, authorize, call -> {
+                    c.tool(tools.on("main", INSPECT, authorize, call -> {
                         executions.incrementAndGet();
                         return handle.apply(call);
                     }));
@@ -81,7 +74,7 @@ class ResourceToolsTest {
             var tools = c.resourceTools();
             var mode = ExecutionMode.SERIAL;
             c.tool(tools.discoveryTool("find", "main"), mode);
-            c.tool(tools.on("main", spec, call -> true, call -> call.observed(call.ref(), "found")), mode);
+            c.tool(tools.on("main", INSPECT, call -> true, call -> call.observed(call.ref(), "found")), mode);
         }).build();
         var h = Harness.builder().workspace(workspace).maxCallsPerTurn(3).model(r -> {
             if (r.turn() == 1) return new Decision.Batch(List.of(find("q", "test", ""),
@@ -93,12 +86,10 @@ class ResourceToolsTest {
             }
             return new Decision.Finish("done").citing(r.resources().sources().get("ok"));
         }).build();
-        try (var handle = h.openWorkspace("w", "owner"); var session = handle.openSession()) {
-            var result = session.run("find");
-            assertEquals(COMPLETED, result.status());
-            assertEquals(a, result.citations().get(0).ref());
-            assertEquals(1, searches.size());
-        }
+        var result = runInWorkspace(h, "find");
+        assertEquals(COMPLETED, result.status());
+        assertEquals(a, result.citations().get(0).ref());
+        assertEquals(1, searches.size());
     }
 
     @Test @Timeout(12) void overlappingPagesAndOutOfOrderReadsKeepTheirOwnSources() {
@@ -127,7 +118,7 @@ class ResourceToolsTest {
             });
             var tools = ctx.resourceTools();
             ctx.tool(tools.discoveryTool("find", "main"), ExecutionMode.PARALLEL);
-            ctx.tool(tools.on("main", spec, call -> true, call -> {
+            ctx.tool(tools.on("main", INSPECT, call -> true, call -> {
                 var id = call.invocation().call().id();
                 if (id.equals("A")) afterC.orTimeout(3, TimeUnit.SECONDS).join();
                 if (id.equals("B")) afterA.orTimeout(3, TimeUnit.SECONDS).join();
@@ -156,18 +147,16 @@ class ResourceToolsTest {
             return new Decision.Finish("done").citing(ids.stream().map(r.resources().sources()::get)
                     .toArray(String[]::new));
         }).build();
-        try (var h = harness.openWorkspace("w", "owner"); var session = h.openSession()) {
-            var result = session.run("find");
-            assertEquals(COMPLETED, result.status());
-            assertEquals(List.of("C", "A", "B"), List.copyOf(order));
-            assertEquals(List.of(a, b, third), result.citations().stream().map(Citation::ref).toList());
-            assertEquals(List.of("q1", "q2", "A", "B", "C"), events.stream().map(ResourceEvent::callId).toList());
-        }
+        var result = runInWorkspace(harness, "find");
+        assertEquals(COMPLETED, result.status());
+        assertEquals(List.of("C", "A", "B"), List.copyOf(order));
+        assertEquals(List.of(a, b, third), result.citations().stream().map(Citation::ref).toList());
+        assertEquals(List.of("q1", "q2", "A", "B", "C"), events.stream().map(ResourceEvent::callId).toList());
     }
 
     @Test void mixedBatchOnlyGrantsSourcesForTheSuccessfulRead() {
         var workspace = Workspace.builder().provider("main", b -> provider).resource("ops", ctx -> {
-            ctx.tool(ctx.resourceTools().on("main", spec, c -> !c.invocation().call().id().equals("no"),
+            ctx.tool(ctx.resourceTools().on("main", INSPECT, c -> !c.invocation().call().id().equals("no"),
                     c -> c.observed(c.ref(), "allowed")), ExecutionMode.PARALLEL);
             ctx.tool(Tool.bound(new Tool.Spec("bound", "Private", Map.of()), Long.class, n -> true,
                     (i, n) -> fail("invalid input reached authorization"), (i, n, out) -> fail()), ExecutionMode.PARALLEL);
@@ -184,11 +173,9 @@ class ResourceToolsTest {
             assertEquals(Set.of("ok"), r.resources().sources().keySet());
             return new Decision.Finish("done").citing(r.resources().sources().get("ok"));
         }).build();
-        try (var handle = harness.openWorkspace("w", "owner"); var session = handle.openSession()) {
-            var result = session.run(task);
-            assertEquals(COMPLETED, result.status());
-            assertEquals(List.of(a), result.citations().stream().map(Citation::ref).toList());
-        }
+        var result = runInWorkspace(harness, task);
+        assertEquals(COMPLETED, result.status());
+        assertEquals(List.of(a), result.citations().stream().map(Citation::ref).toList());
     }
 
     private Harness app(ModelClient model) {
@@ -199,16 +186,7 @@ class ResourceToolsTest {
         return new Decision.Use(new Tool.Call(id, "find", Map.of("text", text, "cursor", cursor)));
     }
 
-    private static Decision.Use inspect(String id, String ref) {
-        return new Decision.Use(new Tool.Call(id, "inspect", Map.of("ref", ref)));
-    }
-
-    private static String first(ModelRequest request) {
-        return request.resources().targets().get(0).token();
-    }
-
-    @Test
-    void candidatesAndCursorRemainOpaqueWithDistinctAliasesAndActualReadEvent() {
+    @Test void candidatesAndCursorRemainOpaqueWithDistinctAliasesAndActualReadEvent() {
         var app = app(request -> {
             assertFalse(request.toString().contains("private-"));
             var view = request.resources();
@@ -227,9 +205,7 @@ class ResourceToolsTest {
                 }
             };
         });
-        try (var handle = app.openWorkspace("w", "owner"); var s = handle.openSession()) {
-            assertEquals(COMPLETED, s.run("find").status());
-        }
+        assertEquals(COMPLETED, runInWorkspace(app, "find").status());
         assertEquals(List.of(new ResourceQuery("same", 2),
                 new ResourceQuery("same", 2, Optional.of("private-cursor"))), searches);
         assertEquals(List.of(new ResourceEvent(ResourceEvent.Kind.DISCOVERED, "search", List.of(a, b)),
@@ -237,8 +213,7 @@ class ResourceToolsTest {
                 new ResourceEvent(ResourceEvent.Kind.OBSERVED, "read", List.of(b))), events);
     }
 
-    @Test
-    void omittedDiscoveryRemovesPreviouslyVisibleTargetAndCursorGrants() {
+    @Test void omittedDiscoveryRemovesPreviouslyVisibleTargetAndCursorGrants() {
         var alias = new AtomicReference<String>();
         var app = app(call -> true, call -> call.observed(call.ref(), "X".repeat(550)))
                 .contextBudget(1060).model(r -> {
@@ -257,14 +232,11 @@ class ResourceToolsTest {
                             && o.status() == Observation.Status.DENIED));
                     return new Decision.Finish("ok");
                 }).build();
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(COMPLETED, s.run("check").status());
-        }
+        assertEquals(COMPLETED, runInWorkspace(app, "check").status());
         assertEquals(1, executions.get());
     }
 
-    @Test
-    void compactSearchResultsCanOmitDetailsWithoutAddingTheFullDescription() {
+    @Test void compactSearchResultsCanOmitDetailsWithoutAddingTheFullDescription() {
         var compact = new Discoverable() {
             @Override public Optional<Resource> resolve(ResourceAccess access, ResourceRef ref) {
                 return Optional.of(new Resource(ref, new ResourceDescriptor("section", "Overview", "private notes")));
@@ -283,13 +255,10 @@ class ResourceToolsTest {
                     assertFalse(r.toString().contains("private notes"));
                     return new Decision.Finish("ok");
                 }).build();
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(COMPLETED, s.run("look up a heading").status());
-        }
+        assertEquals(COMPLETED, runInWorkspace(app, "look up a heading").status());
     }
 
-    @Test
-    void repeatedPagesReuseStageLocalAliasesAndAllowRepetitionDetection() {
+    @Test void repeatedPagesReuseStageLocalAliasesAndAllowRepetitionDetection() {
         var app = app(call -> true, call -> fail()).stopOnRepetition(2, Set.of("find")).model(r -> {
             if (r.turn() > 1) {
                 assertEquals(2, r.resources().targets().size());
@@ -297,14 +266,11 @@ class ResourceToolsTest {
             }
             return find("q" + r.turn(), "same", "");
         }).build();
-        try (var h = app.openWorkspace("w", "owner"); var session = h.openSession()) {
-            assertEquals(NO_PROGRESS, session.run("find").status());
-            assertEquals(2, searches.size());
-        }
+        assertEquals(NO_PROGRESS, runInWorkspace(app, "find").status());
+        assertEquals(2, searches.size());
     }
 
-    @Test
-    void cursorMustBelongToThisQueryAndStageAndCannotBeSharedWithAnotherUser() {
+    @Test void cursorMustBelongToThisQueryAndStageAndCannotBeSharedWithAnotherUser() {
         var old = new AtomicReference<String>();
         var app = app(request -> {
             if (request.turn() == 1) return find("s", "x", old.get() == null ? "" : old.get());
@@ -323,8 +289,7 @@ class ResourceToolsTest {
         assertEquals(1, searches.size());
     }
 
-    @Test
-    void rawKeysOtherProvidersAndExpiredAliasesCannotReachTheService() {
+    @Test void rawKeysOtherProvidersAndExpiredAliasesCannotReachTheService() {
         var old = new AtomicReference<String>();
         var app = app(r -> {
             if (r.turn() == 1) {
@@ -348,8 +313,7 @@ class ResourceToolsTest {
         assertTrue(events.isEmpty());
     }
 
-    @Test
-    void revocationAfterDiscoveryBlocksDispatchAndCandidatesCannotSubstituteForEvidence() {
+    @Test void revocationAfterDiscoveryBlocksDispatchAndCandidatesCannotSubstituteForEvidence() {
         var app = app(call -> fail("No approval after revocation"), call -> fail()).model(r -> {
             if (r.turn() == 1) return find("search", "same", "");
             if (r.turn() == 2) {
@@ -359,17 +323,14 @@ class ResourceToolsTest {
             assertEquals(Observation.Status.DENIED, r.observations().get(1).status());
             return new Decision.Finish("unverified").citing(first(r));
         }).build();
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            var result = s.run("find");
-            assertEquals(REJECTED, result.status());
-            assertTrue(result.citations().isEmpty());
-        }
+        var result = runInWorkspace(app, "find");
+        assertEquals(REJECTED, result.status());
+        assertTrue(result.citations().isEmpty());
         assertEquals(0, executions.get());
         assertEquals(List.of(ResourceEvent.Kind.DISCOVERED), events.stream().map(ResourceEvent::kind).toList());
     }
 
-    @Test
-    void checksUseAgainAfterSingleApproval() {
+    @Test void checksUseAgainAfterSingleApproval() {
         var approvals = new AtomicInteger();
         var app = app(call -> {
             assertEquals(a, call.ref());
@@ -383,15 +344,12 @@ class ResourceToolsTest {
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Finish("ok");
         }).build();
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(COMPLETED, s.run(task).status());
-        }
+        assertEquals(COMPLETED, runInWorkspace(app, task).status());
         assertEquals(1, approvals.get());
         assertEquals(0, executions.get());
     }
 
-    @Test
-    void untrustedOrDroppedSourceCannotPublishEventsOrSmuggleContent() {
+    @Test void untrustedOrDroppedSourceCannotPublishEventsOrSmuggleContent() {
         var app = app(call -> true, call -> {
             if (call.invocation().call().id().equals("mismatch")) return call.observed(b, "never disclose");
             call.observed(a, "never disclose");
@@ -407,24 +365,19 @@ class ResourceToolsTest {
             }
             return new Decision.Finish("ok");
         }).build();
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(COMPLETED, s.run(task).status());
-        }
+        assertEquals(COMPLETED, runInWorkspace(app, task).status());
         assertTrue(events.isEmpty());
     }
 
-    @Test
-    void roleAndToolRegistrationStillControlDiscovery() {
+    @Test void roleAndToolRegistrationStillControlDiscovery() {
         var limited = app(call -> true, call -> fail()).runtime(HarnessRuntime.sequence(
                 new Role("limited", "", Set.of("inspect")))).model(r -> {
-            assertEquals(List.of(spec), r.tools());
+            assertEquals(List.of(INSPECT), r.tools());
             if (r.turn() == 1) return find("search", "same", "");
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Finish("ok");
         }).build();
-        try (var h = limited.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(COMPLETED, s.run("look").status());
-        }
+        assertEquals(COMPLETED, runInWorkspace(limited, "look").status());
         assertTrue(searches.isEmpty());
         var noDiscovery = Harness.builder().model(r -> fail()).workspace(Workspace.builder()
                 .provider("main", b -> (a, r) -> Optional.empty()).resource("tools",

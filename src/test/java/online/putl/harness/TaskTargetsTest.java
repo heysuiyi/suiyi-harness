@@ -5,13 +5,10 @@ import online.putl.harness.resource.*;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static online.putl.harness.ResourceFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.resource.ResourceAccess.Purpose.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,8 +23,7 @@ class TaskTargetsTest {
         return Harness.builder().workspace(Workspace.builder().provider("main", binding -> provider).build());
     }
 
-    @Test
-    void firstStageOnlyWithDistinctAliasesPerRunAndNoAutomaticContextCarryover() {
+    @Test void firstStageOnlyWithDistinctAliasesPerRunAndNoAutomaticContextCarryover() {
         var aliases = new ArrayList<String>();
         var ids = new ArrayList<String>();
         var first = new Role("first", "", Set.of());
@@ -63,8 +59,7 @@ class TaskTargetsTest {
         assertEquals(List.of("first", "second", "first", "second", "first", "second"), ids);
     }
 
-    @Test
-    void requiredDataAndOptionalDescriptionsShareTheSameBudget() {
+    @Test void requiredDataAndOptionalDescriptionsShareTheSameBudget() {
         var configured = app((access, ref) -> Optional.of(new Resource(ref,
                 new ResourceDescriptor("type", ref.equals(a) ? "A" : "B".repeat(500), "private".repeat(100)))))
                 .contextBudget(130).model(request -> {
@@ -78,15 +73,12 @@ class TaskTargetsTest {
         }
     }
 
-    @Test
-    void unavailableExplicitTargetNeverFallsBackAndMissingOrForeignScopesDenyBeforeModel() {
+    @Test void unavailableExplicitTargetNeverFallsBackAndMissingOrForeignScopesDenyBeforeModel() {
         var configured = app((access, ref) -> {
             assertEquals(a, ref);
             return Optional.empty();
         }).model(request -> fail()).build();
-        try (var h = configured.openWorkspace("w", "owner"); var session = h.openSession()) {
-            assertEquals(DENIED, session.run(task).status());
-        }
+        assertEquals(DENIED, runInWorkspace(configured, task).status());
         try (var h = configured.openWorkspace("elsewhere", "owner"); var session = h.openSession()) {
             assertEquals(DENIED, session.run(task).status());
         }
@@ -95,8 +87,7 @@ class TaskTargetsTest {
         }
     }
 
-    @Test
-    void pinsResolvedVersionAndReauthorizesBeforeEverySend() {
+    @Test void pinsResolvedVersionAndReauthorizesBeforeEverySend() {
         var sent = new AtomicBoolean();
         var canonical = new ResourceRef("w", a.id(), Optional.of("v7"), Optional.empty());
         var configured = app((access, ref) -> {
@@ -112,23 +103,16 @@ class TaskTargetsTest {
                     assertFalse(sent.getAndSet(true));
                     return new Decision.Use(new Tool.Call("c", "next", Map.of()));
                 }).build();
-        try (var h = configured.openWorkspace("w", "owner"); var session = h.openSession()) {
-            assertEquals(DENIED, session.run(task).status());
-            assertTrue(sent.get());
-        }
+        assertEquals(DENIED, runInWorkspace(configured, task).status());
+        assertTrue(sent.get());
     }
 
-    @Test
-    void staleSelectionsAndChangedDisclosurePolicyAreRejected() {
+    @Test void staleSelectionsAndChangedDisclosurePolicyAreRejected() {
         var stale = app((access, ref) -> { throw new ResourceConflictException(); }).model(r -> fail()).build();
-        try (var h = stale.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(CONFLICT, s.run(task).status());
-        }
+        assertEquals(CONFLICT, runInWorkspace(stale, task).status());
         var redacted = app((access, ref) -> Optional.of(new Resource(ref,
                 new ResourceDescriptor("t", "A", access.purpose() == SEND ? "" : "private"))))
                 .model(r -> fail()).build();
-        try (var h = redacted.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(DENIED, s.run(task).status());
-        }
+        assertEquals(DENIED, runInWorkspace(redacted, task).status());
     }
 }

@@ -11,13 +11,11 @@ import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static online.putl.harness.ResourceFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,19 +34,16 @@ class ResourceCitationTest {
                     return Optional.of(new Resource(ref, new ResourceDescriptor("t", "A", "")));
                 })
                 .resource("operations", c -> c.tool(c.resourceTools().on("main",
-                        new Tool.Spec("inspect", "inspect", Map.of("ref", "target")),
+                        INSPECT,
                         call -> true, call -> call.observed(ref, output)))).build());
     }
 
     private Decision read(ModelRequest request) {
-        return new Decision.Use(new Tool.Call("c" + request.turn(), "inspect",
-                Map.of("ref", request.resources().targets().get(0).token())));
+        return inspect("c" + request.turn(), first(request));
     }
 
     private RunResult run(Harness.Builder builder) {
-        try (var h = builder.build().openWorkspace("w", "owner"); var s = h.openSession()) {
-            return s.run(input);
-        }
+        return runInWorkspace(builder.build(), input);
     }
 
     @Test void newRevisionDoesNotReplaceAnAuthorizedHistoricalCitation() {
@@ -59,7 +54,7 @@ class ResourceCitationTest {
                 if (advanced.get() && !keepHistory) throw new ResourceConflictException();
                 return Optional.of(new Resource(ref, new ResourceDescriptor("t", "A", "")));
             }).resource("ops", c -> c.tool(c.resourceTools().on("main",
-                    new Tool.Spec("inspect", "inspect", Map.of("ref", "target")), call -> true, call -> {
+                    INSPECT, call -> true, call -> {
                         var read = call.observed(ref, "v7 content");
                         advanced.set(true);
                         return read;
@@ -76,8 +71,7 @@ class ResourceCitationTest {
         }
     }
 
-    @Test
-    void onlyVerifiedLocationsReachAcceptanceAndDeliveryAlongsideMetadataAndValues() {
+    @Test void onlyVerifiedLocationsReachAcceptanceAndDeliveryAlongsideMetadataAndValues() {
         var expected = List.of(new Citation(ref, "inspect"));
         var result = run(app("summary").runtime((t, names) -> List.of(
                 new HarnessRuntime.Stage(reader, t, (request, proposal) -> proposal.citations().equals(expected))))
@@ -99,8 +93,7 @@ class ResourceCitationTest {
         assertThrows(UnsupportedOperationException.class, result.citations()::clear);
     }
 
-    @Test
-    void fabricatedSourceAndUnverifiedHostCopiesNeverBypassValidation() {
+    @Test void fabricatedSourceAndUnverifiedHostCopiesNeverBypassValidation() {
         var fake = new Decision.Finish("untrusted").citing("fake")
                 .resolveCitations(id -> Optional.of(new Citation(ref, "inspect"))).orElseThrow();
         var result = run(app("summary").model(r -> fake));
@@ -110,8 +103,7 @@ class ResourceCitationTest {
         assertEquals(REJECTED, raw.status());
     }
 
-    @Test
-    void rejectedAcceptanceCommitAndDisclosureReturnNoCitations() {
+    @Test void rejectedAcceptanceCommitAndDisclosureReturnNoCitations() {
         for (var expected : List.of(REJECTED, DENIED)) {
             var result = run(app("summary").runtime((t, names) -> List.of(
                     new HarnessRuntime.Stage(reader, t, (r, f) -> expected != REJECTED)))
@@ -127,8 +119,7 @@ class ResourceCitationTest {
         assertTrue(denied.citations().isEmpty());
     }
 
-    @Test
-    void sourceTextKeepsLineBreaksAndUserContentThatResemblesSourceMetadata() {
+    @Test void sourceTextKeepsLineBreaksAndUserContentThatResemblesSourceMetadata() {
         String payload = "source=not-a-token\n正文第一行\r\n正文第二行\n";
         var result = run(app(payload).model(r -> {
             if (r.turn() == 1) return read(r);
@@ -139,8 +130,7 @@ class ResourceCitationTest {
         assertEquals(COMPLETED, result.status());
     }
 
-    @Test
-    void rewritingAnObservationWithdrawsItsSourceEvenWhenTheExchangeStillFits() {
+    @Test void rewritingAnObservationWithdrawsItsSourceEvenWhenTheExchangeStillFits() {
         var directory = new ResourceDirectory("w", "owner", Map.of("main", (access, requested) ->
                 Optional.of(new Resource(ref, new ResourceDescriptor("type", "A", "")))));
         var stage = new StageResources(directory, reader, List.of(ref), event -> {});
@@ -160,8 +150,7 @@ class ResourceCitationTest {
         assertTrue(next.sourceText("c1").isEmpty());
     }
 
-    @Test
-    void budgetedOutSourceIsInvalidEvenThoughRawHistoryContainsTheFeedback() {
+    @Test void budgetedOutSourceIsInvalidEvenThoughRawHistoryContainsTheFeedback() {
         var earlier = new AtomicReference<String>();
         var result = run(app("a".repeat(500)).contextBudget(1000).model(r -> {
             if (r.turn() == 1) return read(r);
@@ -178,8 +167,7 @@ class ResourceCitationTest {
         assertTrue(result.citations().isEmpty());
     }
 
-    @Test
-    void aSecondStageCannotInheritPrivateFeedbackOrReplayItsAliases() {
+    @Test void aSecondStageCannotInheritPrivateFeedbackOrReplayItsAliases() {
         var earlier = new AtomicReference<String>();
         var result = run(app("summary").runtime(HarnessRuntime.sequence(reader, new Role("second", "", Set.of())))
                 .model(r -> {
@@ -197,8 +185,7 @@ class ResourceCitationTest {
         assertTrue(result.observations().isEmpty());
     }
 
-    @Test
-    void directCompletionCanOnlyCiteWhatWasAlreadyVisible() {
+    @Test void directCompletionCanOnlyCiteWhatWasAlreadyVisible() {
         var selected = new AtomicReference<String>();
         var tool = Tool.responding(new Tool.Spec("end", "finish", Map.of()), i -> true,
                 (i, progress) -> Tool.Result.complete(new Decision.Finish("done").citing(selected.get())));
