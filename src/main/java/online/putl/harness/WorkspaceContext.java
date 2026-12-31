@@ -5,21 +5,10 @@ import online.putl.harness.resource.ResourceRef;
 import online.putl.harness.resource.ResourceTools;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.TextEvidence;
-import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ExecutionMode;
-import online.putl.harness.runtime.tool.ToolRegistry;
+import online.putl.harness.runtime.tool.*;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
+import java.util.*;
+import java.util.function.*;
 
 /** Session-local host facilities. Only the projected view crosses the model boundary. */
 public final class WorkspaceContext {
@@ -38,6 +27,7 @@ public final class WorkspaceContext {
     private Phase phase = Phase.REGISTERING;
     private Communication channel;
     private ContextAssembler assembler;
+    private ToolRegistry registry;
     private Predicate<Tool.Invocation> permitted = invocation -> true;
     private Predicate<ModelRequest> send = request -> true;
 
@@ -52,9 +42,7 @@ public final class WorkspaceContext {
         return input(0, type);
     }
 
-    public <T> T input(int index, Class<T> type) {
-        return type.cast(inputs.get(index));
-    }
+    public <T> T input(int index, Class<T> type) { return type.cast(inputs.get(index)); }
 
     public <T> void resource(Class<T> type, T value) {
         require(Phase.REGISTERING);
@@ -78,9 +66,7 @@ public final class WorkspaceContext {
         return type.cast(value);
     }
 
-    public void tool(Tool tool, ExecutionMode mode) {
-        tool(tool.withMode(mode));
-    }
+    public void tool(Tool tool, ExecutionMode mode) { tool(tool.withMode(mode)); }
 
     public void tool(Tool tool) {
         configuring();
@@ -99,9 +85,7 @@ public final class WorkspaceContext {
         this.channel = Objects.requireNonNull(channel);
     }
 
-    public Communication communication() {
-        return channel == null ? Communication.NONE : channel;
-    }
+    public Communication communication() { return channel == null ? Communication.NONE : channel; }
 
     /** Repeated before and after approval. Keep this check free of prompts and side effects. */
     public void guard(Predicate<Tool.Invocation> check) {
@@ -160,9 +144,8 @@ public final class WorkspaceContext {
         require(Phase.REGISTERING);
         for (var resource : resources) {
             for (var type : resource.requires()) {
-                if (!bindings.containsKey(type)) {
-                    throw new IllegalStateException(resource.name() + " requires " + type.getName());
-                }
+                if (bindings.containsKey(type)) continue;
+                throw new IllegalStateException(resource.name() + " requires " + type.getName());
             }
         }
         phase = Phase.INITIALIZING;
@@ -170,6 +153,7 @@ public final class WorkspaceContext {
         resources.clear();
         assembler = new ContextAssembler(budget, block -> block.text().length(), data);
         data.clear();
+        registry = new ToolRegistry(List.copyOf(tools.values()));
         phase = Phase.READY;
     }
 
@@ -182,7 +166,6 @@ public final class WorkspaceContext {
 
     Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, List<ResourceRef> targets) {
         var stage = new StageResources(directory, role, targets, event -> publish(role, event));
-        var registry = new ToolRegistry(List.copyOf(tools.values()));
         return () -> {
             var presented = view(role, task);
             var current = registry.forTurn(presented.targets(), invocation -> {
@@ -222,6 +205,7 @@ public final class WorkspaceContext {
             data.clear();
             channel = null;
             assembler = null;
+            registry = null;
         }
     }
 

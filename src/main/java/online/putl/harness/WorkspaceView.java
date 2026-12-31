@@ -2,12 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.runtime.environment.Environment;
 
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 
 /** One actor's current environment. Contributors can narrow, never expand, its tool grants. */
 public final class WorkspaceView {
@@ -31,9 +26,7 @@ public final class WorkspaceView {
 
     public void location(String address) { location = address; }
 
-    public void fact(String name, String value) {
-        add(facts, name, value);
-    }
+    public void fact(String name, String value) { add(facts, name, value); }
 
     /** Only host-trusted sources may contribute instructions. */
     public void instruction(String source, String text) {

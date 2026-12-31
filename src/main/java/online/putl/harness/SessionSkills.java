@@ -4,16 +4,13 @@ import online.putl.harness.agent.Skill;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 /** Definitions are shared. Eligibility is fixed at open and activation lasts for one serial run. */
 final class SessionSkills {
     private final Map<String, Skill> available = new LinkedHashMap<>();
     private final Set<String> active = new HashSet<>();
+    private List<ContextAssembler.Block> catalog;
 
     void installLoader(WorkspaceContext context) {
         var spec = new Tool.Spec("load_skill", "Activate a listed skill for the rest of this task",
@@ -27,15 +24,16 @@ final class SessionSkills {
         context.contribute(view -> {
             if (available.isEmpty()) view.disable(spec.name());
         });
-        context.data((snapshot, role, task) -> available.values().stream()
-                .map(skill -> ContextAssembler.Block.data("agent/catalog/" + skill.name(),
-                        skill.name() + ": " + skill.description(), 0, true))
-                .toList());
+        catalog = new ArrayList<>();
+        context.data((snapshot, role, task) -> catalog);
     }
 
     void resolve(List<Skill> skills, Set<String> tools) {
         for (var skill : skills) {
-            if (tools.containsAll(skill.requiredTools())) available.put(skill.name(), skill);
+            if (!tools.containsAll(skill.requiredTools())) continue;
+            available.put(skill.name(), skill);
+            if (catalog != null) catalog.add(ContextAssembler.Block.data("agent/catalog/" + skill.name(),
+                    skill.name() + ": " + skill.description(), 0, true));
         }
     }
 
