@@ -95,7 +95,7 @@ class ToolTargetTest {
                 attempts.incrementAndGet();
                 return "ok";
             }));
-        }).model(r -> r.turn() == 1 ? edit("a") : new Decision.Finish("done")).build();
+        }).model(thenFinish(edit("a"), "done")).build();
         assertEquals(RunResult.Status.COMPLETED, harness.run("save").status());
         assertEquals(1, attempts.get());
     }

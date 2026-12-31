@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WorkspaceModuleTest {
     private static final Tool.Spec READ = spec("read", "Read");
     private static final Tool.Call CALL = new Tool.Call("a", "read", Map.of());
+    private static final Decision.Use USE = new Decision.Use(CALL);
     private static final Tool TOOL = new Tool(READ, i -> true, i -> "value");
     private static final WorkspaceModule BINDING = w -> w.resource(String.class, c -> c.input(String.class));
 
@@ -49,7 +50,7 @@ class WorkspaceModuleTest {
             else w.install(BINDING).install(a).install(b);
             var built = Harness.builder().workspace(w.build()).model(r -> {
                 assertEquals(List.of(READ), r.tools());
-                return r.turn() == 1 ? new Decision.Use(CALL) : new Decision.Finish(r.observations().get(0).text());
+                return r.turn() == 1 ? USE : new Decision.Finish(r.observations().get(0).text());
             }).build();
             w.install(a);
             assertEquals(List.of("declare", "declare"), log);
@@ -86,8 +87,7 @@ class WorkspaceModuleTest {
                     c.publish(i.role(), "event");
                     return "read";
                 }))).build();
-        var result = Harness.builder().workspace(workspace).model(r -> r.turn() == 1
-                ? new Decision.Use(CALL) : new Decision.Finish("ok")).build().run("read");
+        var result = Harness.builder().workspace(workspace).model(thenFinish(USE, "ok")).build().run("read");
         assertEquals(COMPLETED, result.status());
         assertEquals(3, notifications.get());
     }
@@ -154,8 +154,8 @@ class WorkspaceModuleTest {
         var delayed = Workspace.builder().install(action).install(late);
         for (var workspace : List.of(Workspace.builder().install(factory).install(action),
                 Workspace.builder().install(action).install(factory), delayed)) {
-            var result = Harness.builder().workspace(workspace.build()).model(r -> r.turn() == 1
-                    ? new Decision.Use(CALL) : new Decision.Finish("done")).build().run("test");
+            var result = Harness.builder().workspace(workspace.build())
+                    .model(thenFinish(USE, "done")).build().run("test");
             assertEquals(workspace == delayed ? Observation.Status.DENIED : Observation.Status.SUCCESS,
                     result.observations().get(0).status());
             assertEquals(workspace == delayed ? 0 : 1, approvals.getAndSet(0));
@@ -180,7 +180,7 @@ class WorkspaceModuleTest {
                 var decisions = new AtomicInteger();
                 var result = Harness.builder().workspace(workspace).model(r -> {
                     decisions.incrementAndGet();
-                    return r.turn() == 1 ? new Decision.Use(CALL) : new Decision.Finish("done");
+                    return r.turn() == 1 ? USE : new Decision.Finish("done");
                 }).build().run("read");
                 if (deny == guard) {
                     assertEquals(COMPLETED, result.status());
@@ -235,8 +235,7 @@ class WorkspaceModuleTest {
             return "other";
         });
         var builder = Harness.builder().options(HarnessOptions.builder().tools(t -> t.maxCallsPerTurn(2)).build())
-                .tool(second, ExecutionMode.SERIAL).model(r -> r.turn() == 1
-                        ? Decision.batch(CALL, other) : new Decision.Finish("ok"));
+                .tool(second, ExecutionMode.SERIAL).model(thenFinish(Decision.batch(CALL, other), "ok"));
         var serial = Workspace.builder().install(rules).tool(reader, ExecutionMode.SERIAL).build();
         var single = Workspace.builder().install(rules).tool(reader).build();
         assertEquals(COMPLETED, builder.workspace(serial).build().run("read").status());

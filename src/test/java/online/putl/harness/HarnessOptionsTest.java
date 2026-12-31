@@ -71,7 +71,7 @@ class HarnessOptionsTest {
                 .tools(t -> t.failurePolicy(STOP).maxCallsPerTurn(3)).build();
         var next = HarnessOptions.builder().runtime(r -> r.maxTurns(7))
                 .tools(t -> t.maxConcurrency(2)).build();
-        var builder = Harness.builder().model(r -> r.turn() == 1 ? USE : new Decision.Finish("recovered"))
+        var builder = Harness.builder().model(thenFinish(USE, "recovered"))
                 .tool(new Tool(READ, i -> true, i -> { throw new IllegalStateException(); }))
                 .options(first).options(next)
                 .options(HarnessOptions.builder().build());
@@ -114,7 +114,7 @@ class HarnessOptionsTest {
         var builder = Harness.builder().tool(new Tool(READ, i -> true, i -> {
             barrier.await(5, TimeUnit.SECONDS);
             return "ok";
-        })).model(r -> r.turn() == 1 ? USE : new Decision.Finish("done"));
+        })).model(thenFinish(USE, "done"));
         var small = builder.maxTurns(1).build();
         var large = builder.maxTurns(2).build();
         var pool = Executors.newFixedThreadPool(2);
@@ -143,7 +143,7 @@ class HarnessOptionsTest {
                 }, i -> {
                     assertEquals("handler", failure);
                     throw new IllegalStateException("private");
-                })).model(r -> r.turn() == 1 ? USE : new Decision.Finish("done")).build().run("test");
+                })).model(thenFinish(USE, "done")).build().run("test");
                 if (failure.equals("guard")) {
                     assertEquals(RUNTIME_FAILED, result.status());
                     assertTrue(result.observations().isEmpty());

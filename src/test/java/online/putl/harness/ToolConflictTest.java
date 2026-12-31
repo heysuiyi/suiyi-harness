@@ -54,7 +54,7 @@ class ToolConflictTest {
         var role = new Role("actor", "", Set.of("apply"));
         var harness = Harness.builder().runtime(HarnessRuntime.sequence(role, role))
                 .tool(Tool.responding(APPLY, i -> true, (i,out) -> Tool.Result.conflict("stale")))
-                .model(r -> r.turn() == 1 ? new Decision.Use(call("c")) : new Decision.Finish("not applied")).build();
+                .model(thenFinish(new Decision.Use(call("c")), "not applied")).build();
         for (int i = 0; i < 2; i++) {
             var result = harness.run("test");
             assertEquals(CONFLICT, result.status());

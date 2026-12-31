@@ -74,9 +74,9 @@ class ToolSchedulingTest {
     @Test void isolatedParallelCallsStayOnTheOwnerAcrossBarriers() {
         var read = new Tool(spec, i -> true, i -> Thread.currentThread() == owner ? "owner" : "worker");
         var wait = new Tool(spec("wait", "Wait"), i -> true, i -> "wait");
+        var batch = Decision.batch(read(0), new Tool.Call("1", "wait", Map.of()), read(2));
         var result = Harness.builder().tool(read, PARALLEL).tool(wait, SERIAL).maxCallsPerTurn(3).maxConcurrency(3)
-                .model(r -> r.turn() == 1 ? Decision.batch(read(0), new Tool.Call("1", "wait", Map.of()), read(2))
-                        : new Decision.Finish("done")).build().run("read");
+                .model(thenFinish(batch, "done")).build().run("read");
         assertEquals(List.of("owner", "wait", "owner"), result.observations().stream().map(Observation::text).toList());
     }
 
@@ -124,8 +124,7 @@ class ToolSchedulingTest {
             return "ok";
         });
         var result = Harness.builder().workspace(ws).tool(tool, PARALLEL).maxCallsPerTurn(3).maxConcurrency(2)
-                .model(r -> r.turn() == 1 ? Decision.batch(read(0), read(1), read(2))
-                        : new Decision.Finish("ok")).build().run("test");
+                .model(thenFinish(Decision.batch(read(0), read(1), read(2)), "ok")).build().run("test");
         assertEquals(COMPLETED, result.status());
         assertEquals(2, entered.get());
         assertEquals(Observation.Status.DENIED, result.observations().get(2).status());

@@ -77,8 +77,7 @@ class BoundToolTest {
             return true;
         }, (i, e, progress) -> fail("Stale edit"));
         var result = Harness.builder().tool(tool).workspace(c -> c.contribute(v -> v.target(EDIT.name(), target.get())))
-                .model(r -> r.turn() == 1 ? edit("1").withInput(new Edit("private-text", null))
-                        : new Decision.Finish("skipped")).build().run("edit");
+                .model(thenFinish(edit("1").withInput(new Edit("private-text", null)), "skipped")).build().run("edit");
         assertEquals("B", target.get());
         assertEquals(Observation.Status.DENIED, result.observations().get(0).status());
         assertFalse(result.toString().contains("private-"));

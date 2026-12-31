@@ -15,6 +15,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
 
+import static online.putl.harness.ToolFixture.thenFinish;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.observability.RunEvent.ToolOutcome.*;
 import static online.putl.harness.runtime.tool.ExecutionMode.PARALLEL;
@@ -129,7 +130,7 @@ class BatchCancellationTest {
             return "ok";
         });
         var result = Harness.builder().tool(work, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
-                .model(r -> r.turn() == 1 ? Decision.batch(call(0), call(1)) : new Decision.Finish("ok"))
+                .model(thenFinish(Decision.batch(call(0), call(1)), "ok"))
                 .build().run("test");
         assertEquals(COMPLETED, result.status());
         assertEquals(2, retained.size());
