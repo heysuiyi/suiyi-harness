@@ -71,32 +71,22 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
         private record Key(String tool, String resource, String version, String representation) {}
 
         private final Map<String, Observation> reads = new HashMap<>();
-        private final Map<Key, TreeMap<Integer, Integer>> selected = new HashMap<>();
+        private final Map<Key, ReadHistory.Ranges> selected = new HashMap<>();
 
         boolean select(List<Block> group) {
             // The group fits. Only discard it when every member is already covered.
             boolean keep = false;
             for (var block : group) {
                 var read = reads.get(block.source());
-                if (read == null || record(read)) keep = true;
+                if (read == null) {
+                    keep = true;
+                    continue;
+                }
+                var span = read.evidence().get(0);
+                var key = new Key(read.call().name(), span.resource(), span.version(), span.representation());
+                keep |= selected.computeIfAbsent(key, ignored -> new ReadHistory.Ranges()).add(span);
             }
             return keep;
-        }
-
-        private boolean record(Observation read) {
-            var span = read.evidence().get(0);
-            var key = new Key(read.call().name(), span.resource(), span.version(), span.representation());
-            var ranges = selected.computeIfAbsent(key, ignored -> new TreeMap<>());
-            var previous = ranges.floorEntry(span.start());
-            if (previous != null && previous.getValue() >= span.end()) return false;
-
-            // Keep maximal intervals with strictly increasing ends. Never join separate pages.
-            var later = ranges.tailMap(span.start(), true);
-            while (!later.isEmpty() && later.firstEntry().getValue() <= span.end()) {
-                later.pollFirstEntry();
-            }
-            ranges.put(span.start(), span.end());
-            return true;
         }
     }
 }

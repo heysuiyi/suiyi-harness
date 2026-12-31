@@ -221,5 +221,9 @@ class WorkspaceCoordinationTest {
         assertFalse(reads.covers(SOURCE, "v1", "text", 0, 4));
         assertFalse(reads.covers(SOURCE, "v2", "text", 0, 4));
         assertTrue(reads.covers(SOURCE, "v2", "text", 2, 4));
+        reads.record(new TextEvidence(SOURCE, "v2", "text", 1, 6, 0));
+        reads.record(new TextEvidence(SOURCE, "v2", "text", 2, 3, 0));
+        assertTrue(reads.covers(SOURCE, "v2", "text", 2, 6));
+        assertFalse(reads.covers(SOURCE, "v2", "text", 0, 6));
     }
 }
