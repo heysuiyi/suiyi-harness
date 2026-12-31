@@ -103,7 +103,6 @@ final class ToolBatch {
         final int index;
         private final ExecutionMode mode;
         private TurnRuntime.Dispatch dispatch;
-        private RunOutput.Channel channel;
         private Tool.Attempt attempt;
         private long start;
         long elapsed;
@@ -118,9 +117,8 @@ final class ToolBatch {
 
         private void bind(Decision.Use use) {
             start = System.nanoTime();
-            channel = output.enabled() ? output.openTool(request.turn(), index) : null;
             attempt = new Tool.Attempt(text -> {
-                if (channel != null && !cancellation.stopping) channel.accept(text);
+                if (!cancellation.stopping) output.tool(request.turn(), index, text);
             }, use.data().value());
             dispatch = turn.bind(request, use.call(), attempt, cancellation);
         }
@@ -145,7 +143,6 @@ final class ToolBatch {
 
         private void close() {
             if (attempt != null) attempt.close();
-            if (channel != null) channel.close();
             elapsed = System.nanoTime() - start;
         }
 

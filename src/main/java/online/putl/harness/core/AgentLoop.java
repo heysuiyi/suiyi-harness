@@ -180,19 +180,19 @@ public final class AgentLoop {
         var seen = new HashSet<String>();
         var repetitions = tools.repetitions() == null ? null : tools.repetitions().new Tracker();
         for (int i = 0; i < maxTurns; i++) {
-            checkCancellation(stop);
+            stop.check();
             var turn = runtime.get();
             var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(run.history), stop, run.budgets.hint());
             long version = request.context().version();
             turn.checkVersion(version);
-            checkCancellation(stop);
+            stop.check();
             boolean authorized = requests.authorized().test(request);
-            checkCancellation(stop);
+            stop.check();
             if (!authorized) return run.stop(DENIED, "Model request denied");
             var budget = run.budgets.snapshot(maxTurns - i);
             boolean fits = requests.fits().test(request, budget);
             turn.checkVersion(version);
-            checkCancellation(stop);
+            stop.check();
             if (!fits) return run.stop(CONTEXT_LIMIT, "Model request exceeds the available window");
 
             run.trace.add(InputTrace.from(request));
@@ -202,12 +202,12 @@ public final class AgentLoop {
             } catch (CancellationException cancelledCall) {
                 throw cancelledCall;
             } catch (RuntimeException clientError) {
-                checkCancellation(stop);
+                stop.check();
                 run.failure = new Failure(Source.MODEL, Optional.of(clientError));
                 return run.stop(MODEL_FAILED, "Model request failed");
             }
             run.recordMetadata(decision);
-            checkCancellation(stop);
+            stop.check();
             turn.checkVersion(version);
             if (decision instanceof Decision.Use || decision instanceof Decision.Batch) {
                 var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
@@ -244,11 +244,11 @@ public final class AgentLoop {
             }
             if (decision instanceof Decision.Ask ask) return run.stop(NEEDS_INPUT, ask.question());
             var resolved = turn.resolveCitations((Decision.Finish) decision);
-            checkCancellation(stop);
+            stop.check();
             if (resolved.isEmpty()) return run.stop(REJECTED, "Invalid completion source");
             var finish = resolved.get();
             boolean accepted = acceptance.test(request, finish);
-            checkCancellation(stop);
+            stop.check();
             if (!accepted) {
                 return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
             }
@@ -261,15 +261,11 @@ public final class AgentLoop {
 
     private Decision askModel(ModelRequest request, TurnBudget budget, RunOutput output) {
         if (client instanceof StreamingModelClient streaming) {
-            try (var channel = output.open(request.turn(), StreamDelta.Source.MODEL)) {
+            try (var channel = output.openModel(request.turn())) {
                 return Objects.requireNonNull(streaming.stream(request, budget, channel));
             }
         }
         return Objects.requireNonNull(client.decide(request, budget));
-    }
-
-    private static void checkCancellation(BooleanSupplier stop) {
-        if (stop.getAsBoolean()) throw new CancellationException();
     }
 
     private static final class Execution {
@@ -326,7 +322,7 @@ public final class AgentLoop {
                 for (int i = first; i < history.size(); i++) current.observed(history.get(i));
             } catch (RuntimeException listenerFailure) {
                 // A late listener error must not mask an earlier output failure or user cancellation.
-                checkCancellation(output);
+                output.check();
                 throw listenerFailure;
             }
             return completion;
