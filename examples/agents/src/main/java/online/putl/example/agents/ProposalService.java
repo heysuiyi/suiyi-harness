@@ -3,13 +3,11 @@ package online.putl.example.agents;
 import online.putl.harness.core.RunResult;
 
 import java.time.Instant;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.OptionalInt;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+
+import static online.putl.example.agents.ProposalService.Status.*;
 
 /** In-memory application example. A real service persists the immutable proposal and receipt. */
 final class ProposalService {
@@ -50,7 +48,7 @@ final class ProposalService {
         final String reference = UUID.randomUUID().toString();
         final WritingAgent.ChatInput input;
         final Edit edit;
-        Status status = Status.PENDING;
+        Status status = PENDING;
         Reviewer reviewer = Reviewer.NONE;
         String reason = "";
         OptionalInt savedVersion = OptionalInt.empty();
@@ -64,11 +62,35 @@ final class ProposalService {
             return new Operation(input.messageId(), reference, edit, status, reviewer, reason, savedVersion);
         }
 
-        void commit() {
+        synchronized Operation cancel() {
+            if (status == REVIEWING || status == WAITING || status == PENDING) status = CANCELLED;
+            return snapshot();
+        }
+
+        synchronized Operation confirm(boolean approve) {
+            if (status == WAITING) {
+                reviewer = Reviewer.AUTHOR;
+                if (approve) commit();
+                else status = DENIED;
+            }
+            return snapshot();
+        }
+
+        void apply(ApprovalAgent.Opinion opinion) {
+            reason = opinion.reason();
+            reviewer = Reviewer.ASSISTANT;
+            switch (opinion.verdict()) {
+                case PASS -> commit();
+                case REJECT -> status = DENIED;
+                case ASK_USER -> status = WAITING;
+            }
+        }
+
+        private void commit() {
             var draft = input.draft();
             var selection = new Article.Selection(draft, edit.start(), edit.start() + edit.before().length(), edit.before());
             savedVersion = draft.article().apply(draft.user(), selection, edit.after());
-            status = savedVersion.isPresent() ? Status.SAVED : Status.STALE;
+            status = savedVersion.isPresent() ? SAVED : STALE;
         }
     }
 
@@ -106,12 +128,12 @@ final class ProposalService {
         var p = require(user, messageId, reference);
         var draft = p.input.draft();
         synchronized (p) {
-            if (p.status != Status.PENDING) return p.snapshot();
-            if (!draft.editable()) p.status = Status.STALE;
+            if (p.status != PENDING) return p.snapshot();
+            if (!draft.editable()) p.status = STALE;
             else if (p.input.mode() != WritingAgent.Mode.ASSISTED || delegation == null
-                    || !businessAllows(p.edit) || !delegation.covers(p)) p.status = Status.WAITING;
-            else p.status = Status.REVIEWING;
-            if (p.status != Status.REVIEWING) return p.snapshot();
+                    || !businessAllows(p.edit) || !delegation.covers(p)) p.status = WAITING;
+            else p.status = REVIEWING;
+            if (p.status != REVIEWING) return p.snapshot();
         }
 
         // The writing session has closed. Never hold the proposal lock during a model call.
@@ -121,31 +143,19 @@ final class ProposalService {
         try {
             outcome = approval.review(material);
         } catch (CancellationException cancelled) {
-            synchronized (p) {
-                if (p.status == Status.REVIEWING) p.status = Status.CANCELLED;
-                return p.snapshot();
-            }
+            outcome = new ApprovalAgent.ReviewOutcome(RunResult.Status.CANCELLED, Optional.empty());
         } catch (RuntimeException unavailable) {
             return timeout(user, messageId, reference);
         }
         synchronized (p) {
-            if (p.status != Status.REVIEWING) return p.snapshot();
+            if (p.status != REVIEWING) return p.snapshot();
+            if (outcome.status() == RunResult.Status.CANCELLED) return p.cancel();
             synchronized (delegation) {
-                if (outcome.status() == RunResult.Status.CANCELLED) p.status = Status.CANCELLED;
-                else if (!canReview(p) || outcome.status() == RunResult.Status.DENIED) p.status = Status.STALE;
-                else if (outcome.status() != RunResult.Status.COMPLETED
-                        || outcome.opinion().filter(ApprovalAgent.Opinion::valid).isEmpty()) {
-                    p.status = Status.WAITING;
-                } else {
-                    var opinion = outcome.opinion().orElseThrow();
-                    p.reason = opinion.reason();
-                    p.reviewer = Reviewer.ASSISTANT;
-                    switch (opinion.verdict()) {
-                        case PASS -> p.commit();
-                        case REJECT -> p.status = Status.DENIED;
-                        case ASK_USER -> p.status = Status.WAITING;
-                    }
-                }
+                if (!canReview(p) || outcome.status() == RunResult.Status.DENIED) p.status = STALE;
+                else if (outcome.status() == RunResult.Status.COMPLETED) {
+                    outcome.opinion().filter(ApprovalAgent.Opinion::valid)
+                            .ifPresentOrElse(p::apply, () -> p.status = WAITING);
+                } else p.status = WAITING;
             }
             return p.snapshot();
         }
@@ -158,7 +168,7 @@ final class ProposalService {
 
     private boolean canReview(Proposal p) {
         synchronized (p) {
-            return p.status == Status.REVIEWING && p.input.draft().editable() && p.input.draft().sendable()
+            return p.status == REVIEWING && p.input.draft().editable() && p.input.draft().sendable()
                     && businessAllows(p.edit) && delegation.covers(p);
         }
     }
@@ -166,30 +176,16 @@ final class ProposalService {
     Operation timeout(String user, String messageId, String reference) {
         var p = require(user, messageId, reference);
         synchronized (p) {
-            if (p.status == Status.REVIEWING) p.status = canReview(p) ? Status.WAITING : Status.STALE;
+            if (p.status == REVIEWING) p.status = canReview(p) ? WAITING : STALE;
             return p.snapshot();
         }
     }
 
     Operation cancel(String user, String messageId, String reference) {
-        var p = require(user, messageId, reference);
-        synchronized (p) {
-            if (p.status == Status.REVIEWING || p.status == Status.WAITING || p.status == Status.PENDING) {
-                p.status = Status.CANCELLED;
-            }
-            return p.snapshot();
-        }
+        return require(user, messageId, reference).cancel();
     }
 
     Operation confirm(String user, String messageId, String reference, boolean approve) {
-        var p = require(user, messageId, reference);
-        synchronized (p) {
-            if (p.status == Status.WAITING) {
-                p.reviewer = Reviewer.AUTHOR;
-                if (approve) p.commit();
-                else p.status = Status.DENIED;
-            }
-            return p.snapshot();
-        }
+        return require(user, messageId, reference).confirm(approve);
     }
 }
