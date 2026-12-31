@@ -17,7 +17,13 @@ import java.util.function.*;
 record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
                      Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
                      ObservationRenderer renderer, Consumer<TextEvidence> onRead,
-                     StageResources resources) implements TurnRuntime {
+                     StageResources resources, ToolReview review) implements TurnRuntime {
+    WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
+                  Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
+                  ObservationRenderer renderer, Consumer<TextEvidence> onRead, StageResources resources) {
+        this(artifacts, assembler, role, environment, disabled, tools, renderer, onRead, resources, null);
+    }
+
     WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role role,
                   Environment.Snapshot environment, Set<String> disabled, ToolRegistry tools,
                   ObservationRenderer renderer, Consumer<TextEvidence> onRead) {
@@ -38,7 +44,8 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
         if (!history.isEmpty()) checkVersion(history.get(0).version());
         var visible = tools.visible(role);
         if (!disabled.isEmpty()) visible = visible.stream().filter(t -> !disabled.contains(t.name())).toList();
-        var inputs = new TurnInputs(environment, visible, history, renderer);
+        var hints = review == null ? "" : review.instructions(visible, tools, availableCalls);
+        var inputs = new TurnInputs(environment, visible, history, renderer, hints);
         String limits = availableCalls < 0 ? "" : " maxCalls=" + availableCalls + " singleOnly="
                 + visible.stream().map(Tool.Spec::name).filter(n -> mode(n) == ExecutionMode.SINGLE).toList();
         var request = inputs.assemble(assembler, view, role, task, turn, maxTurns, cancelled,
@@ -47,6 +54,11 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
     }
 
     @Override public void checkVersion(long expected) { artifacts.checkVersion(expected); }
+
+    @Override public void preflight(ModelRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible,
+                                    Batch batch) {
+        if (review != null) review.check(this, request, calls, visible, batch);
+    }
 
     @Override public Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
         var dispatch = bind(request, call, attempt, request.cancelled());
@@ -64,6 +76,11 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
         var binding = new ResourceAdapters.Binding(resources);
         var prepared = tools.prepare(role, request.turn(), version, call, stop, attempt,
                 artifacts::checkVersion, binding::bind);
+        return dispatch(call, binding, prepared);
+    }
+
+    Dispatch dispatch(Tool.Call call, ResourceAdapters.Binding binding, ToolRegistry.Prepared prepared) {
+        if (prepared.authorized()) binding.ready();
         boolean parallel = prepared.authorized() && mode(call.name()) == ExecutionMode.PARALLEL;
         return new Dispatch(prepared.work(), binding::merge, parallel);
     }

@@ -14,7 +14,12 @@ import java.util.function.UnaryOperator;
 
 /** Projects one role's environment and private run history into a single budget. */
 record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<Observation> history,
-                  ObservationRenderer renderer) {
+                  ObservationRenderer renderer, String approval) {
+    TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<Observation> history,
+               ObservationRenderer renderer) {
+        this(environment, tools, history, renderer, "");
+    }
+
     ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled) {
         return assemble(assembler, view, role, task, turn, maxTurns, cancelled, List.of(), UnaryOperator.identity(), "");
@@ -23,8 +28,10 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
     ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled, List<Block> targets,
                           UnaryOperator<Observation> annotateIntact, String limits) {
-        List<Block> instructions = environment.instructions().stream()
-                .map(i -> new Block(Kind.INSTRUCTION, "@rule/" + i.source(), i.text(), 0, true)).toList();
+        var instructions = new ArrayList<Block>();
+        environment.instructions().forEach(i ->
+                instructions.add(new Block(Kind.INSTRUCTION, "@rule/" + i.source(), i.text(), 0, true)));
+        if (!approval.isEmpty()) instructions.add(new Block(Kind.INSTRUCTION, "@approval", approval, 0, true));
         var inputs = new ArrayList<List<Block>>();
         targets.forEach(block -> inputs.add(List.of(block)));
         var writable = role.writable().isEmpty() ? "" : " writable=" + new TreeSet<>(role.writable());

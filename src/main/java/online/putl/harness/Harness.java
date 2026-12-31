@@ -2,6 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.agent.Skill;
+import online.putl.harness.approval.*;
 import online.putl.harness.client.*;
 import online.putl.harness.config.*;
 import online.putl.harness.core.*;
@@ -18,6 +19,8 @@ public final class Harness {
     private final boolean agent;
     private final List<Skill> skills;
     private final Map<String, Tool> tools;
+    private final ApprovalRegistry approvals;
+    private final Map<String, ReviewSpec> reviews;
     private final HarnessRuntime.Runner runtime;
     private final ResolvedHarnessOptions options;
 
@@ -36,6 +39,17 @@ public final class Harness {
         var collected = new LinkedHashMap<>(builder.tools);
         workspace.tools().forEach(tool -> ToolRegistry.register(collected, tool));
         tools = Map.copyOf(collected);
+        approvals = new ApprovalRegistry(builder.approvals, builder.defaults);
+        var specs = new HashMap<>(builder.reviews);
+        var workspaceSpecs = workspace.reviewSpecs();
+        for (var entry : workspaceSpecs.entrySet()) {
+            if (!tools.containsKey(entry.getKey()) || builder.tools.containsKey(entry.getKey())) {
+                throw new IllegalStateException("Review requires a matching workspace tool");
+            }
+            specs.put(entry.getKey(), entry.getValue());
+        }
+        reviews = Map.copyOf(specs);
+        approvals.validate(tools.keySet(), reviews);
         options = builder.application.withOverrides(builder.instance.build()).resolve();
         var calls = options.tools();
         var limits = new ToolRun.Limits(calls.maxCallsPerTurn(), calls.maxToolCalls(),
@@ -50,6 +64,10 @@ public final class Harness {
     /** Immutable settings, independent of each run's remaining allowance. */
     public ResolvedHarnessOptions resolvedOptions() { return options; }
 
+    /** The application filters this catalog and verifies the user's choice on every submission. */
+    public List<ApprovalDescriptor> approvalModes() { return approvals.descriptors; }
+    public Optional<String> defaultApprovalId() { return approvals.defaultId; }
+
     public Session open(Object... inputs) {
         if (!workspace.providers().isEmpty()) throw new IllegalStateException("Use openWorkspace with a verified scope");
         return openSession(null, () -> {}, inputs);
@@ -61,7 +79,7 @@ public final class Harness {
     }
 
     Session openSession(ResourceDirectory directory, Runnable release, Object[] inputs) {
-        var context = new WorkspaceContext(List.of(inputs), tools, directory);
+        var context = new WorkspaceContext(List.of(inputs), tools, reviews, directory);
         return OwnedResources.open(() -> {
             workspace.prepare(context);
             var state = agent ? new SessionSkills() : null;
@@ -69,9 +87,9 @@ public final class Harness {
                 context.resource(SessionSkills.class, state);
                 context.contribute(state::contribute);
             }
-            context.initialize(options.context().maxContextUnits());
+            context.initialize(options.context().maxContextUnits(), approvals);
             if (!skills.isEmpty()) state.resolve(skills, context.toolNames());
-            return new Session(context, runtime, release, state);
+            return new Session(context, runtime, release, state, approvals);
         }, context::close);
     }
 
@@ -84,6 +102,9 @@ public final class Harness {
 
     public static final class Builder {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final Map<String, ReviewSpec> reviews = new HashMap<>();
+        private final List<ApprovalRegistry.Registration> approvals = new ArrayList<>();
+        private final List<String> defaults = new ArrayList<>();
         private ModelClient model;
         private Workspace workspace = context -> {};
         private HarnessRuntime.Plan plan;
@@ -102,6 +123,26 @@ public final class Harness {
         public Builder runtime(HarnessRuntime.Plan value) { plan = Objects.requireNonNull(value); return this; }
         public Builder tool(Tool tool) { ToolRegistry.register(tools, tool); return this; }
         public Builder tool(Tool tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
+
+        public Builder tool(Tool tool, ExecutionMode mode, ReviewSpec review) {
+            Objects.requireNonNull(review);
+            tool(tool, mode);
+            reviews.put(tool.spec().name(), review);
+            return this;
+        }
+
+        public Builder standardApprovals() {
+            return approvalMode("manual", "由我确认", "写入前核对差异", Approval.manual())
+                    .approvalMode("full-access", "完全访问", "在已授予范围内直接执行", Approval.fullAccess())
+                    .defaultApproval("manual");
+        }
+
+        public Builder approvalMode(String id, String name, String description, Approval implementation) {
+            approvals.add(new ApprovalRegistry.Registration(id, name, description, implementation));
+            return this;
+        }
+
+        public Builder defaultApproval(String id) { defaults.add(id); return this; }
 
         /** One stage with this session's registered tools, subject to the usual per-turn restrictions. */
         public Builder agent(AgentDefinition definition) {

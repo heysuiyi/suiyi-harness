@@ -1,5 +1,6 @@
 package online.putl.harness;
 
+import online.putl.harness.approval.*;
 import online.putl.harness.client.ModelRequest;
 import online.putl.harness.resource.ResourceRef;
 import online.putl.harness.resource.ResourceTools;
@@ -18,6 +19,7 @@ public final class WorkspaceContext {
     private final Map<Class<?>, Object> bindings = new HashMap<>();
     private final List<Workspace.Resource> resources = new ArrayList<>();
     private final Map<String, Tool> tools = new LinkedHashMap<>();
+    private final Map<String, ReviewSpec> reviews = new HashMap<>();
     private final List<Consumer<WorkspaceView>> views = new ArrayList<>();
     private final List<ContextAssembler.Contributor> data = new ArrayList<>();
     private final Map<Role, ReadHistory> histories = new HashMap<>();
@@ -31,10 +33,12 @@ public final class WorkspaceContext {
     private Predicate<Tool.Invocation> permitted = invocation -> true;
     private Predicate<ModelRequest> send = request -> true;
 
-    WorkspaceContext(List<Object> inputs, Map<String, Tool> declared, ResourceDirectory directory) {
+    WorkspaceContext(List<Object> inputs, Map<String, Tool> declared, Map<String, ReviewSpec> specs,
+                     ResourceDirectory directory) {
         this.directory = directory;
         this.inputs = inputs;
         tools.putAll(declared);
+        reviews.putAll(specs);
     }
 
     public <T> T input(Class<T> type) {
@@ -67,6 +71,12 @@ public final class WorkspaceContext {
     }
 
     public void tool(Tool tool, ExecutionMode mode) { tool(tool.withMode(mode)); }
+
+    public void tool(Tool tool, ExecutionMode mode, ReviewSpec review) {
+        Objects.requireNonNull(review);
+        tool(tool, mode);
+        reviews.put(tool.spec().name(), review);
+    }
 
     public void tool(Tool tool) {
         configuring();
@@ -140,7 +150,7 @@ public final class WorkspaceContext {
         return owned.add(resource);
     }
 
-    void initialize(int budget) {
+    void initialize(int budget, ApprovalRegistry approvals) {
         require(Phase.REGISTERING);
         for (var resource : resources) {
             for (var type : resource.requires()) {
@@ -150,6 +160,7 @@ public final class WorkspaceContext {
         }
         phase = Phase.INITIALIZING;
         resources.forEach(resource -> resource.initialize().accept(this));
+        approvals.validate(tools.keySet(), reviews);
         resources.clear();
         assembler = new ContextAssembler(budget, block -> block.text().length(), data);
         data.clear();
@@ -164,8 +175,10 @@ public final class WorkspaceContext {
         return view;
     }
 
-    Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, List<ResourceRef> targets) {
+    Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, List<ResourceRef> targets,
+                                  Approval approval) {
         var stage = new StageResources(directory, role, targets, event -> publish(role, event));
+        var review = approval == null ? null : new ToolReview(approval, reviews, communication());
         return () -> {
             var presented = view(role, task);
             var current = registry.forTurn(presented.targets(), invocation -> {
@@ -174,7 +187,7 @@ public final class WorkspaceContext {
                         && permitted.test(invocation) && ResourceAdapters.permits(tools.get(call.name()), stage, call);
             });
             return new WorkspaceTurn(artifacts, assembler, role, presented.environment(), presented.disabled(),
-                    current, ObservationRenderer.full(), span -> record(role, span), stage);
+                    current, ObservationRenderer.full(), span -> record(role, span), stage, review);
         };
     }
 
@@ -200,6 +213,7 @@ public final class WorkspaceContext {
             permitted = invocation -> false;
             send = request -> false;
             tools.clear();
+            reviews.clear();
             resources.clear();
             views.clear();
             data.clear();

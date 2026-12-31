@@ -1,6 +1,9 @@
 package online.putl.harness;
 
 import online.putl.harness.agent.Skill;
+import online.putl.harness.approval.ReviewSpec;
+import online.putl.harness.approval.RiskLevel;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 
@@ -8,6 +11,7 @@ import java.util.*;
 
 /** Definitions are shared. Eligibility is fixed at open and activation lasts for one serial run. */
 final class SessionSkills {
+    static final ReviewSpec LOADER = ReviewSpec.of(RiskLevel.LOW);
     private final Map<String, Skill> available = new LinkedHashMap<>();
     private final Set<String> active = new HashSet<>();
     private List<ContextAssembler.Block> catalog;
@@ -19,7 +23,7 @@ final class SessionSkills {
                 (i, progress) -> {
                     active.add(i.call().arguments().get("name"));
                     return Tool.Result.next(new Observation.Output("Skill activated"));
-                }));
+                }), ExecutionMode.SINGLE, LOADER);
         // Resolution must wait for later initializers to register any scope-dependent tools.
         context.contribute(view -> {
             if (available.isEmpty()) view.disable(spec.name());

@@ -1,6 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.agent.Skill;
+import online.putl.harness.approval.ReviewSpec;
 import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.resource.ResourceProvider;
 import online.putl.harness.resource.WorkspaceBinding;
@@ -17,6 +18,9 @@ public interface Workspace {
 
     /** Tools known without opening the workspace. Register scope-dependent tools in prepare. */
     default List<Tool> tools() { return List.of(); }
+
+    /** Static declarations only. Dynamic tools carry their specification at registration. */
+    default Map<String, ReviewSpec> reviewSpecs() { return Map.of(); }
 
     /** Trusted definitions in installation order. Installing a skill does not activate it. */
     default List<Skill> skills() { return List.of(); }
@@ -46,6 +50,7 @@ public interface Workspace {
 
     final class Builder {
         private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final Map<String, ReviewSpec> reviews = new HashMap<>();
         private final Map<String, Skill> skills = new LinkedHashMap<>();
         private final Map<String, Function<WorkspaceBinding, ResourceProvider>> providers = new LinkedHashMap<>();
         private final List<Consumer<WorkspaceContext>> declarations = new ArrayList<>();
@@ -83,6 +88,13 @@ public interface Workspace {
         public Builder tool(Tool tool) { ToolRegistry.register(tools, tool); return this; }
         public Builder tool(Tool tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
 
+        public Builder tool(Tool tool, ExecutionMode mode, ReviewSpec review) {
+            Objects.requireNonNull(review);
+            tool(tool, mode);
+            reviews.put(tool.spec().name(), review);
+            return this;
+        }
+
         private Builder declare(Consumer<WorkspaceContext> step) {
             declarations.add(step);
             return this;
@@ -112,11 +124,13 @@ public interface Workspace {
 
         public Workspace build() {
             var registered = List.copyOf(tools.values());
+            var specs = Map.copyOf(reviews);
             var catalog = List.copyOf(skills.values());
             var factories = Collections.unmodifiableMap(new LinkedHashMap<>(providers));
             var steps = List.copyOf(declarations);
             return new Workspace() {
                 @Override public List<Tool> tools() { return registered; }
+                @Override public Map<String, ReviewSpec> reviewSpecs() { return specs; }
                 @Override public List<Skill> skills() { return catalog; }
                 @Override public Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() {
                     return factories;

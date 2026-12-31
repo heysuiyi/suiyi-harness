@@ -6,6 +6,7 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.*;
 
 /** Immutable declarations become ordinary tools bound to a single stage before dispatch. */
@@ -23,6 +24,8 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
         private final StageResources stage;
         private Supplier<ResourcePage> query;
         private ResourcePage page;
+        private Tool.Invocation selected;
+        private ResourceRef pinned;
         private Call operation;
         private Tool.Result returned;
 
@@ -32,6 +35,16 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
             if (!(tool.handler() instanceof Adapter adapter)) return tool;
             return Tool.responding(tool.spec(), i -> adapter.authorize.test(this, i),
                     (i, progress) -> adapter.execute.apply(this));
+        }
+
+        boolean canDefer() { return query == null; }
+        Optional<ResourceRef> resource() { return Optional.ofNullable(pinned); }
+
+        /** After the live USE check, bind a fresh call on the owner thread, never a reviewer-provided target. */
+        void ready() {
+            if (selected == null) return;
+            operation = stage.call(selected);
+            if (!pinned.equals(operation.ref())) throw new ResourceConflictException();
         }
 
         Observation merge(Observation raw) {
@@ -67,9 +80,10 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
         Objects.requireNonNull(authorize);
         Objects.requireNonNull(execute);
         return new Tool(spec, i -> false, new Adapter((stage, call) -> stage.canUse(provider, call), (binding, i) -> {
-            if (!authorize.test(binding.stage.call(i))) return false;
-            // A source reported during authorization must never count as a read.
-            binding.operation = binding.stage.call(i);
+            var candidate = binding.stage.call(i);
+            if (!authorize.test(candidate)) return false;
+            binding.selected = i;
+            binding.pinned = candidate.ref();
             return true;
         }, binding -> {
             binding.returned = Objects.requireNonNull(execute.apply(binding.operation));

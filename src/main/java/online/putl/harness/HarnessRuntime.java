@@ -1,5 +1,6 @@
 package online.putl.harness;
 
+import online.putl.harness.approval.Approval;
 import online.putl.harness.client.*;
 import online.putl.harness.core.*;
 
@@ -44,13 +45,13 @@ public final class HarnessRuntime {
 
     record Runner(ModelClient model, Plan plan, int maxTurns, ToolRun.Limits limits,
                   Function<AgentLoop, AgentLoop> configure) {
-        RunResult run(WorkspaceContext workspace, TaskRequest task) {
+        RunResult run(WorkspaceContext workspace, TaskRequest task, Approval approval) {
             try (var toolRun = new ToolRun(limits)) {
-                return run(workspace, task, toolRun);
+                return run(workspace, task, toolRun, approval);
             }
         }
 
-        private RunResult run(WorkspaceContext workspace, TaskRequest task, ToolRun toolRun) {
+        private RunResult run(WorkspaceContext workspace, TaskRequest task, ToolRun toolRun, Approval approval) {
             var stages = List.copyOf(plan.stages(task.text(), workspace.toolNames())).iterator();
             var targets = task.targets();
             if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
@@ -66,7 +67,7 @@ public final class HarnessRuntime {
                 }
                 var stage = stages.next();
                 var role = stage.role();
-                var turns = workspace.stage(role, stage.task(), artifacts, targets);
+                var turns = workspace.stage(role, stage.task(), artifacts, targets, approval);
                 targets = List.of();
                 var loop = configure.apply(new AgentLoop(turns, model))
                         .authorizingRequests(workspace::canSend)
