@@ -19,10 +19,10 @@ record RepetitionGuard(int sameResults, Set<String> tools) {
         private List<Object> previous;
         private int consecutive;
 
-        boolean matches(ModelRequest request, List<Decision.Use> calls, List<Observation> history) {
+        boolean matches(ModelRequest request, List<Decision.Use> calls, List<Observation> history, Set<String> visible) {
             for (var use : calls) {
-                if (!tools.contains(use.call().name())
-                        || request.tools().stream().noneMatch(spec -> spec.name().equals(use.call().name()))) {
+                var name = use.call().name();
+                if (!tools.contains(name) || !visible.contains(name)) {
                     previous = null;
                     consecutive = 0;
                     return false;

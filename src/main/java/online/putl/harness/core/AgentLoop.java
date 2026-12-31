@@ -1,11 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.ContextAssembler;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
-import online.putl.harness.client.StreamingModelClient;
-import online.putl.harness.client.TurnBudget;
+import online.putl.harness.client.*;
 import online.putl.harness.core.RunResult.Failure;
 import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
@@ -15,23 +11,9 @@ import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.ExecutionMode;
 
-import java.util.ArrayList;
-import java.util.ConcurrentModificationException;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.OptionalLong;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.CancellationException;
-import java.util.function.BiPredicate;
-import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
-import java.util.function.ToLongBiFunction;
-import java.util.function.ToLongFunction;
+import java.util.function.*;
 
 import static online.putl.harness.core.RunResult.Status.*;
 
@@ -115,9 +97,7 @@ public final class AgentLoop {
         return new AgentLoop(runtime, client, acceptance, Objects.requireNonNull(listener), requests, tools);
     }
 
-    public RunResult run(String task, int maxTurns) {
-        return run(task, maxTurns, () -> false);
-    }
+    public RunResult run(String task, int maxTurns) { return run(task, maxTurns, () -> false); }
 
     /** Standalone entry point with the legacy one-call budget. */
     public RunResult run(String task, int maxTurns, BooleanSupplier cancelled) {
@@ -145,167 +125,172 @@ public final class AgentLoop {
                               Consumer<? super StreamDelta> receiver, ToolRun budgets) {
         if (task.isBlank() || maxTurns < 1) throw new IllegalArgumentException("Invalid task or turn limit");
         Objects.requireNonNull(cancelled);
-        var run = new Execution(observer, cancelled, receiver, budgets);
+        var run = new Execution(cancelled, receiver, budgets);
         try (run.output) {
-            var result = runChecked(run, task, maxTurns);
+            var result = run.checked(task, maxTurns);
             run.finish(result.status());
             return result;
         }
     }
 
-    private RunResult runChecked(Execution run, String task, int maxTurns) {
-        try {
-            return decide(run, task, maxTurns);
-        } catch (ContextAssembler.BudgetExceeded limit) {
-            return run.stop(CONTEXT_LIMIT, limit.getMessage());
-        } catch (ConcurrentModificationException conflict) {
-            return run.stop(CONFLICT, "Workspace or required input changed");
-        } catch (SecurityException denied) {
-            return run.stop(DENIED, "Action denied");
-        } catch (CancellationException cancelledRun) {
-            if (run.output.failed()) {
-                run.failure = new Failure(Source.OUTPUT, Optional.empty());
-                return run.stop(RUNTIME_FAILED, "Output delivery failed");
-            }
-            return run.stop(CANCELLED, "Run cancelled");
-        } catch (RuntimeException failure) {
-            // Preserve completed exchanges even if a later environment refresh or host callback fails.
-            run.failure = new Failure(Source.RUNTIME, Optional.of(failure));
-            return run.stop(RUNTIME_FAILED, "Runtime operation failed");
-        }
-    }
-
-    private RunResult decide(Execution run, String task, int maxTurns) {
-        var stop = run.output;
-        var seen = new HashSet<String>();
-        var repetitions = tools.repetitions() == null ? null : tools.repetitions().new Tracker();
-        for (int i = 0; i < maxTurns; i++) {
-            stop.check();
-            var turn = runtime.get();
-            var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(run.history), stop, run.budgets.hint());
-            long version = request.context().version();
-            turn.checkVersion(version);
-            stop.check();
-            boolean authorized = requests.authorized().test(request);
-            stop.check();
-            if (!authorized) return run.stop(DENIED, "Model request denied");
-            var budget = run.budgets.snapshot(maxTurns - i);
-            boolean fits = requests.fits().test(request, budget);
-            turn.checkVersion(version);
-            stop.check();
-            if (!fits) return run.stop(CONTEXT_LIMIT, "Model request exceeds the available window");
-
-            run.trace.add(InputTrace.from(request));
-            Decision decision;
-            try {
-                decision = askModel(request, budget, run.output);
-            } catch (CancellationException cancelledCall) {
-                throw cancelledCall;
-            } catch (RuntimeException clientError) {
-                stop.check();
-                run.failure = new Failure(Source.MODEL, Optional.of(clientError));
-                return run.stop(MODEL_FAILED, "Model request failed");
-            }
-            run.recordMetadata(decision);
-            stop.check();
-            turn.checkVersion(version);
-            if (decision instanceof Decision.Use || decision instanceof Decision.Batch) {
-                var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
-                for (var use : calls) {
-                    if (!seen.add(use.call().id())) return run.stop(DUPLICATE_CALL, "Call id already used");
-                }
-                if (calls.size() > run.budgets.available()) return run.stop(TOOL_LIMIT, "Tool call limit reached");
-                var visible = new HashSet<String>();
-                request.tools().forEach(t -> visible.add(t.name()));
-                var modes = calls.stream().map(use -> visible.contains(use.call().name())
-                        ? turn.mode(use.call().name()) : ExecutionMode.SERIAL).toList();
-                if (calls.size() > 1 && modes.contains(ExecutionMode.SINGLE)) {
-                    return run.stop(REJECTED, "Tool requires a separate decision");
-                }
-                if (repetitions != null && repetitions.matches(request, calls, run.history)) {
-                    return run.stop(NO_PROGRESS, "Repeated tool call without progress");
-                }
-                run.budgets.reserve(calls.size());
-                var batch = new ToolBatch(turn, request, stop, run.budgets, tools.stopOnFailure());
-                var slots = batch.execute(calls, modes);
-                var completion = run.merge(turn, request.turn(), slots);
-                batch.checkTermination();
-                turn.checkVersion(version);
-                if (slots.stream().anyMatch(ToolBatch.Slot::terminalViolation)) {
-                    return run.stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
-                }
-                if (tools.stopOnFailure() && run.failure != null) return run.stop(RUNTIME_FAILED, "Tool failed");
-                if (run.reference != null) return run.stop(NEEDS_INPUT, "Waiting for host input");
-                if (run.conflict && !run.budgets.allowReplan()) return run.stop(CONFLICT, "Tool conflict limit reached");
-                if (completion == null) continue;
-                // Only evidence selected before this call was actually visible to the model.
-                decision = completion;
-                run.recordMetadata(decision);
-            }
-            if (decision instanceof Decision.Ask ask) return run.stop(NEEDS_INPUT, ask.question());
-            var resolved = turn.resolveCitations((Decision.Finish) decision);
-            stop.check();
-            if (resolved.isEmpty()) return run.stop(REJECTED, "Invalid completion source");
-            var finish = resolved.get();
-            boolean accepted = acceptance.test(request, finish);
-            stop.check();
-            if (!accepted) {
-                return run.stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
-            }
-            long committed = turn.commit(version, finish.changes());
-            return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), run.trace, run.history,
-                    run.details(finish));
-        }
-        return run.stop(TURN_LIMIT, "Turn limit reached");
-    }
-
-    private Decision askModel(ModelRequest request, TurnBudget budget, RunOutput output) {
-        if (client instanceof StreamingModelClient streaming) {
-            try (var channel = output.openModel(request.turn())) {
-                return Objects.requireNonNull(streaming.stream(request, budget, channel));
-            }
-        }
-        return Objects.requireNonNull(client.decide(request, budget));
-    }
-
-    private static final class Execution {
-        final List<Observation> history = new ArrayList<>();
-        final List<InputTrace> trace = new ArrayList<>();
-        final List<Object> metadata = new ArrayList<>();
-        String reference;
-        Failure failure;
-        boolean conflict;
-        final RunOutput output;
-        final ToolRun budgets;
-        private final Consumer<? super RunEvent> observer;
+    private final class Execution {
+        private final Set<String> seen = new HashSet<>();
+        private final RepetitionGuard.Tracker repetitions =
+                tools.repetitions == null ? null : tools.repetitions.new Tracker();
+        private final List<Observation> history = new ArrayList<>();
+        private final List<InputTrace> trace = new ArrayList<>();
+        private final List<Object> metadata = new ArrayList<>();
+        private String reference;
+        private Failure failure;
+        private boolean conflict;
+        private final RunOutput output;
+        private final ToolRun budgets;
         private final UUID id;
         private final long started;
 
-        Execution(Consumer<? super RunEvent> observer, BooleanSupplier cancelled,
-                  Consumer<? super StreamDelta> receiver, ToolRun budgets) {
+        Execution(BooleanSupplier cancelled, Consumer<? super StreamDelta> receiver, ToolRun budgets) {
             this.budgets = Objects.requireNonNull(budgets);
-            this.observer = observer;
             id = observer == null && receiver == null ? null : UUID.randomUUID();
             output = new RunOutput(id, cancelled, receiver);
             started = observer == null ? 0 : System.nanoTime();
             if (observer != null) emit(new RunEvent.Started(id));
         }
 
-        void recordMetadata(Decision decision) {
+        RunResult checked(String task, int maxTurns) {
+            try {
+                return decide(task, maxTurns);
+            } catch (ContextAssembler.BudgetExceeded limit) {
+                return stop(CONTEXT_LIMIT, limit.getMessage());
+            } catch (ConcurrentModificationException conflict) {
+                return stop(CONFLICT, "Workspace or required input changed");
+            } catch (SecurityException denied) {
+                return stop(DENIED, "Action denied");
+            } catch (CancellationException cancelledRun) {
+                if (output.failed()) {
+                    failure = new Failure(Source.OUTPUT, Optional.empty());
+                    return stop(RUNTIME_FAILED, "Output delivery failed");
+                }
+                return stop(CANCELLED, "Run cancelled");
+            } catch (RuntimeException error) {
+                // Preserve completed exchanges even if a later environment refresh or host callback fails.
+                failure = new Failure(Source.RUNTIME, Optional.of(error));
+                return stop(RUNTIME_FAILED, "Runtime operation failed");
+            }
+        }
+
+        private RunResult decide(String task, int maxTurns) {
+            for (int i = 0; i < maxTurns; i++) {
+                output.check();
+                var turn = runtime.get();
+                var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(history), output, budgets.hint());
+                long version = request.context().version();
+                turn.checkVersion(version);
+                output.check();
+                boolean authorized = requests.authorized().test(request);
+                output.check();
+                if (!authorized) return stop(DENIED, "Model request denied");
+                var budget = budgets.snapshot(maxTurns - i);
+                boolean fits = requests.fits().test(request, budget);
+                turn.checkVersion(version);
+                output.check();
+                if (!fits) return stop(CONTEXT_LIMIT, "Model request exceeds the available window");
+
+                trace.add(InputTrace.from(request));
+                Decision decision;
+                try {
+                    decision = askModel(request, budget);
+                } catch (CancellationException cancelledCall) {
+                    throw cancelledCall;
+                } catch (RuntimeException clientError) {
+                    output.check();
+                    failure = new Failure(Source.MODEL, Optional.of(clientError));
+                    return stop(MODEL_FAILED, "Model request failed");
+                }
+                recordMetadata(decision);
+                output.check();
+                turn.checkVersion(version);
+                if (decision instanceof Decision.Ask ask) return stop(NEEDS_INPUT, ask.question());
+                if (decision instanceof Decision.Finish finish) return complete(turn, request, finish);
+
+                var result = dispatch(turn, request, decision);
+                if (result != null) return result;
+            }
+            return stop(TURN_LIMIT, "Turn limit reached");
+        }
+
+        /** A non-terminal batch leaves its observations in history for the next decision. */
+        private RunResult dispatch(TurnRuntime turn, ModelRequest request, Decision decision) {
+            var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
+            for (var use : calls) {
+                if (!seen.add(use.call().id())) return stop(DUPLICATE_CALL, "Call id already used");
+            }
+            if (calls.size() > budgets.available()) return stop(TOOL_LIMIT, "Tool call limit reached");
+            var visible = new HashSet<String>();
+            request.tools().forEach(t -> visible.add(t.name()));
+            var modes = calls.stream().map(use -> visible.contains(use.call().name())
+                    ? turn.mode(use.call().name()) : ExecutionMode.SERIAL).toList();
+            if (calls.size() > 1 && modes.contains(ExecutionMode.SINGLE)) {
+                return stop(REJECTED, "Tool requires a separate decision");
+            }
+            if (repetitions != null && repetitions.matches(request, calls, history, visible)) {
+                return stop(NO_PROGRESS, "Repeated tool call without progress");
+            }
+            budgets.reserve(calls.size());
+            var batch = new ToolBatch(turn, request, output, budgets, tools.stopOnFailure());
+            var slots = batch.execute(calls, modes);
+            var completion = merge(turn, request.turn(), slots);
+            batch.checkTermination();
+            turn.checkVersion(request.context().version());
+            if (slots.stream().anyMatch(ToolBatch.Slot::terminalViolation)) {
+                return stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
+            }
+            if (tools.stopOnFailure() && failure != null) return stop(RUNTIME_FAILED, "Tool failed");
+            if (reference != null) return stop(NEEDS_INPUT, "Waiting for host input");
+            if (conflict && !budgets.allowReplan()) return stop(CONFLICT, "Tool conflict limit reached");
+            if (completion == null) return null;
+            recordMetadata(completion);
+            return complete(turn, request, completion);
+        }
+
+        /** A terminal tool result may only cite evidence visible before its dispatch. */
+        private RunResult complete(TurnRuntime turn, ModelRequest request, Decision.Finish proposed) {
+            var resolved = turn.resolveCitations(proposed);
+            output.check();
+            if (resolved.isEmpty()) return stop(REJECTED, "Invalid completion source");
+            var finish = resolved.get();
+            boolean accepted = acceptance.test(request, finish);
+            output.check();
+            if (!accepted) return stop(REJECTED, "Completion did not satisfy the host's acceptance criteria");
+            long committed = turn.commit(request.context().version(), finish.changes());
+            return new RunResult(COMPLETED, finish.answer(), OptionalLong.of(committed), trace, history,
+                    details(finish));
+        }
+
+        private Decision askModel(ModelRequest request, TurnBudget budget) {
+            if (client instanceof StreamingModelClient streaming) {
+                try (var channel = output.openModel(request.turn())) {
+                    return Objects.requireNonNull(streaming.stream(request, budget, channel));
+                }
+            }
+            return Objects.requireNonNull(client.decide(request, budget));
+        }
+
+        private void recordMetadata(Decision decision) {
             if (decision.data().metadata() != null) metadata.add(decision.data().metadata());
         }
 
-        Decision.Finish merge(TurnRuntime current, int turn, List<ToolBatch.Slot> slots) {
+        private Decision.Finish merge(TurnRuntime current, int turn, List<ToolBatch.Slot> slots) {
             Decision.Finish completion = null;
             conflict = false;
             int first = history.size();
             boolean uncertain = false;
             for (var slot : slots) {
                 var observation = slot.merge();
-                uncertain |= slot.outcome() == ToolOutcome.UNCERTAIN;
+                var outcome = slot.outcome();
+                uncertain |= outcome == ToolOutcome.UNCERTAIN;
                 if (failure == null) failure = slot.failure();
                 if (observer != null) {
-                    emit(new RunEvent.ToolFinished(id, turn, slot.outcome(),
+                    emit(new RunEvent.ToolFinished(id, turn, outcome,
                             Optional.ofNullable(observation).map(Observation::status), slot.elapsed, slot.index));
                 }
                 if (observation == null) continue;
@@ -340,11 +325,11 @@ public final class AgentLoop {
             }
         }
 
-        RunResult stop(RunResult.Status status, String message) {
+        private RunResult stop(RunResult.Status status, String message) {
             return new RunResult(status, message, OptionalLong.empty(), trace, history, details(null));
         }
 
-        RunResult.Details details(Decision.Finish finish) {
+        private RunResult.Details details(Decision.Finish finish) {
             var value = finish == null ? null : finish.data().value();
             if (value == null && reference == null && failure == null && metadata.isEmpty()
                     && (finish == null || finish.citations().isEmpty())) {
