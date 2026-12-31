@@ -9,9 +9,12 @@ import online.putl.harness.runtime.observation.Observation.Status;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.*;
+import java.util.regex.Pattern;
 
 /** The host owns resource authorization and any external side effects. */
 public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, ExecutionMode mode) {
+    private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_.-]{1,128}");
+
     public Tool {
         Objects.requireNonNull(mode);
         Objects.requireNonNull(spec);
@@ -25,23 +28,29 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
 
     public Tool withMode(ExecutionMode mode) { return new Tool(spec, authorize, handler, mode); }
 
+    // The same fields are rendered on every subsequent turn. Sort once and reject nulls on entry.
+    private static Map<String, String> fields(Map<String, String> source) {
+        var copy = Map.copyOf(source);
+        return copy.size() < 2 ? copy : Collections.unmodifiableMap(new TreeMap<>(copy));
+    }
+
     /** Each named input is a required string. */
     public record Spec(String name, String description, Map<String, String> parameters) {
         public Spec {
             validateName(name);
             if (description.isBlank()) throw new IllegalArgumentException("Missing tool description");
-            parameters = Map.copyOf(parameters);
+            parameters = fields(parameters);
             parameters.keySet().forEach(Tool::validateName);
         }
 
-        public String describe() { return name + " " + description + " " + new TreeMap<>(parameters); }
+        public String describe() { return name + " " + description + " " + parameters; }
     }
 
     public record Call(String id, String name, Map<String, String> arguments) {
         public Call {
             if (id.isBlank() || id.length() > 256) throw new IllegalArgumentException("Invalid call id");
             validateName(name);
-            arguments = Map.copyOf(arguments);
+            arguments = fields(arguments);
         }
     }
 
@@ -248,6 +257,6 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
 
     /** Validate a tool name or a reference to a tool without registering an implementation. */
     public static void validateName(String name) {
-        if (!name.matches("[a-zA-Z0-9_.-]{1,128}")) throw new IllegalArgumentException("Invalid name");
+        if (!NAME.matcher(name).matches()) throw new IllegalArgumentException("Invalid name");
     }
 }

@@ -4,7 +4,6 @@ import online.putl.harness.runtime.tool.Tool;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.TreeMap;
 
 /** One tool exchange, associated with the workspace version used to request it. */
 public record Observation(int turn, long version, Tool.Call call, Status status, String text,
@@ -39,6 +38,6 @@ public record Observation(int turn, long version, Tool.Call call, Status status,
 
     public String describe() {
         return "turn=" + turn + " version=" + version + " call=" + call.id() + " tool=" + call.name()
-                + " arguments=" + new TreeMap<>(call.arguments()) + " status=" + status + "\n" + text;
+                + " arguments=" + call.arguments() + " status=" + status + "\n" + text;
     }
 }
