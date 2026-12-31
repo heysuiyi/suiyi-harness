@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -13,6 +14,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Local, single-user demo. No filesystem paths, credentials or model tokens come from the browser. */
 public final class WorkspaceExample implements AutoCloseable {
+    private static final Map<String, String> ASSETS = Map.of(
+            "/", "text/html", "/style.css", "text/css", "/app.js", "text/javascript", "/icon.svg", "image/svg+xml");
     private final HttpServer server;
     private final Guide guide;
 
@@ -58,17 +61,11 @@ public final class WorkspaceExample implements AutoCloseable {
                 } else if (path.startsWith("/api/sections/")) {
                     var section = guide.open(path.substring("/api/sections/".length()));
                     send(exchange, 200, "application/json", "{\"text\":" + quote(section.text()) + "}");
-                } else if (Set.of("/", "/app.js", "/style.css", "/icon.svg").contains(path)) {
+                } else if (ASSETS.containsKey(path)) {
                     var file = path.equals("/") ? "/index.html" : path;
                     try (var input = WorkspaceExample.class.getResourceAsStream("/web" + file)) {
                         if (input == null) throw new IOException("Missing web asset");
-                        var type = switch (path) {
-                            case "/" -> "text/html";
-                            case "/style.css" -> "text/css";
-                            case "/icon.svg" -> "image/svg+xml";
-                            default -> "text/javascript";
-                        };
-                        send(exchange, 200, type, new String(input.readAllBytes(), UTF_8));
+                        send(exchange, 200, ASSETS.get(path), new String(input.readAllBytes(), UTF_8));
                     }
                 } else {
                     send(exchange, 404, "text/plain", "Not found");
