@@ -1,9 +1,7 @@
 package online.putl.example.agents;
 
 import online.putl.harness.ContextAssembler.Block;
-import online.putl.harness.Harness;
-import online.putl.harness.TaskRequest;
-import online.putl.harness.Workspace;
+import online.putl.harness.*;
 import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.agent.Skill;
 import online.putl.harness.client.ModelClient;
@@ -12,10 +10,7 @@ import online.putl.harness.core.RunResult;
 import online.putl.harness.module.WorkspaceModule;
 
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Properties;
+import java.util.*;
 
 /** Plain Java factories. An application can expose the same methods as beans. */
 final class AgentConfiguration {
@@ -40,6 +35,12 @@ final class AgentConfiguration {
                 .model(models.get(config.getProperty(prefix + "model"))).stopOnToolFailure();
     }
 
+    private static RunResult run(Harness agent, Object input, String task, String... skills) {
+        try (var session = agent.open(input)) {
+            return session.run(new TaskRequest(task), List.of(skills));
+        }
+    }
+
     WritingAgent writingAgent(ProposalService proposals) {
         var identity = AgentDefinition.from(WritingAgent.class);
         var workspace = Workspace.builder()
@@ -48,12 +49,12 @@ final class AgentConfiguration {
                 .build();
         var primary = config.getProperty("writing.model");
         var channels = new HashMap<String, Harness>();
-        channels.put(primary, settings(identity).agent(identity).workspace(workspace).build());
+        var writer = settings(identity).agent(identity).workspace(workspace);
+        channels.put(primary, writer.build());
         for (var name : config.getProperty("writing.alternatives", "").split(",")) {
             var channel = name.strip();
             if (!channel.isEmpty() && models.containsKey(channel)) {
-                channels.put(channel, settings(identity).agent(identity).workspace(workspace)
-                        .model(models.get(channel)).build());
+                channels.put(channel, writer.model(models.get(channel)).build());
             }
         }
         var polish = Skill.from(AgentConfiguration.class, "polish");
@@ -64,21 +65,17 @@ final class AgentConfiguration {
             @Override public ChatTurn chat(ChatInput input) {
                 var chat = channels.get(input.model() == null ? primary : input.model());
                 if (chat == null) throw new IllegalArgumentException("Unsupported writing model");
-                try (var session = chat.open(input)) {
-                    var task = new TaskRequest(input.task());
-                    var result = input.requiresFactCheck() ? session.run(task, List.of(check.name())) : session.run(task);
-                    return ChatTurn.from(result);
-                }
+                var result = input.requiresFactCheck() ? run(chat, input, input.task(), check.name())
+                        : run(chat, input, input.task());
+                return ChatTurn.from(result);
             }
 
             @Override public EditPreview polish(Article.Selection selection) {
-                try (var session = editor.open(selection)) {
-                    var result = session.run(new TaskRequest("只返回选区替换文本"), List.of(polish.name()));
-                    if (result.status() != RunResult.Status.COMPLETED || result.message().isBlank()) {
-                        throw new IllegalStateException("No valid preview");
-                    }
-                    return new EditPreview(selection, result.message());
+                var result = run(editor, selection, "只返回选区替换文本", polish.name());
+                if (result.status() != RunResult.Status.COMPLETED || result.message().isBlank()) {
+                    throw new IllegalStateException("No valid preview");
                 }
+                return new EditPreview(selection, result.message());
             }
         };
     }
@@ -89,10 +86,8 @@ final class AgentConfiguration {
                 .resource(Article.Access.class, c -> c.input(Article.Access.class))
                 .install(ArticleModules.READ).install(factCheck).install(Workspace.skillLoader()).build()).build();
         return draft -> {
-            try (var session = review.open(draft)) {
-                var result = session.run("独立审稿并核对事实");
-                return new ReviewAgent.ArticleReview(result.status(), result.message());
-            }
+            var result = run(review, draft, "独立审稿并核对事实");
+            return new ReviewAgent.ArticleReview(result.status(), result.message());
         };
     }
 
@@ -110,10 +105,8 @@ final class AgentConfiguration {
         var approval = settings(identity).workspace(materials).agent(identity, (request, finish) ->
                 finish.value(ApprovalAgent.Opinion.class).filter(ApprovalAgent.Opinion::valid).isPresent()).build();
         return input -> {
-            try (var session = approval.open(input)) {
-                var result = session.run("仅审核已委托的单处错字替换，是否符合用户要求？");
-                return new ApprovalAgent.ReviewOutcome(result.status(), result.value(ApprovalAgent.Opinion.class));
-            }
+            var result = run(approval, input, "仅审核已委托的单处错字替换，是否符合用户要求？");
+            return new ApprovalAgent.ReviewOutcome(result.status(), result.value(ApprovalAgent.Opinion.class));
         };
     }
 }
