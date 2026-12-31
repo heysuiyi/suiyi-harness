@@ -3,14 +3,7 @@ package online.putl.example.workspace;
 import online.putl.harness.resource.*;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -50,9 +43,12 @@ final class Manual implements Discoverable {
         }
     }
 
-    private final List<Section> sections;
-    private final Map<String, Section> byKey;
-    private final Map<ResourceRef, Section> byRef;
+    private final Map<String, Section> byKey = new LinkedHashMap<>();
+    private final Map<ResourceRef, Section> byLocation = new HashMap<>();
+
+    private static ResourceRef location(ResourceRef ref) {
+        return new ResourceRef(ref.workspaceId(), ref.id(), Optional.empty(), ref.selector());
+    }
 
     static Manual load() throws IOException {
         var documents = new LinkedHashMap<String, String>();
@@ -66,8 +62,9 @@ final class Manual implements Discoverable {
     }
 
     Manual(Map<String, String> documents) {
-        var items = new ArrayList<Section>();
-        documents.forEach((file, text) -> {
+        for (var document : documents.entrySet()) {
+            String file = document.getKey();
+            String text = document.getValue();
             String edition = UUID.nameUUIDFromBytes(text.getBytes(UTF_8)).toString();
             var lines = text.lines().toList();
             int start = -1;
@@ -82,15 +79,14 @@ final class Manual implements Discoverable {
                     String body = String.join("\n", lines.subList(start + 1, i)).strip();
                     String title = lines.get(start).substring(3).replaceFirst("^\\d+\\.?\\s+", "").strip();
                     if (!body.isBlank() && !title.isBlank()) {
-                        items.add(new Section(UUID.randomUUID().toString(), file, start + 1, title, edition, body));
+                        var section = new Section(UUID.randomUUID().toString(), file, start + 1, title, edition, body);
+                        byKey.put(section.key(), section);
+                        byLocation.put(location(section.ref()), section);
                     }
                 }
                 start = i;
             }
-        });
-        sections = List.copyOf(items);
-        byKey = sections.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Section::key, s -> s));
-        byRef = sections.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Section::ref, s -> s));
+        }
     }
 
     private boolean allowed(ResourceAccess access, Section section) {
@@ -98,24 +94,23 @@ final class Manual implements Discoverable {
                 && access.role().map(role -> role.id().equals("reader")).orElse(true);
     }
 
+    private Optional<Section> find(ResourceAccess access, ResourceRef ref) {
+        var section = byLocation.get(location(ref));
+        if (section == null || !allowed(access, section)) return Optional.empty();
+        if (!ref.revision().orElse(section.edition()).equals(section.edition())) {
+            throw new ResourceConflictException();
+        }
+        return Optional.of(section);
+    }
+
     @Override public Optional<Resource> resolve(ResourceAccess access, ResourceRef ref) {
-        if (!SPACE.equals(ref.workspaceId())) return Optional.empty();
-        var exact = byRef.get(ref);
-        if (exact != null) return allowed(access, exact) ? Optional.of(exact.describe(false)) : Optional.empty();
-        return sections.stream().filter(s -> allowed(access, s) && s.ref().id().equals(ref.id())
-                        && s.ref().selector().equals(ref.selector()))
-                .findFirst().map(s -> {
-                    if (ref.revision().isPresent() && !s.ref().revision().equals(ref.revision())) {
-                        throw new ResourceConflictException();
-                    }
-                    return s.describe(false);
-                });
+        return find(access, ref).map(section -> section.describe(false));
     }
 
     @Override public ResourcePage discover(ResourceAccess access, ResourceQuery query) {
         if (query.cursor().isPresent()) throw new IllegalArgumentException("Single page catalog");
         String term = query.text().strip().toLowerCase(Locale.ROOT);
-        var matches = sections.stream().filter(s -> allowed(access, s))
+        var matches = byKey.values().stream().filter(s -> allowed(access, s))
                 .filter(s -> s.title().toLowerCase(Locale.ROOT).contains(term))
                 .limit(query.limit() + 1L).map(s -> s.describe(true)).toList();
         if (matches.size() > query.limit()) throw new IllegalArgumentException("Narrow the search");
@@ -135,10 +130,11 @@ final class Manual implements Discoverable {
     }
 
     Section read(ResourceCall call) {
-        return exact(resolve(call.access(), call.ref()).orElseThrow(SecurityException::new).ref());
+        return find(call.access(), call.ref()).orElseThrow(SecurityException::new);
     }
 
     private Section exact(ResourceRef ref) {
-        return Optional.ofNullable(byRef.get(ref)).orElseThrow(ResourceConflictException::new);
+        return Optional.ofNullable(byLocation.get(location(ref))).filter(s -> ref.equals(s.ref()))
+                .orElseThrow(ResourceConflictException::new);
     }
 }

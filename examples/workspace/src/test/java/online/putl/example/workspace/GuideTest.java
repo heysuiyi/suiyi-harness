@@ -1,11 +1,12 @@
 package online.putl.example.workspace;
 
+import online.putl.harness.Harness;
+import online.putl.harness.Workspace;
+import online.putl.harness.resource.*;
 import online.putl.harness.resource.ResourceEvent.Kind;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -88,6 +89,23 @@ class GuideTest {
             assertTrue(reply.message().startsWith("1. 使用限制\n步骤二\n\n2. 原理"));
             assertThrows(SecurityException.class, () -> guide.ask("摘录", keys + ",unknown"));
             assertThrows(IllegalArgumentException.class, () -> guide.ask("摘录", keys + "," + all.get(1).key()));
+        }
+    }
+
+    @Test void unpinnedLookupsCheckVisibilityBeforeReportingStaleEditions() {
+        var manual = new Manual(Map.of("notes", "## Note\nText", "private", "## Secret\nHidden"));
+        var app = Harness.builder().model(r -> fail()).workspace(Workspace.builder()
+                .provider(Manual.PROVIDER, b -> manual).build()).build();
+        try (var space = app.openWorkspace(Manual.SPACE, new Manual.Reader(Set.of("notes")))) {
+            var line = Optional.of(new Selector("line", "1"));
+            var id = new ResourceId(Manual.PROVIDER, "notes");
+            var ui = space.resources();
+            var fresh = ui.resolve(new ResourceRef(Manual.SPACE, id, Optional.empty(), line)).orElseThrow();
+            assertTrue(fresh.ref().revision().isPresent());
+            assertThrows(ResourceConflictException.class, () ->
+                    ui.resolve(new ResourceRef(Manual.SPACE, id, Optional.of("old"), line)));
+            var hidden = new ResourceId(Manual.PROVIDER, "private");
+            assertTrue(ui.resolve(new ResourceRef(Manual.SPACE, hidden, Optional.of("old"), line)).isEmpty());
         }
     }
 
