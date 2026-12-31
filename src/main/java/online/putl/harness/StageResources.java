@@ -32,8 +32,7 @@ final class StageResources {
     private record Continuation(String tool, String query, String raw) {}
     private record Cursor(String token, Continuation value) {}
     private sealed interface Exchange { List<ResourceRef> refs(); }
-    private record Page(Map<String, Resource> items, Cursor cursor, String text, List<ResourceRef> refs)
-            implements Exchange {}
+    private record Page(List<Resource> items, Cursor cursor, String text, List<ResourceRef> refs) implements Exchange {}
     private record Read(ResourceRef ref, String source) implements Exchange {
         public List<ResourceRef> refs() { return List.of(ref); }
     }
@@ -109,8 +108,9 @@ final class StageResources {
 
     private ResourcePage fetch(String provider, ResourceQuery query) {
         var page = directory.discover(role, provider, query);
-        var results = new LinkedHashMap<ResourceRef, Resource>();
         var unresolved = page.items().stream().map(Resource::ref).filter(r -> r.revision().isEmpty()).toList();
+        if (unresolved.isEmpty()) return page;
+        var results = new LinkedHashMap<ResourceRef, Resource>();
         var descriptions = directory.requireAll(role, DESCRIBE, unresolved);
         for (var item : page.items()) {
             var ref = descriptions.getOrDefault(item.ref(), item).ref();
@@ -123,18 +123,15 @@ final class StageResources {
 
     Observation publish(Observation observation, ResourcePage page) {
         var call = observation.call();
-        var results = new LinkedHashMap<String, Resource>();
         var text = new StringJoiner("\n");
         for (var item : page.items()) {
-            String alias = alias(item.ref());
-            results.put(alias, item);
-            text.add(describe(alias, item.descriptor()) + " " + item.descriptor().description());
+            text.add(describe(alias(item.ref()), item.descriptor()) + " " + item.descriptor().description());
         }
         var next = page.nextCursor().map(raw -> continuations.computeIfAbsent(
                 new Continuation(call.name(), call.arguments().get("text"), raw), key -> new Cursor(token("p"), key))).orElse(null);
         if (next != null) text.add("cursor=" + next.token());
         var body = text.toString();
-        exchanges.put(call.id(), new Page(results, next, body, page.items().stream().map(Resource::ref).toList()));
+        exchanges.put(call.id(), new Page(page.items(), next, body, page.items().stream().map(Resource::ref).toList()));
         return new Observation(observation.turn(), observation.version(), call, observation.status(), body);
     }
 
@@ -204,8 +201,10 @@ final class StageResources {
         var targets = new LinkedHashMap<String, ModelResources.Target>();
         var selectedSources = new LinkedHashMap<String, String>();
         var selectedCursors = new LinkedHashMap<String, String>();
+        var omitted = request.context().omitted();
+        Collection<String> hidden = pinned.size() > 1 ? Set.copyOf(omitted) : omitted;
         pinned.forEach((alias, resource) -> {
-            targets.put(alias, target(alias, resource, !request.context().omitted().contains(detail(alias)), authorized));
+            targets.put(alias, target(alias, resource, !hidden.contains(detail(alias)), authorized));
             visible.put(alias, resource.ref());
         });
         for (var observation : request.observations()) {
@@ -214,13 +213,14 @@ final class StageResources {
             var exchange = exchanges.get(id);
             if (exchange instanceof Page page) {
                 boolean intact = page.text().equals(observation.text());
-                page.items().forEach((alias, resource) -> {
+                for (var resource : page.items()) {
+                    var alias = aliases.get(resource.ref());
                     var projected = target(alias, resource, true, authorized);
                     if (intact) {
                         targets.put(alias, projected);
                         visible.put(alias, resource.ref());
                     }
-                });
+                }
                 if (intact && page.cursor() != null) {
                     cursors.put(page.cursor().token(), page.cursor().value());
                     selectedCursors.put(id, page.cursor().token());
