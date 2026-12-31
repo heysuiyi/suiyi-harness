@@ -35,7 +35,7 @@ class BatchCancellationTest {
         var events = new ArrayList<RunEvent.ToolFinished>();
         var busy = new CountDownLatch(1);
         var primary = new IllegalArgumentException("private failure");
-        var work = new Tool(SPEC, i -> {
+        var work = Tool.of(SPEC, i -> {
             if ("3".equals(i.call().id())) fail("queued work was authorized after stop");
             return true;
         }, (Tool.StreamingHandler) (i, out) -> {
@@ -109,7 +109,7 @@ class BatchCancellationTest {
     @Test void knownAuthorizationFailureStopsBeforeTheNextAdmission() {
         var authorized = new ArrayList<String>();
         var problem = new IllegalStateException("permission service down");
-        var work = new Tool(SPEC, i -> {
+        var work = Tool.of(SPEC, i -> {
             authorized.add(i.call().id());
             throw problem;
         }, i -> fail("not authorized"));
@@ -124,7 +124,7 @@ class BatchCancellationTest {
 
     @Test void retainedInvocationsSeeClosedSignalsAfterSuccessfulRun() {
         var retained = new CopyOnWriteArrayList<Tool.Invocation>();
-        var work = new Tool(SPEC, i -> true, i -> {
+        var work = Tool.of(SPEC, i -> true, i -> {
             retained.add(i);
             assertFalse(i.cancelled().getAsBoolean());
             return "ok";
@@ -155,7 +155,7 @@ class BatchCancellationTest {
                 throw new IllegalStateException("listener failed");
             });
         }).build();
-        var work = new Tool(SPEC, i -> true, (Tool.StreamingHandler) (i, emit) -> {
+        var work = Tool.of(SPEC, i -> true, (Tool.StreamingHandler) (i, emit) -> {
             if (i.call().id().equals("0")) {
                 reading.countDown();
                 assertTrue(receiverFailed.await(3, TimeUnit.SECONDS));

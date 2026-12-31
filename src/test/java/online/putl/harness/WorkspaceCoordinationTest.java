@@ -16,14 +16,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WorkspaceCoordinationTest {
     @Test void unknownSwitchStopsTheDecisionBeforeTheModelOrTheHandlerRuns() {
-        var harness = Harness.builder().tool(new Tool(EDIT, i -> true, i -> fail("Unexpected write")))
+        var harness = Harness.builder().tool(Tool.of(EDIT, i -> true, i -> fail("Unexpected write")))
                 .workspace(c -> c.contribute(view -> view.disable("edti"))).model(r -> fail()).build();
         assertEquals(RUNTIME_FAILED, harness.run("edit").status());
     }
 
     @Test void defaultApprovalIsAvailableDuringSetupAndDeniesTheWrite() {
         var harness = Harness.builder().workspace(c ->
-                c.tool(new Tool(EDIT, c.communication()::approve, i -> fail("Unexpected write"))))
+                c.tool(Tool.of(EDIT, c.communication()::approve, i -> fail("Unexpected write"))))
                 .model(r -> r.turn() == 1 ? USE_EDIT : new Decision.Finish(r.observations().get(0).status().name()))
                 .build();
         assertEquals("DENIED", harness.run("edit").message());
@@ -36,9 +36,9 @@ class WorkspaceCoordinationTest {
     private static final Decision.Use USE_EDIT = useTool("2", "edit", Map.of("revision", "v1"));
     private static final TextEvidence SPAN = new TextEvidence(SOURCE, "v1", "text", 0, 4, 0);
 
-    private static Tool reader() {
+    private static Tool<Void> reader() {
         Tool.Reader read = i -> new Observation.Output("code", List.of(SPAN));
-        return new Tool(READ, i -> true, read);
+        return Tool.of(READ, i -> true, read);
     }
 
     private static boolean sees(ModelRequest request, String source, String text) {
@@ -99,8 +99,8 @@ class WorkspaceCoordinationTest {
 
     @Test void deniedFailedAndInvalidReadsNeverSupplyEvidenceOrNotifications() {
         Tool.Reader invalid = i -> new Observation.Output("x", List.of(SPAN));
-        for (var tool : List.of(new Tool(READ, i -> false, i -> fail()), new Tool(READ, i -> true, invalid),
-                new Tool(READ, i -> true, i -> { throw new IllegalArgumentException(); }))) {
+        for (var tool : List.of(Tool.of(READ, i -> false, i -> fail()), Tool.of(READ, i -> true, invalid),
+                Tool.of(READ, i -> true, i -> { throw new IllegalArgumentException(); }))) {
             var harness = Harness.builder().workspace(c -> {
                 c.tool(tool);
                 c.on(TextEvidence.class, (actor, event) -> fail());
@@ -130,7 +130,7 @@ class WorkspaceCoordinationTest {
         };
         var harness = Harness.builder().workspace(c -> {
             c.communication(terminal);
-            c.tool(new Tool(EDIT, c.communication()::approve, i -> fail("Write after revocation")));
+            c.tool(Tool.of(EDIT, c.communication()::approve, i -> fail("Write after revocation")));
             c.contribute(view -> {
                 boolean locked = review.get();
                 view.instruction("phase", locked ? "review" : "draft");
@@ -160,7 +160,7 @@ class WorkspaceCoordinationTest {
                 c.guard(i -> i.call().name().equals("read")
                         || (i.call().arguments().get("revision").equals(revision.get())
                         && c.reads(i.role()).covers(SOURCE, revision.get(), "text", 0, 4)));
-                c.tool(new Tool(EDIT, i -> {
+                c.tool(Tool.of(EDIT, i -> {
                     approvals.incrementAndGet();
                     if (changed) revision.set("v2");
                     return true;

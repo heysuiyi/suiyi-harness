@@ -31,7 +31,7 @@ class ToolSchedulingTest {
         var peak = new AtomicInteger();
         var finished = new AtomicInteger();
         var serial = new AtomicBoolean();
-        var parallel = new Tool(spec, i -> {
+        var parallel = Tool.of(spec, i -> {
             assertSame(owner, Thread.currentThread());
             return true;
         }, i -> {
@@ -52,7 +52,7 @@ class ToolSchedulingTest {
             }
             return i.call().id();
         });
-        var barrier = new Tool(spec("barrier", "Wait"), i -> true, i -> {
+        var barrier = Tool.of(spec("barrier", "Wait"), i -> true, i -> {
             assertSame(owner, Thread.currentThread());
             assertEquals(0, active.get());
             assertEquals(3, finished.get());
@@ -72,8 +72,8 @@ class ToolSchedulingTest {
     }
 
     @Test void isolatedParallelCallsStayOnTheOwnerAcrossBarriers() {
-        var read = new Tool(spec, i -> true, i -> Thread.currentThread() == owner ? "owner" : "worker");
-        var wait = new Tool(spec("wait", "Wait"), i -> true, i -> "wait");
+        var read = Tool.of(spec, i -> true, i -> Thread.currentThread() == owner ? "owner" : "worker");
+        var wait = Tool.of(spec("wait", "Wait"), i -> true, i -> "wait");
         var batch = Decision.batch(read(0), new Tool.Call("1", "wait", Map.of()), read(2));
         var result = Harness.builder().tool(read, PARALLEL).tool(wait, SERIAL).maxCallsPerTurn(3).maxConcurrency(3)
                 .model(thenFinish(batch, "done")).build().run("read");
@@ -88,7 +88,7 @@ class ToolSchedulingTest {
         var ws = Workspace.builder().communication(c -> new Communication() {
             public void progress(Role r, StreamDelta d) { progress.add(d.index().orElseThrow()); }
         }).build();
-        var tool = new Tool(spec, i -> true, (Tool.StreamingHandler) (i, out) -> {
+        var tool = Tool.of(spec, i -> true, (Tool.StreamingHandler) (i, out) -> {
             String id = i.call().id();
             if (id.equals("0")) assertTrue(first.await(4, TimeUnit.SECONDS));
             if (id.equals("1")) assertTrue(second.await(4, TimeUnit.SECONDS));
@@ -117,7 +117,7 @@ class ToolSchedulingTest {
             assertSame(owner, Thread.currentThread());
             return granted.get();
         })).build();
-        var tool = new Tool(spec, i -> true, i -> {
+        var tool = Tool.of(spec, i -> true, i -> {
             entered.incrementAndGet();
             two.await(4, TimeUnit.SECONDS);
             granted.set(false);
@@ -132,7 +132,7 @@ class ToolSchedulingTest {
 
     @Test void nonExclusiveHandlersCannotPauseOrComplete() {
         for (var bad : List.of(Tool.Result.pause("private"), Tool.Result.complete(new Decision.Finish("no")))) {
-            var agent = Harness.builder().tool(Tool.responding(spec, i -> true, (i,out) -> bad), PARALLEL)
+            var agent = Harness.builder().tool(Tool.of(spec, i -> true, (i,out) -> bad), PARALLEL)
                     .maxConcurrency(2).maxCallsPerTurn(2).model(r -> Decision.batch(read(0), read(1))).build();
             var result = agent.run("test");
             assertEquals(RUNTIME_FAILED, result.status());

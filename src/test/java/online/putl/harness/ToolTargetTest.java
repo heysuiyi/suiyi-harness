@@ -34,7 +34,7 @@ class ToolTargetTest {
         var harness = Harness.builder().workspace(c -> {
             c.communication(terminal);
             c.contribute(view -> view.target("edit", selected.get()));
-            c.tool(new Tool(EDIT, c.communication()::approve, invocation -> {
+            c.tool(Tool.of(EDIT, c.communication()::approve, invocation -> {
                 assertSame(approvals.get(1), invocation);
                 writes.add(invocation.target().orElseThrow());
                 return "updated";
@@ -68,7 +68,7 @@ class ToolTargetTest {
                     if (key != null) view.target("edit", key);
                 });
                 c.guard(i -> fail("A stale target must not reach business checks"));
-                c.tool(new Tool(EDIT, i -> fail("Prompt on another target"), i -> fail("Stale edit")));
+                c.tool(Tool.of(EDIT, i -> fail("Prompt on another target"), i -> fail("Stale edit")));
             }).model(r -> {
                 if (r.turn() == 1) {
                     selected.set(scenario.equals("remove") ? null : "B");
@@ -89,8 +89,8 @@ class ToolTargetTest {
                 view.target("edit", "document");
                 view.target("export", other.get());
             });
-            c.tool(new Tool(spec("export", "Export"), i -> true, i -> fail()));
-            c.tool(new Tool(EDIT, i -> { other.set("v2"); return true; }, i -> {
+            c.tool(Tool.of(spec("export", "Export"), i -> true, i -> fail()));
+            c.tool(Tool.of(EDIT, i -> { other.set("v2"); return true; }, i -> {
                 assertEquals("document", i.target().orElseThrow());
                 attempts.incrementAndGet();
                 return "ok";
@@ -101,7 +101,7 @@ class ToolTargetTest {
     }
 
     @Test void conflictingTargetDeclarationsFailBeforeTheModelIsContacted() {
-        var harness = Harness.builder().tool(new Tool(EDIT, i -> fail(), i -> fail())).workspace(c -> {
+        var harness = Harness.builder().tool(Tool.of(EDIT, i -> fail(), i -> fail())).workspace(c -> {
             c.contribute(view -> view.target("edit", "one"));
             c.contribute(view -> view.target("edit", "two"));
         }).model(r -> fail()).build();
@@ -109,7 +109,7 @@ class ToolTargetTest {
     }
 
     @Test void misspelledToolNameCannotSilentlyLeaveAnEditUnbound() {
-        var harness = Harness.builder().tool(new Tool(EDIT, i -> fail(), i -> fail()))
+        var harness = Harness.builder().tool(Tool.of(EDIT, i -> fail(), i -> fail()))
                 .workspace(c -> c.contribute(view -> view.target("edti", "doc")))
                 .model(r -> fail()).build();
         assertEquals(RunResult.Status.RUNTIME_FAILED, harness.run("update").status());

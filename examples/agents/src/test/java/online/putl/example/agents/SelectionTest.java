@@ -64,7 +64,7 @@ class SelectionTest {
     }
 
     @Test void zeroToolModuleBlocksEvenAnAccidentallyRegisteredWriteTool() {
-        var write = new Tool(new Tool.Spec("write", "Write", Map.of()), i -> true, i -> fail());
+        var write = Tool.of(new Tool.Spec("write", "Write", Map.of()), i -> true, i -> fail());
         var result = Harness.builder().agent(new AgentDefinition("approval", "Review"))
                 .workspace(Workspace.builder().install(ArticleModules.NO_TOOLS).tool(write).build())
                 .maxTurns(1).model(r -> {

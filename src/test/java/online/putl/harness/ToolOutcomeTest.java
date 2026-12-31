@@ -45,8 +45,8 @@ class ToolOutcomeTest {
                     checks.add(request.turn());
                     return 90;
                 })
-                .tool(Tool.responding(READ, i -> true, (i, progress) -> Tool.Result.next(new Observation.Output("draft"))))
-                .tool(Tool.responding(PROPOSE, i -> true, (i, progress) -> {
+                .tool(Tool.of(READ, i -> true, (i, progress) -> Tool.Result.next(new Observation.Output("draft"))))
+                .tool(Tool.of(PROPOSE, i -> true, (i, progress) -> {
                     proposals.incrementAndGet();
                     var pause = Tool.Result.pause(REFERENCE);
                     assertFalse(pause.toString().contains(REFERENCE));
@@ -71,7 +71,7 @@ class ToolOutcomeTest {
 
     @Test void anOrdinaryQuestionHasNoReferenceEvenAfterAPauseInTheSameSession() {
         var harness = Harness.builder().maxTurns(1)
-                .tool(Tool.responding(PROPOSE, i -> true, (i, progress) -> Tool.Result.pause(REFERENCE)))
+                .tool(Tool.of(PROPOSE, i -> true, (i, progress) -> Tool.Result.pause(REFERENCE)))
                 .model(r -> r.tools().isEmpty() ? new Decision.Ask("Which draft?") : use(PROPOSE))
                 .workspace(c -> c.contribute(view -> {
                     if (view.task().equals("clarify")) view.disable(PROPOSE.name());
@@ -91,7 +91,7 @@ class ToolOutcomeTest {
         var result = Harness.builder().workspace(c -> c.communication(new Communication() {
                     @Override public boolean cancelled() { return cancelled.get(); }
                 }))
-                .tool(Tool.responding(PROPOSE, i -> true, (i, progress) -> {
+                .tool(Tool.of(PROPOSE, i -> true, (i, progress) -> {
                     proposals.incrementAndGet();
                     cancelled.set(true);
                     return Tool.Result.pause(REFERENCE);
@@ -104,8 +104,8 @@ class ToolOutcomeTest {
         assertEquals(1, result.trace().size());
     }
 
-    private static Tool preview(String draft) {
-        return Tool.responding(PREVIEW, i -> true, (i, progress) ->
+    private static Tool<Void> preview(String draft) {
+        return Tool.of(PREVIEW, i -> true, (i, progress) ->
                 Tool.Result.complete(new Decision.Finish("private preview", Map.of("draft", draft))));
     }
 
@@ -160,7 +160,7 @@ class ToolOutcomeTest {
 
     @Test void previewIsDeliveredAsATypedValueOnlyAfterAcceptance() {
         record Edit(String text) {}
-        var tool = Tool.responding(PREVIEW, i -> true, (i, progress) ->
+        var tool = Tool.of(PREVIEW, i -> true, (i, progress) ->
                 Tool.Result.complete(new Decision.Finish("ready").withValue(new Edit("private edit")).withMetadata(2)));
         var cancelled = new AtomicBoolean();
         var builder = Harness.builder().tool(tool).maxTurns(1).model(r -> use(PREVIEW).withMetadata(1))

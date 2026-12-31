@@ -16,7 +16,7 @@ class WorkspaceSkillTest {
     private static final Skill POLISH = new Skill("polish", "Polish", "Keep facts intact", Set.of());
 
     @Test void aModuleReusesDefinitionsAcrossBuildersAndEachBuildTakesASnapshot() {
-        var search = new Tool(new Tool.Spec("search", "Search", Map.of()), i -> true, i -> "result");
+        var search = Tool.of(new Tool.Spec("search", "Search", Map.of()), i -> true, i -> "result");
         WorkspaceModule check = w -> w.skill(CHECK).tool(search);
         var builder = Workspace.builder().install(check);
         var first = builder.build();

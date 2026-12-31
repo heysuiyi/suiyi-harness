@@ -18,7 +18,7 @@ public final class Harness {
     private final Workspace workspace;
     private final boolean agent;
     private final List<Skill> skills;
-    private final Map<String, Tool> tools;
+    private final Map<String, Tool<?>> tools;
     private final ApprovalRegistry approvals;
     private final Map<String, ReviewSpec> reviews;
     private final HarnessRuntime.Runner runtime;
@@ -101,7 +101,7 @@ public final class Harness {
     }
 
     public static final class Builder {
-        private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final Map<String, Tool<?>> tools = new LinkedHashMap<>();
         private final Map<String, ReviewSpec> reviews = new HashMap<>();
         private final List<ApprovalRegistry.Registration> approvals = new ArrayList<>();
         private final List<String> defaults = new ArrayList<>();
@@ -121,10 +121,10 @@ public final class Harness {
         public Builder model(ModelClient client) { model = Objects.requireNonNull(client); return this; }
         public Builder workspace(Workspace value) { workspace = Objects.requireNonNull(value); return this; }
         public Builder runtime(HarnessRuntime.Plan value) { plan = Objects.requireNonNull(value); return this; }
-        public Builder tool(Tool tool) { ToolRegistry.register(tools, tool); return this; }
-        public Builder tool(Tool tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
+        public Builder tool(Tool<?> tool) { ToolRegistry.register(tools, tool); return this; }
+        public Builder tool(Tool<?> tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
 
-        public Builder tool(Tool tool, ExecutionMode mode, ReviewSpec review) {
+        public Builder tool(Tool<?> tool, ExecutionMode mode, ReviewSpec review) {
             Objects.requireNonNull(review);
             tool(tool, mode);
             reviews.put(tool.spec().name(), review);

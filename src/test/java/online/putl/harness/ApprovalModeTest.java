@@ -20,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ApprovalModeTest {
     private static final TaskRequest TASK = new TaskRequest("choose full-access");
-    private static final Tool EDIT = new Tool(spec("edit", "Edit"), i -> true, i -> "changed");
-    private static final Tool READ = new Tool(spec("read", "Read"), i -> true, i -> "read");
+    private static final Tool<Void> EDIT = Tool.of(spec("edit", "Edit"), i -> true, i -> "changed");
+    private static final Tool<Void> READ = Tool.of(spec("read", "Read"), i -> true, i -> "read");
     private static final ModelClient FINISH = r -> new Decision.Finish("ok");
 
     private static String hint(ModelRequest request) {
@@ -165,7 +165,7 @@ class ApprovalModeTest {
                     return Optional.of("ticket" + receipts.incrementAndGet());
                 }
             });
-            c.tool(new Tool(EDIT.spec(), i -> true, i -> {
+            c.tool(Tool.of(EDIT.spec(), i -> true, i -> {
                 assertEquals("direct-user", user);
                 writes.incrementAndGet();
                 return "saved";
@@ -206,7 +206,7 @@ class ApprovalModeTest {
 
     @Test void visibleHintsAreBudgetedOnceBeforeTheRoleAndRecomputedForEachStage() {
         var seen = new ArrayList<ModelRequest>();
-        var hidden = new Tool(spec("hidden", "hidden"), i -> fail(), i -> fail());
+        var hidden = Tool.of(spec("hidden", "hidden"), i -> fail(), i -> fail());
         var plan = HarnessRuntime.sequence(new Role("read", "reader", Set.of("hidden", "read")),
                 new Role("write", "writer", Set.of("edit")));
         var workspace = Workspace.builder().tool(hidden, SINGLE, ReviewSpec.of(HIGH))

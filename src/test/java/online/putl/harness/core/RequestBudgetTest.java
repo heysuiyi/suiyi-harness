@@ -20,7 +20,7 @@ class RequestBudgetTest {
     private final Role role = new Role("processor", "inspect", Set.of("read"), Set.of("result"), Set.of("result"));
 
     private AgentLoop loop(int limit, ModelClient client) {
-        var read = new Tool(spec("read", "read"), i -> true, i -> "private output");
+        var read = Tool.of(spec("read", "read"), i -> true, i -> "private output");
         return new LoopFixture(space, blocks(limit)).loop(role, read, client);
     }
 

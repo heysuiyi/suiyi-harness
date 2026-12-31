@@ -24,7 +24,7 @@ class WorkspaceModuleTest {
     private static final Tool.Spec READ = spec("read", "Read");
     private static final Tool.Call CALL = new Tool.Call("a", "read", Map.of());
     private static final Decision.Use USE = new Decision.Use(CALL);
-    private static final Tool TOOL = new Tool(READ, i -> true, i -> "value");
+    private static final Tool<Void> TOOL = Tool.of(READ, i -> true, i -> "value");
     private static final WorkspaceModule BINDING = w -> w.resource(String.class, c -> c.input(String.class));
 
     private static Harness harness(Workspace.Builder workspace) {
@@ -38,7 +38,7 @@ class WorkspaceModuleTest {
             w.resource("first", c -> {
                 var value = c.get(String.class);
                 log.add(value);
-                c.tool(new Tool(READ, i -> true, i -> value));
+                c.tool(Tool.of(READ, i -> true, i -> value));
             }, String.class);
         };
         WorkspaceModule b = w -> w.resource("second", c -> log.add("ready"));
@@ -83,7 +83,7 @@ class WorkspaceModuleTest {
         }
         var leaf = new Module(null);
         var workspace = Workspace.builder().install(new Module(leaf)).install(leaf)
-                .resource("reader", c -> c.tool(new Tool(READ, i -> true, i -> {
+                .resource("reader", c -> c.tool(Tool.of(READ, i -> true, i -> {
                     c.publish(i.role(), "event");
                     return "read";
                 }))).build();
@@ -150,7 +150,7 @@ class WorkspaceModuleTest {
         WorkspaceModule factory = w -> w.communication(c -> channel);
         WorkspaceModule late = w -> w.resource("late", c -> c.communication(channel));
         WorkspaceModule action = w -> w.resource("action", c ->
-                c.tool(new Tool(READ, c.communication()::approve, i -> "ok")));
+                c.tool(Tool.of(READ, c.communication()::approve, i -> "ok")));
         var delayed = Workspace.builder().install(action).install(late);
         for (var workspace : List.of(Workspace.builder().install(factory).install(action),
                 Workspace.builder().install(action).install(factory), delayed)) {
@@ -176,7 +176,7 @@ class WorkspaceModuleTest {
         for (boolean first : List.of(true, false)) {
             for (var deny : List.of(guard, outbound)) {
                 var workspace = Workspace.builder().install(first ? deny : allow).install(first ? allow : deny)
-                        .tool(new Tool(READ, i -> true, i -> fail("Denied handler"))).build();
+                        .tool(Tool.of(READ, i -> true, i -> fail("Denied handler"))).build();
                 var decisions = new AtomicInteger();
                 var result = Harness.builder().workspace(workspace).model(r -> {
                     decisions.incrementAndGet();
@@ -226,11 +226,11 @@ class WorkspaceModuleTest {
             c.on(TextEvidence.class, (role, event) -> log.add("event"));
             c.contribute(v -> { if (log.contains("event")) v.disable("other"); });
         });
-        var reader = new Tool(READ, i -> true, (Tool.Reader) i -> {
+        var reader = Tool.of(READ, i -> true, (Tool.Reader) i -> {
             log.add("read");
             return new Observation.Output("a", List.of(new TextEvidence("doc", "v1", "text", 0, 1, 0)));
         });
-        var second = new Tool(spec("other", "Other"), i -> true, i -> {
+        var second = Tool.of(spec("other", "Other"), i -> true, i -> {
             log.add("other");
             return "other";
         });
@@ -266,7 +266,7 @@ class WorkspaceModuleTest {
             c.contribute(v -> v.fact("text", text));
         };
         Workspace legacy = new Workspace() {
-            public List<Tool> tools() { return List.of(TOOL); }
+            public List<Tool<?>> tools() { return List.of(TOOL); }
             public Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() {
                 return Map.of("docs", factory);
             }

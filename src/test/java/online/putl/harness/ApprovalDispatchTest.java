@@ -109,7 +109,7 @@ class ApprovalDispatchTest {
 
     @Test void permissionLostDuringPreflightExcludesTheEarlierPositionFromReview() {
         var revoked = new AtomicBoolean();
-        var tool = new Tool(spec("read", "read"), i -> {
+        var tool = Tool.of(spec("read", "read"), i -> {
             if (i.call().id().equals("second")) revoked.set(true);
             return true;
         }, i -> i.call().id());
@@ -130,7 +130,7 @@ class ApprovalDispatchTest {
         var revoked = new AtomicBoolean();
         var ran = ConcurrentHashMap.<String>newKeySet();
         var gate = new CyclicBarrier(2, () -> revoked.set(true));
-        var tool = new Tool(spec("read", "read"), i -> { authorized++; return true; }, i -> {
+        var tool = Tool.of(spec("read", "read"), i -> { authorized++; return true; }, i -> {
             assertNotEquals("c", i.call().id());
             ran.add(i.call().id());
             gate.await(5, TimeUnit.SECONDS);
@@ -147,7 +147,7 @@ class ApprovalDispatchTest {
     }
 
     @Test void incompleteStreamAndOutputFailureDoNotReachPreflight() {
-        var tool = new Tool(spec("read", "read"), i -> fail(), i -> fail());
+        var tool = Tool.of(spec("read", "read"), i -> fail(), i -> fail());
         var builder = Harness.builder().tool(tool, SERIAL, ReviewSpec.of(RiskLevel.LOW))
                 .approvalMode("custom", "custom", "custom", r -> fail()).defaultApproval("custom")
                 .model((StreamingModelClient) (r, stream) -> {
@@ -171,7 +171,7 @@ class ApprovalDispatchTest {
                     assertEquals(RiskLevel.LOW, r.items().get(0).risk());
                     return r.decide(i -> ALLOW);
                 }).defaultApproval("custom").stopOnRepetition(2, Set.of("read"))
-                .tool(new Tool(spec("read", "read"), i -> true, i -> "same"), SERIAL, ReviewSpec.of(RiskLevel.LOW))
+                .tool(Tool.of(spec("read", "read"), i -> true, i -> "same"), SERIAL, ReviewSpec.of(RiskLevel.LOW))
                 .build();
         try (var s = h.open()) {
             assertEquals(NO_PROGRESS, s.run("read").status());

@@ -99,7 +99,7 @@ class TaskTargetsTest {
                 if (sent.get()) return Optional.empty();
             }
             return Optional.of(new Resource(canonical, new ResourceDescriptor("kind", "A", "")));
-        }).tool(new Tool(spec("next", "continue"), invocation -> true, invocation -> "ok"))
+        }).tool(Tool.of(spec("next", "continue"), invocation -> true, invocation -> "ok"))
                 .model(r -> {
                     assertFalse(sent.getAndSet(true));
                     return useTool("c", "next");

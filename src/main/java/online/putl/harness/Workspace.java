@@ -17,7 +17,7 @@ public interface Workspace {
     void prepare(WorkspaceContext context);
 
     /** Tools known without opening the workspace. Register scope-dependent tools in prepare. */
-    default List<Tool> tools() { return List.of(); }
+    default List<Tool<?>> tools() { return List.of(); }
 
     /** Static declarations only. Dynamic tools carry their specification at registration. */
     default Map<String, ReviewSpec> reviewSpecs() { return Map.of(); }
@@ -49,7 +49,7 @@ public interface Workspace {
     }
 
     final class Builder {
-        private final Map<String, Tool> tools = new LinkedHashMap<>();
+        private final Map<String, Tool<?>> tools = new LinkedHashMap<>();
         private final Map<String, ReviewSpec> reviews = new HashMap<>();
         private final Map<String, Skill> skills = new LinkedHashMap<>();
         private final Map<String, Function<WorkspaceBinding, ResourceProvider>> providers = new LinkedHashMap<>();
@@ -85,10 +85,10 @@ public interface Workspace {
         }
 
         public Builder skill(Skill skill) { return register(skills, "skill", skill.name(), skill); }
-        public Builder tool(Tool tool) { ToolRegistry.register(tools, tool); return this; }
-        public Builder tool(Tool tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
+        public Builder tool(Tool<?> tool) { ToolRegistry.register(tools, tool); return this; }
+        public Builder tool(Tool<?> tool, ExecutionMode mode) { return tool(tool.withMode(mode)); }
 
-        public Builder tool(Tool tool, ExecutionMode mode, ReviewSpec review) {
+        public Builder tool(Tool<?> tool, ExecutionMode mode, ReviewSpec review) {
             Objects.requireNonNull(review);
             tool(tool, mode);
             reviews.put(tool.spec().name(), review);
@@ -129,7 +129,7 @@ public interface Workspace {
             var factories = Collections.unmodifiableMap(new LinkedHashMap<>(providers));
             var steps = List.copyOf(declarations);
             return new Workspace() {
-                @Override public List<Tool> tools() { return registered; }
+                @Override public List<Tool<?>> tools() { return registered; }
                 @Override public Map<String, ReviewSpec> reviewSpecs() { return specs; }
                 @Override public List<Skill> skills() { return catalog; }
                 @Override public Map<String, Function<WorkspaceBinding, ResourceProvider>> providers() {

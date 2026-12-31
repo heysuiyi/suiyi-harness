@@ -111,7 +111,7 @@ class SnapshotResourcesTest {
                 new TextEvidence(ORDER, version, "summary", 0, 1, 0))) {
             Tool.Reader other = i -> new Observation.Output("x", List.of(span));
             var harness = Harness.builder().workspace(workspace())
-                    .tool(new Tool(spec("other", "unrelated"), i -> true, other)).model(r -> {
+                    .tool(Tool.of(spec("other", "unrelated"), i -> true, other)).model(r -> {
                         assertEquals(List.of("root", "common summary"), materials(r));
                         if (r.turn() == 1) return useTool("x", "other");
                         return new Decision.Finish("ok");

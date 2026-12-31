@@ -73,7 +73,7 @@ class WritingModulesTest {
             if (message.read || message.searched || !message.canRead(target)) v.disable(spec.name());
             else v.target(spec.name(), target);
         });
-        c.tool(Tool.responding(spec, i -> i.target().filter(target::equals).isPresent() && message.canRead(target),
+        c.tool(Tool.of(spec, i -> i.target().filter(target::equals).isPresent() && message.canRead(target),
                 (i, progress) -> {
                     if (!message.canRead(target)) return Tool.Result.denied();
                     message.read = true;
@@ -96,7 +96,7 @@ class WritingModulesTest {
                 v.target("propose", target);
             } else v.disable("propose");
         });
-        c.tool(Tool.responding(spec("propose", "Request approval"),
+        c.tool(Tool.of(spec("propose", "Request approval"),
                 i -> i.target().filter(target::equals).isPresent() && message.writable && message.canRead(target),
                 (i, progress) -> {
                     message.pending = "pending/" + target;
@@ -107,7 +107,7 @@ class WritingModulesTest {
     private static final WorkspaceModule SEARCH = w -> w.resource("search", c -> {
         var message = c.get(Message.class);
         c.contribute(v -> { if (message.read || message.searched) v.disable("search"); });
-        c.tool(new Tool(spec("search", "Search"), i -> !message.searched && !message.read, i -> {
+        c.tool(Tool.of(spec("search", "Search"), i -> !message.searched && !message.read, i -> {
             message.searched = true;
             return "results";
         }));

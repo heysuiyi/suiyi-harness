@@ -19,7 +19,7 @@ final class SessionSkills {
     void installLoader(WorkspaceContext context) {
         var spec = new Tool.Spec("load_skill", "Activate a listed skill for the rest of this task",
                 Map.of("name", "Skill name from the catalog"));
-        context.tool(Tool.responding(spec, i -> available.containsKey(i.call().arguments().get("name")),
+        context.tool(Tool.of(spec, i -> available.containsKey(i.call().arguments().get("name")),
                 (i, progress) -> {
                     active.add(i.call().arguments().get("name"));
                     return Tool.Result.next(new Observation.Output("Skill activated"));

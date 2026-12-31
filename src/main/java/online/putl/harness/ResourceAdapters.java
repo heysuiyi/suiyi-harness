@@ -31,9 +31,9 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
 
         Binding(StageResources stage) { this.stage = stage; }
 
-        Tool bind(Tool tool) {
+        Tool<?> bind(Tool<?> tool) {
             if (!(tool.handler() instanceof Adapter adapter)) return tool;
-            return Tool.responding(tool.spec(), i -> adapter.authorize.test(this, i),
+            return Tool.of(tool.spec(), i -> adapter.authorize.test(this, i),
                     (i, progress) -> adapter.execute.apply(this));
         }
 
@@ -55,16 +55,16 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
         }
     }
 
-    static boolean permits(Tool tool, StageResources stage, Tool.Call call) {
+    static boolean permits(Tool<?> tool, StageResources stage, Tool.Call call) {
         return !(tool.handler() instanceof Adapter adapter) || adapter.permits.test(stage, call);
     }
 
-    @Override public Tool discoveryTool(String toolName, String provider, int pageSize) {
+    @Override public Tool<Void> discoveryTool(String toolName, String provider, int pageSize) {
         directory.requireProvider(provider, true);
         if (pageSize < 1 || pageSize > ResourceQuery.MAX_LIMIT) throw new IllegalArgumentException("Invalid page size");
         var spec = new Tool.Spec(toolName, "Find accessible resources. Use a returned ref for subsequent operations.",
                 Map.of("text", "Search query", "cursor", "Empty for first page, otherwise the previous cursor token"));
-        return new Tool(spec, i -> false, new Adapter(StageResources::acceptsCursor, (binding, i) -> {
+        return Tool.of(spec, i -> false, new Adapter(StageResources::acceptsCursor, (binding, i) -> {
             binding.query = binding.stage.discovery(provider, i.call(), pageSize);
             return true;
         }, binding -> {
@@ -73,13 +73,13 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
         }));
     }
 
-    @Override public Tool on(String provider, Tool.Spec spec, Predicate<ResourceCall> authorize,
-                             Function<ResourceCall, Tool.Result> execute) {
+    @Override public Tool<Void> on(String provider, Tool.Spec spec, Predicate<ResourceCall> authorize,
+                                   Function<ResourceCall, Tool.Result> execute) {
         directory.requireProvider(provider, false);
         if (!spec.parameters().containsKey("ref")) throw new IllegalArgumentException("Missing ref parameter");
         Objects.requireNonNull(authorize);
         Objects.requireNonNull(execute);
-        return new Tool(spec, i -> false, new Adapter((stage, call) -> stage.canUse(provider, call), (binding, i) -> {
+        return Tool.of(spec, i -> false, new Adapter((stage, call) -> stage.canUse(provider, call), (binding, i) -> {
             var candidate = binding.stage.call(i);
             if (!authorize.test(candidate)) return false;
             binding.selected = i;

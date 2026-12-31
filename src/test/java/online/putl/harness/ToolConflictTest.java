@@ -28,7 +28,7 @@ class ToolConflictTest {
         var events = new ArrayList<RunEvent.ToolFinished>();
         var harness = Harness.builder().maxCallsPerTurn(3).stopOnToolFailure().observe(event -> {
             if (event instanceof RunEvent.ToolFinished e) events.add(e);
-        }).tool(Tool.responding(APPLY, i -> true, (i, out) -> i.call().id().startsWith("denied")
+        }).tool(Tool.of(APPLY, i -> true, (i, out) -> i.call().id().startsWith("denied")
                 ? Tool.Result.denied() : Tool.Result.conflict("stale")), SERIAL)
                 .model(r -> {
                     assertTrue(r.resources().sources().isEmpty());
@@ -43,7 +43,7 @@ class ToolConflictTest {
         assertEquals(6, events.size());
         assertTrue(events.stream().allMatch(e -> e.outcome() == RunEvent.ToolOutcome.RETURNED));
         var failed = Harness.builder().model(r -> new Decision.Use(call("a"))).stopOnToolFailure()
-                .tool(new Tool(APPLY, i -> true, i -> { throw new ResourceConflictException(); }))
+                .tool(Tool.of(APPLY, i -> true, i -> { throw new ResourceConflictException(); }))
                 .build().run("test");
         assertEquals(RUNTIME_FAILED, failed.status());
         assertEquals(Observation.Status.FAILED, failed.observations().get(0).status());
@@ -53,7 +53,7 @@ class ToolConflictTest {
     @Test void conflictBudgetSpansStagesAndResetsForNewRuns() {
         var role = new Role("actor", "", Set.of("apply"));
         var harness = Harness.builder().runtime(HarnessRuntime.sequence(role, role))
-                .tool(Tool.responding(APPLY, i -> true, (i,out) -> Tool.Result.conflict("stale")))
+                .tool(Tool.of(APPLY, i -> true, (i,out) -> Tool.Result.conflict("stale")))
                 .model(thenFinish(new Decision.Use(call("c")), "not applied")).build();
         for (int i = 0; i < 2; i++) {
             var result = harness.run("test");

@@ -15,8 +15,8 @@ public final class SnapshotReader {
     private SnapshotReader() {}
 
     /** The registry authorizes each call before the handler obtains the current snapshot. */
-    public static Tool tool(String name, Supplier<TextSnapshot> current,
-                            Predicate<Tool.Invocation> authorize, int pageSize) {
+    public static Tool<Void> tool(String name, Supplier<TextSnapshot> current,
+                                  Predicate<Tool.Invocation> authorize, int pageSize) {
         Objects.requireNonNull(current);
         if (pageSize < 2) throw new IllegalArgumentException("Page size must fit a Unicode code point");
         var spec = new Tool.Spec(name, "Read a text page. Continue with version and next until next=EOF.", Map.of(
@@ -38,6 +38,6 @@ public final class SnapshotReader {
             var span = new TextEvidence(path, page.version(), "text", excerpt.start(), excerpt.end(), header.length());
             return new Output(header + excerpt.text(), List.of(span));
         };
-        return new Tool(spec, authorize, reader);
+        return Tool.of(spec, authorize, reader);
     }
 }

@@ -10,24 +10,24 @@ import java.util.function.*;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
-    private final Map<String, Tool> tools;
+    private final Map<String, Tool<?>> tools;
     private final Predicate<Tool.Invocation> permitted;
     private final Map<String, String> targets;
 
-    public static void register(Map<String, Tool> tools, Tool tool) {
+    public static void register(Map<String, Tool<?>> tools, Tool<?> tool) {
         String name = tool.spec().name();
         if (tools.putIfAbsent(name, tool) != null) throw new IllegalStateException("Duplicate tool: " + name);
     }
 
-    public ToolRegistry(List<Tool> registrations) {
-        var index = new TreeMap<String, Tool>();
+    public ToolRegistry(List<? extends Tool<?>> registrations) {
+        var index = new TreeMap<String, Tool<?>>();
         registrations.forEach(tool -> register(index, tool));
         tools = Collections.unmodifiableMap(index);
         permitted = invocation -> true;
         targets = Map.of();
     }
 
-    private ToolRegistry(Map<String, Tool> tools, Map<String, String> targets, Predicate<Tool.Invocation> permitted) {
+    private ToolRegistry(Map<String, Tool<?>> tools, Map<String, String> targets, Predicate<Tool.Invocation> permitted) {
         this.tools = tools;
         this.targets = Map.copyOf(targets);
         this.permitted = permitted;
@@ -76,7 +76,7 @@ public final class ToolRegistry {
 
     /** Authorize synchronously. The returned work belongs to this attempt only. */
     public Prepared prepare(Role role, int turn, long version, Tool.Call call, BooleanSupplier cancelled,
-                            Tool.Attempt attempt, LongConsumer checkVersion, UnaryOperator<Tool> adapter) {
+                            Tool.Attempt attempt, LongConsumer checkVersion, UnaryOperator<Tool<?>> adapter) {
         Objects.requireNonNull(attempt);
         Objects.requireNonNull(checkVersion);
         return admit(role, turn, version, call, cancelled, attempt.input(), adapter).prepare(attempt, checkVersion);
@@ -84,14 +84,14 @@ public final class ToolRegistry {
 
     /** An admitted call has a fixed input and target, but still needs a live grant at dispatch. */
     public final class Admission {
-        private final Tool tool;
+        private final Tool<?> tool;
         private final Tool.Invocation invocation;
         private final int turn;
         private final long version;
         private final Observation rejection;
         private final Exception failure;
 
-        private Admission(Tool tool, Tool.Invocation invocation, int turn, long version) {
+        private Admission(Tool<?> tool, Tool.Invocation invocation, int turn, long version) {
             this.tool = tool;
             this.invocation = invocation;
             this.turn = turn;
@@ -130,7 +130,7 @@ public final class ToolRegistry {
 
     /** Validate once on the owner thread. No Attempt, progress receiver or worker is bound here. */
     public Admission admit(Role role, int turn, long version, Tool.Call call, BooleanSupplier cancelled,
-                           Object input, UnaryOperator<Tool> adapter) {
+                           Object input, UnaryOperator<Tool<?>> adapter) {
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
         var registered = tools.get(call.name());
@@ -161,7 +161,7 @@ public final class ToolRegistry {
         return new Admission(new Observation(turn, version, call, Status.DENIED, "Tool call denied"), null);
     }
 
-    private static Observation execute(Tool tool, Tool.Invocation invocation, int turn, long version,
+    private static Observation execute(Tool<?> tool, Tool.Invocation invocation, int turn, long version,
                                        Tool.Attempt attempt, LongConsumer checkVersion) {
         Tool.Call call = invocation.call();
         checkCancellation(invocation.cancelled());

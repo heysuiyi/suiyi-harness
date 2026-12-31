@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BatchDecisionTest {
     private final AtomicInteger entered = new AtomicInteger();
-    private final Tool read = new Tool(new Tool.Spec("read", "Read", Map.of("id", "key")),
+    private final Tool<Void> read = Tool.of(new Tool.Spec("read", "Read", Map.of("id", "key")),
             i -> true, i -> {
                 entered.incrementAndGet();
                 return i.call().arguments().get("id");
@@ -58,7 +58,7 @@ class BatchDecisionTest {
     }
 
     @Test void rejectsBeforeAuthorizationOrExecution() {
-        var sole = new Tool(spec("only", "Only"), i -> fail(), i -> fail());
+        var sole = Tool.of(spec("only", "Only"), i -> fail(), i -> fail());
         var builder = Harness.builder().tool(read, PARALLEL).tool(sole);
         assertEquals(TOOL_LIMIT, builder.model(r -> batch(1)).build().run("test").status());
         builder.maxCallsPerTurn(2);
@@ -78,7 +78,7 @@ class BatchDecisionTest {
     }
 
     @Test void distinguishesHiddenToolsFromStructuralFailuresWithoutCallingThem() {
-        var hidden = new Tool(spec("hidden", "secret"), i -> fail(), i -> fail());
+        var hidden = Tool.of(spec("hidden", "secret"), i -> fail(), i -> fail());
         var onlyRead = new Role("reader", "", Set.of("read"));
         var harness = Harness.builder().tool(read, SERIAL).tool(hidden)
                 .runtime(HarnessRuntime.sequence(onlyRead)).maxCallsPerTurn(4)
@@ -96,7 +96,7 @@ class BatchDecisionTest {
     @Test void streamAndEventsUseDecisionPositionsNotPrivateCallIds() {
         var deltas = new ArrayList<StreamDelta>();
         var events = new ArrayList<RunEvent.ToolFinished>();
-        var tool = new Tool(read.spec(), i -> true, (Tool.StreamingHandler) (i, report) -> {
+        var tool = Tool.of(read.spec(), i -> true, (Tool.StreamingHandler) (i, report) -> {
             report.accept("progress");
             return new Observation.Output("done");
         });

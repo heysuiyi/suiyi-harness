@@ -21,10 +21,27 @@ class ToolRegistryTest {
     final Tool.Spec spec = new Tool.Spec("read", "Read an item", Map.of("key", "Item ID"));
     final Tool.Call call = new Tool.Call("1", "read", Map.of("key", "public"));
 
+    @Test void factoriesKeepTheCommandTypeIndependentOfTheResultAndMode() {
+        Tool<Void> read = Tool.of(spec, i -> true, i -> i.call().arguments().get("key"));
+        Tool<Void> pause = Tool.of(spec, i -> true, (i, progress) -> Tool.Result.pause("ref"));
+        assertInstanceOf(Tool.Responder.class, pause.handler());
+        assertEquals("public", new ToolRegistry(List.of(read))
+                .invoke(reader, 1, 0, call, () -> false).text());
+        var bound = Tool.bound(spec, String.class, s -> !s.isBlank(), (i, s) -> true,
+                (i, s, progress) -> Tool.Result.next(new Observation.Output(s)));
+        Tool<String> serial = bound.withMode(ExecutionMode.SERIAL);
+        assertEquals(ExecutionMode.SINGLE, bound.mode());
+        assertEquals(bound, serial.withMode(ExecutionMode.SINGLE));
+        assertEquals(bound.hashCode(), serial.withMode(ExecutionMode.SINGLE).hashCode());
+        assertThrows(IllegalArgumentException.class, () -> Tool.of(spec, i -> true, bound.handler()));
+        assertThrows(IllegalArgumentException.class, () -> Tool.bound(spec, Void.class, v -> true,
+                (i, v) -> true, (i, v, p) -> fail()));
+    }
+
     @Test void bindingDoesNotStartAHandlerAndCannotBeReplayed() {
         var checks = new AtomicInteger();
         var entered = new AtomicInteger();
-        var tool = new Tool(spec, i -> checks.incrementAndGet() == 1, i -> "" + entered.incrementAndGet());
+        var tool = Tool.of(spec, i -> checks.incrementAndGet() == 1, i -> "" + entered.incrementAndGet());
         var registry = new ToolRegistry(List.of(tool));
         var prepared = registry.prepare(reader, 1, 0, call, () -> false, new Tool.Attempt(),
                 ignored -> {}, t -> t);
@@ -39,7 +56,7 @@ class ToolRegistryTest {
 
     @Test void directDispatchMustNotSilentlyLoseAPauseReference() {
         var calls = new AtomicInteger();
-        var registry = new ToolRegistry(List.of(Tool.responding(spec, i -> true, (i, progress) -> {
+        var registry = new ToolRegistry(List.of(Tool.of(spec, i -> true, (i, progress) -> {
             calls.incrementAndGet();
             return Tool.Result.pause("opaque");
         })));
@@ -54,9 +71,9 @@ class ToolRegistryTest {
 
     @Test void checksVisibilityArgumentShapeAndResourcePolicyBeforeExecuting() {
         var runs = new AtomicInteger();
-        Tool read = new Tool(spec, i -> "public".equals(i.call().arguments().get("key")),
+        Tool<Void> read = Tool.of(spec, i -> "public".equals(i.call().arguments().get("key")),
                 i -> Integer.toString(runs.incrementAndGet()));
-        Tool write = new Tool(new Tool.Spec("write", "Write", Map.of()), i -> true, i -> fail());
+        Tool<Void> write = Tool.of(new Tool.Spec("write", "Write", Map.of()), i -> true, i -> fail());
         var tools = new ToolRegistry(List.of(write, read));
         assertEquals(List.of(spec), tools.visible(reader));
         for (String name : List.of("write", "absent")) {
@@ -80,7 +97,7 @@ class ToolRegistryTest {
             progress.accept("first");
             return new Observation.Output("done");
         };
-        var tools = new ToolRegistry(List.of(new Tool(spec, i -> true, handler)));
+        var tools = new ToolRegistry(List.of(Tool.of(spec, i -> true, handler)));
         var attempt = new Tool.Attempt(d -> updates.incrementAndGet());
         var observation = tools.invoke(reader, 1, 0, call, () -> false, attempt);
         assertEquals(Status.SUCCESS, observation.status());
@@ -95,13 +112,13 @@ class ToolRegistryTest {
 
     @Test void checksCancellationAgainAfterAuthorization() {
         var stop = new AtomicBoolean();
-        var tools = new ToolRegistry(List.of(new Tool(spec, i -> { stop.set(true); return true; }, i -> fail())));
+        var tools = new ToolRegistry(List.of(Tool.of(spec, i -> { stop.set(true); return true; }, i -> fail())));
         assertThrows(CancellationException.class, () -> tools.invoke(reader, 1, 0, call, stop::get));
     }
 
     @Test void cancellationDuringTheTargetCheckSkipsTheApprovalPrompt() {
         var stop = new AtomicBoolean();
-        var tool = new Tool(spec, i -> fail("Prompt after cancellation"), i -> fail());
+        var tool = Tool.of(spec, i -> fail("Prompt after cancellation"), i -> fail());
         var registry = new ToolRegistry(List.of(tool)).forTurn(Map.of(), i -> {
             stop.set(true);
             return true;
@@ -112,7 +129,7 @@ class ToolRegistryTest {
     @Test void revokingAvailabilityDuringApprovalNeverStartsTheHandler() {
         var enabled = new AtomicBoolean(true);
         var approvals = new AtomicInteger();
-        var tool = new Tool(spec, invocation -> {
+        var tool = Tool.of(spec, invocation -> {
             approvals.incrementAndGet();
             enabled.set(false);
             return true;
@@ -125,7 +142,7 @@ class ToolRegistryTest {
     }
 
     @Test void exceptionDetailsStayOutOfObservation() {
-        var tools = new ToolRegistry(List.of(new Tool(spec, i -> true, i -> {
+        var tools = new ToolRegistry(List.of(Tool.of(spec, i -> true, i -> {
             throw new IllegalStateException("private-token");
         })));
         var observation = tools.invoke(reader, 1, 0, call, () -> false);
@@ -135,8 +152,8 @@ class ToolRegistryTest {
 
     @Test void resourceAvailabilityCanNarrowButNeverExpandRoleGrants() {
         var available = new AtomicBoolean(true);
-        Tool read = new Tool(spec, i -> true, i -> fail());
-        Tool write = new Tool(new Tool.Spec("write", "write", Map.of()), i -> true, i -> fail());
+        Tool<Void> read = Tool.of(spec, i -> true, i -> fail());
+        Tool<Void> write = Tool.of(new Tool.Spec("write", "write", Map.of()), i -> true, i -> fail());
         var tools = new ToolRegistry(List.of(read, write)).forTurn(Map.of(), i -> available.get());
         assertEquals(List.of(spec), tools.visible(reader));
         assertEquals(Status.DENIED, tools.invoke(reader, 1, 0, new Tool.Call("2", "write", Map.of()), () -> false).status());

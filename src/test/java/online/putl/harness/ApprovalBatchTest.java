@@ -52,7 +52,7 @@ class ApprovalBatchTest {
         projected++;
         return new Diff(e.text());
     });
-    private final Tool tool = Tool.bound(spec("edit", "Save draft"), Edit.class, e -> !e.text().isBlank(),
+    private final Tool<Edit> tool = Tool.bound(spec("edit", "Save draft"), Edit.class, e -> !e.text().isBlank(),
             (i, e) -> {
                 authorized++;
                 if (e.target().equals("error")) throw new IllegalStateException("private-detail");
@@ -81,7 +81,7 @@ class ApprovalBatchTest {
     @Test void threeReadsAndThreeEditsUseTwoDecisionsAndOneHostReceipt() {
         var calls = new ArrayList<TurnBudget>();
         var reads = new AtomicInteger();
-        var reader = new Tool(spec("read", "Read"), i -> true, i -> {
+        var reader = Tool.of(spec("read", "Read"), i -> true, i -> {
             reads.incrementAndGet();
             return "draft";
         });
@@ -174,7 +174,7 @@ class ApprovalBatchTest {
     }
 
     @Test void sparseOutOfOrderResponsesPreserveTheOriginalHistoryAndNeverReauthorize() {
-        var hidden = new Tool(spec("hidden", "private"), i -> fail(), i -> fail());
+        var hidden = Tool.of(spec("hidden", "private"), i -> fail(), i -> fail());
         var calls = new Decision.Batch(List.of(edit(0), useTool("1", "missing"), useTool("2", "hidden"),
                 useTool("3", "edit").withInput(17), edit(4), useTool("5", "edit", Map.of("bad", "x")),
                 useTool("6", "edit").withInput(new Edit("error", "x")), edit(7)));
@@ -209,7 +209,7 @@ class ApprovalBatchTest {
         assertEquals(DUPLICATE_CALL, reviewed(builder(new Decision.Batch(List.of(edit(0), edit(0))))
                 .maxCallsPerTurn(1), r -> fail()).status());
         assertEquals(TOOL_LIMIT, reviewed(builder(edits(2)).maxToolCalls(1), r -> fail()).status());
-        var single = new Tool(spec("solo", "solo"), i -> fail(), i -> fail());
+        var single = Tool.of(spec("solo", "solo"), i -> fail(), i -> fail());
         assertEquals(REJECTED, reviewed(builder(new Decision.Batch(List.of(edit(0), useTool("s", "solo"))))
                 .tool(single, SINGLE, ReviewSpec.of(LOW)), r -> fail()).status());
         assertEquals(0, reviews);

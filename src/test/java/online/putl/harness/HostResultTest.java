@@ -27,7 +27,7 @@ class HostResultTest {
         var first = new Usage("private-route-a", 3, 8192);
         var second = new Usage("private-route-a", 7, 8192);
         var last = new Usage("private-route-b", 5, 4096);
-        var read = new Tool(spec("read", "Read draft"), i -> true, i -> "source");
+        var read = Tool.of(spec("read", "Read draft"), i -> true, i -> "source");
         var team = Harness.builder().tool(read).maxTurns(3)
                 .workspace(w -> w.data(ContextAssembler.artifact("draft", 1, false)))
                 .runtime((task, tools) -> List.of(
@@ -120,7 +120,7 @@ class HostResultTest {
 
     @Test void concurrentRunsOfTheSameDefinitionNeverMixResultsOrUsage() throws Exception {
         var bothReading = new CyclicBarrier(2);
-        var read = new Tool(spec("read", "Read draft"), i -> true, i -> {
+        var read = Tool.of(spec("read", "Read draft"), i -> true, i -> {
             bothReading.await(5, TimeUnit.SECONDS);
             return "source";
         });

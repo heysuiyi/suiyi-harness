@@ -47,7 +47,7 @@ public class Approval {
                 view.target("edit", draft.key());
             });
             var edit = new Tool.Spec("edit", "Update the active draft", Map.of("text", "Replacement text"));
-            context.tool(new Tool(edit, context.communication()::approve, editor::save));
+            context.tool(Tool.of(edit, context.communication()::approve, editor::save));
         };
 
         var harness = Harness.builder().workspace(workspace).model(request -> {

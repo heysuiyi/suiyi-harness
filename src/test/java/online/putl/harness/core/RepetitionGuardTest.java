@@ -23,7 +23,7 @@ class RepetitionGuardTest {
 
     private AgentLoop loop(Tool.Handler handler, ModelClient client) {
         var profile = new Role("reader", "inspect", reads);
-        var tool = new Tool(new Tool.Spec("read", "read", Map.of("start", "offset", "version", "revision")),
+        var tool = Tool.of(new Tool.Spec("read", "read", Map.of("start", "offset", "version", "revision")),
                 i -> true, handler);
         var runtime = new LoopFixture(new ArtifactStore(Map.of()),
                 blocks(5), ObservationRenderer.excerpt(2, 2));

@@ -27,7 +27,7 @@ class StreamingModelTest {
     private final Decision.Finish finish = new Decision.Finish("accepted", Map.of("result", "verified"));
 
     private AgentLoop agent(ModelClient client) {
-        var read = new Tool(spec("read", "read input"), i -> true, i -> {
+        var read = Tool.of(spec("read", "read input"), i -> true, i -> {
             calls.incrementAndGet();
             return "value";
         });

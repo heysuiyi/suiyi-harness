@@ -45,7 +45,7 @@ class ObservationRendererTest {
         var assembler = characters(600);
         var profile = new Role("reader", "explain", Set.of("log"));
         String log = "🟢init" + "x".repeat(1000) + "fail🔴";
-        var tools = new ToolRegistry(List.of(new Tool(spec("log", "read"),
+        var tools = new ToolRegistry(List.of(Tool.of(spec("log", "read"),
                 i -> true, i -> log)));
         ModelClient client = request -> {
             if (request.turn() == 3) {

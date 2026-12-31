@@ -20,7 +20,7 @@ class SkillLoaderTest {
     private static final AgentDefinition REVIEW = new AgentDefinition("review", "Review the article");
     private static final Skill CHECK = Skill.from(SkillLoaderTest.class, "fact-check");
     private static final Skill STYLE = new Skill("style", "Style guide", "Keep the author's voice", Set.of());
-    private static final Tool SEARCH = new Tool(spec("search", "Search"), i -> true, i -> "ok");
+    private static final Tool<Void> SEARCH = Tool.of(spec("search", "Search"), i -> true, i -> "ok");
 
     private static Harness.Builder review(Skill skill) {
         return Harness.builder().agent(REVIEW).workspace(Workspace.builder()
@@ -85,7 +85,7 @@ class SkillLoaderTest {
         var empty = Workspace.builder().install(Workspace.skillLoader()).build();
         var invalid = Harness.builder().agent(REVIEW).workspace(empty).model(r -> fail()).build();
         assertThrows(IllegalStateException.class, invalid::open);
-        var sameName = new Tool(spec("load_skill", "Existing tool"), i -> true, i -> "old");
+        var sameName = Tool.of(spec("load_skill", "Existing tool"), i -> true, i -> "old");
         var duplicate = review(STYLE).tool(sameName).model(r -> fail()).build();
         assertThrows(IllegalStateException.class, duplicate::open);
         var legacy = Harness.builder().tool(sameName).model(r -> r.turn() == 1
@@ -153,7 +153,7 @@ class SkillLoaderTest {
         var workspace = Workspace.builder().skill(CHECK).install(Workspace.skillLoader())
                 .resource("scoped-search", ctx -> {
                     var searched = new AtomicBoolean();
-                    ctx.tool(new Tool(SEARCH.spec(), i -> !searched.get(), i -> {
+                    ctx.tool(Tool.of(SEARCH.spec(), i -> !searched.get(), i -> {
                         searched.set(true);
                         return source;
                     }));

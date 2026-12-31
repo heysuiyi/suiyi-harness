@@ -32,7 +32,7 @@ class HarnessRuntimeTest {
                 stream.accept("reading");
                 return new Observation.Output("private", List.of(new TextEvidence("article", "v1", "text", 0, 7, 0)));
             };
-            c.tool(new Tool(spec("read", "Read article"), i -> true, handler));
+            c.tool(Tool.of(spec("read", "Read article"), i -> true, handler));
             c.data(ContextAssembler.artifact("draft", 1, false));
             c.contribute(view -> view.fact("read", String.valueOf(
                     c.reads(view.role()).covers("article", "v1", "text", 0, 7))));
@@ -102,9 +102,9 @@ class HarnessRuntimeTest {
     @Test void equalIdsWithDifferentToolGrantsCannotShareReadProof() {
         var reader = new Role("assistant", "help", Set.of("read"));
         var editor = new Role("assistant", "help", Set.of("edit"));
-        var read = new Tool(spec("read", "read"), i -> true,
+        var read = Tool.of(spec("read", "read"), i -> true,
                 (Tool.Reader) i -> new Observation.Output("text", List.of(new TextEvidence("doc", "1", "text", 0, 4, 0))));
-        var edit = new Tool(spec("edit", "edit"), i -> true, i -> fail("Unverified edit"));
+        var edit = Tool.of(spec("edit", "edit"), i -> true, i -> fail("Unverified edit"));
         var team = Harness.builder().tool(read).tool(edit).runtime(HarnessRuntime.sequence(reader, editor))
                 .workspace(c -> c.guard(i -> i.call().name().equals("read")
                         || c.reads(i.role()).covers("doc", "1", "text", 0, 4)))

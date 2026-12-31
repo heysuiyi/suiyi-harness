@@ -38,13 +38,13 @@ class PublicationRetryTest {
         var builder = Harness.builder().standardApprovals().maxTurns(5).maxToolCalls(4).maxConflictReplans(replans);
         if (stop) builder.stopOnToolFailure();
         var key = "article/version/operation";
-        var harness = builder.tool(new Tool(spec("read", "Read"), i -> true, i -> "ok"),
+        var harness = builder.tool(Tool.of(spec("read", "Read"), i -> true, i -> "ok"),
                         ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.LOW))
-                .tool(new Tool(spec("categorize", "Classify"), i -> true, i -> {
+                .tool(Tool.of(spec("categorize", "Classify"), i -> true, i -> {
                     changes++;
                     return "updated";
                 }), ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.NORMAL))
-                .tool(Tool.responding(spec("publish", "Publish"), i -> true, (i, p) -> publish(scenario, key)),
+                .tool(Tool.of(spec("publish", "Publish"), i -> true, (i, p) -> publish(scenario, key)),
                         ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH)).model(r -> {
                     decisions++;
                     assertFalse(r.toString().contains("private cause"));
@@ -95,7 +95,7 @@ class PublicationRetryTest {
                 }
             }
             var transport = new Transport();
-            var harness = Harness.builder().standardApprovals().tool(new Tool(spec("save", "Save"), i -> true,
+            var harness = Harness.builder().standardApprovals().tool(Tool.of(spec("save", "Save"), i -> true,
                     i -> { writes++; return "saved"; }), ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.LOW))
                     .model(r -> {
                         decisions++;

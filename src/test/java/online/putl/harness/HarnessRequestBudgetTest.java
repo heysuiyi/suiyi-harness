@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class HarnessRequestBudgetTest {
     @Test void countsHostEncodingAndRetainsTheEntireReadWhenTheNextInputCannotFit() {
         String excerpt = "章节 \"A\" 📖";
-        var read = new Tool(spec("read", "读取正文"), i -> true, i -> excerpt);
+        var read = Tool.of(spec("read", "读取正文"), i -> true, i -> excerpt);
         var estimates = new ArrayList<Integer>();
         var result = Harness.builder().tool(read).maxTurns(2)
                 .requestBudget(128, 48, request -> {

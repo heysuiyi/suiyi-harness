@@ -26,7 +26,7 @@ class RunEventTest {
     final Decision.Use use = new Decision.Use(new Tool.Call("private-id", "privateTool", Map.of("key", "private")));
 
     AgentLoop agent(Predicate<Tool.Invocation> authorize, Tool.Handler handler, ModelClient model) {
-        var tool = new Tool(new Tool.Spec("privateTool", "Inspect", Map.of("key", "Target")), authorize, handler);
+        var tool = Tool.of(new Tool.Spec("privateTool", "Inspect", Map.of("key", "Target")), authorize, handler);
         return new LoopFixture(space, characters(1024)).loop(profile, tool, model);
     }
 

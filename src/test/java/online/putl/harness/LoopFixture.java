@@ -24,7 +24,7 @@ public record LoopFixture(ArtifactStore artifacts, ContextAssembler assembler, O
         this(artifacts, assembler, ObservationRenderer.full());
     }
 
-    public AgentLoop loop(Role role, Tool tool, ModelClient model) {
+    public AgentLoop loop(Role role, Tool<?> tool, ModelClient model) {
         return loop(role, Environment.empty(), new ToolRegistry(List.of(tool)), model);
     }
 

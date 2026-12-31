@@ -7,12 +7,12 @@ import java.util.function.Predicate;
 
 /** Adapters return ordinary tools. Register them through WorkspaceContext.tool. */
 public interface ResourceTools {
-    default Tool discoveryTool(String toolName, String provider) {
+    default Tool<Void> discoveryTool(String toolName, String provider) {
         return discoveryTool(toolName, provider, 20);
     }
 
-    Tool discoveryTool(String toolName, String provider, int pageSize);
+    Tool<Void> discoveryTool(String toolName, String provider, int pageSize);
 
-    Tool on(String provider, Tool.Spec spec, Predicate<ResourceCall> authorize,
-            Function<ResourceCall, Tool.Result> execute);
+    Tool<Void> on(String provider, Tool.Spec spec, Predicate<ResourceCall> authorize,
+                  Function<ResourceCall, Tool.Result> execute);
 }

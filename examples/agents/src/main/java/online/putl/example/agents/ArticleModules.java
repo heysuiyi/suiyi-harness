@@ -22,7 +22,7 @@ final class ArticleModules {
     });
 
     // This offline example searches a fixed public index with no session data.
-    private static final Tool SEARCH = new Tool(new Tool.Spec("search", "查询公开资料", Map.of("query", "关键词")),
+    private static final Tool<Void> SEARCH = Tool.of(new Tool.Spec("search", "查询公开资料", Map.of("query", "关键词")),
             i -> true, i -> "气象站记录，昨夜有雨。");
 
     static WorkspaceModule factCheck(Skill skill) {
@@ -39,7 +39,7 @@ final class ArticleModules {
             if (draft.current()) view.target("read_draft", draft.target());
             else view.disable("read_draft");
         });
-        ctx.tool(Tool.responding(new Tool.Spec("read_draft", "读取当前稿件", Map.of()),
+        ctx.tool(Tool.of(new Tool.Spec("read_draft", "读取当前稿件", Map.of()),
                 i -> i.target().filter(draft.target()::equals).isPresent() && draft.current(),
                 (i, progress) -> {
                     if (!draft.current()) return Tool.Result.denied();

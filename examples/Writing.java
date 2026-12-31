@@ -22,7 +22,7 @@ public class Writing {
         public void prepare(WorkspaceContext context) {
             var address = context.input(Address.class);
             var read = new Tool.Spec("readArticle", "Read the current article", Map.of());
-            context.tool(new Tool(read, i -> articles.containsKey(address), i -> articles.get(address)));
+            context.tool(Tool.of(read, i -> articles.containsKey(address), i -> articles.get(address)));
             context.data(ContextAssembler.artifact("draft", 1, false));
         }
     }

@@ -49,7 +49,7 @@ class DeadlineTest {
     }
 
     @Test void activeToolsCanObserveExpiryAndReturnedResultsArePreserved() {
-        var tool = new Tool(spec("read", "inspect"), i -> true, i -> {
+        var tool = Tool.of(spec("read", "inspect"), i -> true, i -> {
             now.addAndGet(10);
             assertTrue(i.cancelled().getAsBoolean());
             return "late";
@@ -66,7 +66,7 @@ class DeadlineTest {
         var started = new CountDownLatch(1);
         var expired = new CountDownLatch(1);
         var exited = new CountDownLatch(1);
-        var tool = new Tool(spec("read", "inspect"), i -> {
+        var tool = Tool.of(spec("read", "inspect"), i -> {
             assertNotEquals("queued", i.call().id());
             return true;
         }, i -> {

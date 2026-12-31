@@ -56,7 +56,7 @@ class TurnBudgetTest {
         var reviewer = new Role("review", "", Set.of("read"));
         var harness = Harness.builder().maxTurns(4).maxToolCalls(3).maxCallsPerTurn(3)
                 .runtime(HarnessRuntime.sequence(author, reviewer))
-                .tool(new Tool(READ, i -> true, i -> "value"), SERIAL)
+                .tool(Tool.of(READ, i -> true, i -> "value"), SERIAL)
                 .model(model((r, budget) -> {
                     seen.add(budget);
                     assertTrue(r.messages().stream().anyMatch(b -> b.source().equals("@turn")
@@ -96,7 +96,7 @@ class TurnBudgetTest {
         };
         for (var client : List.of(model(adapter), streaming)) {
             var result = Harness.builder().maxToolCalls(2).options(options).model(client)
-                    .tool(new Tool(READ, i -> fail("Over budget"), i -> fail()), SERIAL)
+                    .tool(Tool.of(READ, i -> fail("Over budget"), i -> fail()), SERIAL)
                     .requestBudget(1, 1, r -> fail("Replaced estimator"))
                     .requestBudgetForTurn(12, 2, (r, budget) -> {
                         estimated.set(r);
@@ -118,7 +118,7 @@ class TurnBudgetTest {
         var finished = new ConcurrentLinkedQueue<String>();
         var active = new AtomicInteger();
         var peak = new AtomicInteger();
-        var reader = new Tool(READ, i -> true, i -> {
+        var reader = Tool.of(READ, i -> true, i -> {
             String id = i.call().id();
             peak.accumulateAndGet(active.incrementAndGet(), Math::max);
             try {
@@ -144,7 +144,7 @@ class TurnBudgetTest {
 
     @Test void omittingOlderResultsDoesNotRefundReservedCalls() {
         var result = Harness.builder().maxTurns(3).maxToolCalls(2).contextBudget(280)
-                .tool(new Tool(READ, i -> true, i -> "x".repeat(145)))
+                .tool(Tool.of(READ, i -> true, i -> "x".repeat(145)))
                 .model(model((r, budget) -> {
                     assertEquals(3 - r.turn(), budget.remainingToolCalls());
                     assertEquals(r.turn() < 3 ? 1 : 0, budget.maxCallsThisTurn());
@@ -158,7 +158,7 @@ class TurnBudgetTest {
     }
 
     @Test void deniedCallsConsumeBudgetEvenWhenThereIsNoMultiCallHint() {
-        var result = Harness.builder().maxToolCalls(1).tool(new Tool(READ, i -> false, i -> fail()))
+        var result = Harness.builder().maxToolCalls(1).tool(Tool.of(READ, i -> false, i -> fail()))
                 .model(model((r, budget) -> {
                     assertFalse(r.messages().stream().anyMatch(b -> b.text().contains("maxCalls=")));
                     if (r.turn() == 1) return new Decision.Use(call("first"));

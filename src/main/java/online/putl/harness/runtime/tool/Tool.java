@@ -11,22 +11,43 @@ import java.util.concurrent.CancellationException;
 import java.util.function.*;
 import java.util.regex.Pattern;
 
-/** The host owns resource authorization and any external side effects. */
-public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, ExecutionMode mode) {
+/**
+ * Immutable operation. The host owns resource authorization and any external side effects.
+ * @param <T> private command attached to each call, or {@link Void} for public arguments alone
+ */
+public final class Tool<T> {
     private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_.-]{1,128}");
+    private final Spec spec;
+    private final Predicate<Invocation> authorize;
+    private final Handler handler;
+    private final ExecutionMode mode;
 
-    public Tool {
-        Objects.requireNonNull(mode);
-        Objects.requireNonNull(spec);
-        Objects.requireNonNull(authorize);
-        Objects.requireNonNull(handler);
+    private Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, ExecutionMode mode) {
+        this.spec = Objects.requireNonNull(spec);
+        this.authorize = Objects.requireNonNull(authorize);
+        this.handler = Objects.requireNonNull(handler);
+        this.mode = Objects.requireNonNull(mode);
     }
 
-    public Tool(Spec spec, Predicate<Invocation> authorize, Handler handler) {
-        this(spec, authorize, handler, ExecutionMode.SINGLE);
+    public Spec spec() { return spec; }
+    public Predicate<Invocation> authorize() { return authorize; }
+    public Handler handler() { return handler; }
+    public ExecutionMode mode() { return mode; }
+
+    public Tool<T> withMode(ExecutionMode mode) {
+        return this.mode == mode ? this : new Tool<>(spec, authorize, handler, mode);
     }
 
-    public Tool withMode(ExecutionMode mode) { return new Tool(spec, authorize, handler, mode); }
+    @Override public boolean equals(Object other) {
+        return this == other || other instanceof Tool<?> tool && spec.equals(tool.spec)
+                && authorize.equals(tool.authorize) && handler.equals(tool.handler) && mode == tool.mode;
+    }
+
+    @Override public int hashCode() { return Objects.hash(spec, authorize, handler, mode); }
+
+    @Override public String toString() {
+        return "Tool[spec=" + spec + ", authorize=" + authorize + ", handler=" + handler + ", mode=" + mode + "]";
+    }
 
     // The same fields are rendered on every subsequent turn. Sort once and reject nulls on entry.
     private static Map<String, String> fields(Map<String, String> source) {
@@ -117,17 +138,25 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
         Result respond(Invocation invocation, T input, Consumer<String> progress) throws Exception;
     }
 
-    public static Tool responding(Spec spec, Predicate<Invocation> authorize, Responder handler) {
-        return new Tool(spec, authorize, handler);
+    /** A tool that returns text or a reader's observation. */
+    public static Tool<Void> of(Spec spec, Predicate<Invocation> authorize, Handler handler) {
+        if (handler instanceof Binding<?>) throw new IllegalArgumentException("Use bound for private commands");
+        return new Tool<>(spec, authorize, handler, ExecutionMode.SINGLE);
+    }
+
+    /** A tool that can report progress and return a structured result. */
+    public static Tool<Void> of(Spec spec, Predicate<Invocation> authorize, Responder handler) {
+        return new Tool<>(spec, authorize, handler, ExecutionMode.SINGLE);
     }
 
     /** The private input is validated before authorization. Supply an immutable snapshot. */
-    public static <T> Tool bound(Spec spec, Class<T> type, Predicate<T> valid,
-                                BiPredicate<Invocation, T> authorize, BoundResponder<T> handler) {
-        return new Tool(spec, i -> true, new Binding<>(type, valid, authorize, handler));
+    public static <T> Tool<T> bound(Spec spec, Class<T> type, Predicate<T> valid,
+                                   BiPredicate<Invocation, T> authorize, BoundResponder<T> handler) {
+        if (type == Void.class || type.isPrimitive()) throw new IllegalArgumentException("Expected a command type");
+        return new Tool<>(spec, i -> true, new Binding<>(type, valid, authorize, handler), ExecutionMode.SINGLE);
     }
 
-    Tool bind(Object input) {
+    Tool<?> bind(Object input) {
         if (handler instanceof Binding<?> binding) return binding.bind(this, input);
         return input == null ? this : null;
     }
@@ -141,11 +170,11 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
             Objects.requireNonNull(handler);
         }
 
-        Tool bind(Tool tool, Object input) {
+        Tool<Void> bind(Tool<?> tool, Object input) {
             if (!type.isInstance(input)) return null;
             T value = type.cast(input);
             if (!valid.test(value)) return null;
-            return responding(tool.spec(), tool.authorize().and(i -> authorize.test(i, value)),
+            return of(tool.spec(), tool.authorize().and(i -> authorize.test(i, value)),
                     (i, progress) -> handler.respond(i, value, progress));
         }
 

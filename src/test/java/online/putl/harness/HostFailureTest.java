@@ -35,7 +35,7 @@ class HostFailureTest {
     @Test void anExceptionCanStopBeforeTheNextRequestEvenOnTheLastTurn() {
         var error = new IllegalStateException("internal");
         for (boolean started : List.of(false, true)) {
-            var tool = new Tool(EDIT, i -> {
+            var tool = Tool.of(EDIT, i -> {
                 if (!started) throw error;
                 return true;
             }, i -> { throw error; });
@@ -59,7 +59,7 @@ class HostFailureTest {
     }
 
     @Test void recoveryIsStillTheDefaultAndOnlyTheGenericFailureReachesTheModel() {
-        var result = Harness.builder().tool(new Tool(EDIT, i -> true, i -> {
+        var result = Harness.builder().tool(Tool.of(EDIT, i -> true, i -> {
             throw new IllegalArgumentException("internal");
         })).model(r -> {
             if (r.turn() == 1) return USE;
@@ -79,7 +79,7 @@ class HostFailureTest {
                             throw new IllegalStateException("receiver-detail");
                         }
                     }))
-                    .tool(Tool.responding(EDIT, i -> true, (i, progress) -> {
+                    .tool(Tool.of(EDIT, i -> true, (i, progress) -> {
                         assertTrue(tool);
                         assertThrows(CancellationException.class, () -> progress.accept("update"));
                         throw new IllegalStateException("wrapped");

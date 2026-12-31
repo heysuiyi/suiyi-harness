@@ -60,7 +60,7 @@ class BoundToolTest {
             assertEquals(deletion, e);
             return Tool.Result.pause("ref");
         });
-        var plain = new Tool(spec("read", "Read"), i -> fail(), i -> fail());
+        var plain = Tool.of(spec("read", "Read"), i -> fail(), i -> fail());
         var result = Harness.builder().tool(bound).tool(plain).maxTurns(calls.size())
                 .model(r -> calls.get(r.turn() - 1)).build().run("edit");
         assertEquals(RunResult.Status.NEEDS_INPUT, result.status());

@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class HarnessTest {
     private static final Tool.Spec READ = spec("read", "Read the current item");
-    private static final Tool TOOL = new Tool(READ, i -> true, i -> "article");
+    private static final Tool<Void> TOOL = Tool.of(READ, i -> true, i -> "article");
     private static final Decision.Use USE = useTool("1", "read");
     private static final ModelClient READER = request -> {
         if (request.turn() == 1) {
@@ -91,7 +91,7 @@ class HarnessTest {
         var workspace = Workspace.builder()
                 .resource("reader", c -> {
                     Path project = c.get(Path.class);
-                    c.tool(new Tool(READ, i -> true, i -> {
+                    c.tool(Tool.of(READ, i -> true, i -> {
                         bothReading.await(5, TimeUnit.SECONDS);
                         return Files.readString(project.resolve("README.md"));
                     }));
@@ -124,7 +124,7 @@ class HarnessTest {
             var address = c.input(0, String.class) + "/" + c.input(1, String.class);
             var articles = Map.of("user/42", "draft");
             c.own(closed::incrementAndGet);
-            c.tool(new Tool(READ, i -> articles.containsKey(address), i -> articles.get(address)));
+            c.tool(Tool.of(READ, i -> articles.containsKey(address), i -> articles.get(address)));
         };
         var harness = Harness.builder().workspace(workspace).model(r -> {
             calls.incrementAndGet();

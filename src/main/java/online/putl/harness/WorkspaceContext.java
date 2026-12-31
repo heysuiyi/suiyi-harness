@@ -18,7 +18,7 @@ public final class WorkspaceContext {
     private List<Object> inputs;
     private final Map<Class<?>, Object> bindings = new HashMap<>();
     private final List<Workspace.Resource> resources = new ArrayList<>();
-    private final Map<String, Tool> tools = new LinkedHashMap<>();
+    private final Map<String, Tool<?>> tools = new LinkedHashMap<>();
     private final Map<String, ReviewSpec> reviews = new HashMap<>();
     private final List<Consumer<WorkspaceView>> views = new ArrayList<>();
     private final List<ContextAssembler.Contributor> data = new ArrayList<>();
@@ -33,7 +33,7 @@ public final class WorkspaceContext {
     private Predicate<Tool.Invocation> permitted = invocation -> true;
     private Predicate<ModelRequest> send = request -> true;
 
-    WorkspaceContext(List<Object> inputs, Map<String, Tool> declared, Map<String, ReviewSpec> specs,
+    WorkspaceContext(List<Object> inputs, Map<String, Tool<?>> declared, Map<String, ReviewSpec> specs,
                      ResourceDirectory directory) {
         this.directory = directory;
         this.inputs = inputs;
@@ -70,15 +70,15 @@ public final class WorkspaceContext {
         return type.cast(value);
     }
 
-    public void tool(Tool tool, ExecutionMode mode) { tool(tool.withMode(mode)); }
+    public void tool(Tool<?> tool, ExecutionMode mode) { tool(tool.withMode(mode)); }
 
-    public void tool(Tool tool, ExecutionMode mode, ReviewSpec review) {
+    public void tool(Tool<?> tool, ExecutionMode mode, ReviewSpec review) {
         Objects.requireNonNull(review);
         tool(tool, mode);
         reviews.put(tool.spec().name(), review);
     }
 
-    public void tool(Tool tool) {
+    public void tool(Tool<?> tool) {
         configuring();
         ToolRegistry.register(tools, tool);
     }

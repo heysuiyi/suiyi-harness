@@ -72,7 +72,7 @@ class HarnessOptionsTest {
         var next = HarnessOptions.builder().runtime(r -> r.maxTurns(7))
                 .tools(t -> t.maxConcurrency(2)).build();
         var builder = Harness.builder().model(thenFinish(USE, "recovered"))
-                .tool(new Tool(READ, i -> true, i -> { throw new IllegalStateException(); }))
+                .tool(Tool.of(READ, i -> true, i -> { throw new IllegalStateException(); }))
                 .options(first).options(next)
                 .options(HarnessOptions.builder().build());
         var a = builder.build();
@@ -111,7 +111,7 @@ class HarnessOptionsTest {
 
     @Test void builtInstancesAndConcurrentRunsNeverShareAllowance() throws Exception {
         var barrier = new CyclicBarrier(2);
-        var builder = Harness.builder().tool(new Tool(READ, i -> true, i -> {
+        var builder = Harness.builder().tool(Tool.of(READ, i -> true, i -> {
             barrier.await(5, TimeUnit.SECONDS);
             return "ok";
         })).model(thenFinish(USE, "done"));
@@ -137,7 +137,7 @@ class HarnessOptionsTest {
                 var result = Harness.builder().options(options).workspace(c -> c.guard(i -> {
                     if (failure.equals("guard")) throw new IllegalStateException();
                     return !failure.equals("denyGuard");
-                })).tool(new Tool(READ, i -> {
+                })).tool(Tool.of(READ, i -> {
                     if (failure.equals("authorization")) throw new IllegalStateException();
                     return !failure.equals("denyTool");
                 }, i -> {
@@ -163,7 +163,7 @@ class HarnessOptionsTest {
         var author = new Role("author", "", Set.of("read"));
         var reviewer = new Role("reviewer", "", Set.of());
         var builder = Harness.builder().maxTurns(3).runtime(HarnessRuntime.sequence(author, reviewer))
-                .tool(new Tool(READ, i -> true, i -> "ok")).model(request -> {
+                .tool(Tool.of(READ, i -> true, i -> "ok")).model(request -> {
                     if (!request.tools().isEmpty() && request.turn() == 1) return USE.withMetadata(1);
                     return new Decision.Finish("done").withMetadata(2);
                 }).observe(event -> {

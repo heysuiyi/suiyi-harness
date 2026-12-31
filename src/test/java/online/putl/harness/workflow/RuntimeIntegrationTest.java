@@ -27,7 +27,7 @@ class RuntimeIntegrationTest {
         var space = new ArtifactStore(Map.of("result", "v1", "private", "hidden value"));
         var runtime = new LoopFixture(space, characters(4096, artifact("result", 5, true), artifact("private", 1, false)));
         var producer = new Role("producer", "Update result", Set.of("check"), Set.of("result"), Set.of("result"));
-        var check = new Tool(new Tool.Spec("check", "Check resource", Map.of("key", "Resource key")),
+        var check = Tool.of(new Tool.Spec("check", "Check resource", Map.of("key", "Resource key")),
                 input -> input.role().readable().contains(input.call().arguments().get("key")),
                 input -> "private feedback");
         var tools = new ToolRegistry(List.of(check));
@@ -77,7 +77,7 @@ class RuntimeIntegrationTest {
         Environment environment = () -> new Environment.Snapshot("scope",
                 Map.of("state", ran.get() ? "checked" : "pending"), List.of());
         var profile = new Role("reader", "Return observation", Set.of("check"));
-        var check = new Tool(spec("check", "Check resource"),
+        var check = Tool.of(spec("check", "Check resource"),
                 input -> true, input -> {
                     assertTrue(ran.compareAndSet(false, true), "The check must run only once");
                     return "observed value";

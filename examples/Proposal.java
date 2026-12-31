@@ -17,7 +17,7 @@ public class Proposal {
     public static void main(String[] args) {
         var pending = new HashMap<String, Plan>();
         var plan = new Plan("draft-42#7", "私有计划".repeat(16_000));
-        var read = new Tool(new Tool.Spec("read", "读取当前稿件", Map.of()),
+        var read = Tool.of(new Tool.Spec("read", "读取当前稿件", Map.of()),
                 i -> true, i -> "雨停了，小路还湿着。");
         var propose = Tool.bound(new Tool.Spec("propose", "提交修改计划供作者确认", Map.of()),
                 Plan.class, p -> !p.markdown().isBlank(),

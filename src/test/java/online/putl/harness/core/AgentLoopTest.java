@@ -22,7 +22,7 @@ class AgentLoopTest {
     final ArtifactStore space = new ArtifactStore(Map.of());
     final Role producer = new Role("producer", "role", Set.of("check"), Set.of("result"), Set.of("result"));
     final AtomicInteger calls = new AtomicInteger();
-    final ToolRegistry tools = new ToolRegistry(List.of(new Tool(spec("check", "Inspect"), i -> true, i -> {
+    final ToolRegistry tools = new ToolRegistry(List.of(Tool.of(spec("check", "Inspect"), i -> true, i -> {
                 calls.incrementAndGet();
                 return "sensitive output";
             })));
@@ -122,7 +122,7 @@ class AgentLoopTest {
     }
 
     @Test void concurrentChangeDuringToolInvalidatesTheEntireRun() {
-        var editingTool = new Tool(spec("check", "Inspect"), i -> true, i -> {
+        var editingTool = Tool.of(spec("check", "Inspect"), i -> true, i -> {
             space.commit(space.snapshot().version(), producer, Map.of("result", "newer"));
             return "old evidence";
         });
@@ -162,7 +162,7 @@ class AgentLoopTest {
 
     @Test void aResourceGrantedMidDecisionCannotEnableAnUnlistedCall() {
         var available = new AtomicBoolean(false);
-        var tool = new Tool(spec("check", "Inspect"), i -> true, i -> fail());
+        var tool = Tool.of(spec("check", "Inspect"), i -> true, i -> fail());
         var agent = Harness.builder().tool(tool).workspace(c -> c.contribute(view -> {
             if (!available.get()) view.disable("check");
         })).model(r -> {

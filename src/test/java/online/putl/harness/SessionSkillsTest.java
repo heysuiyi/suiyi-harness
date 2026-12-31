@@ -31,7 +31,7 @@ class SessionSkillsTest {
     @Test void dynamicToolDependenciesAreResolvedAfterInitializationAndNeverGrantTools() {
         var workspace = Workspace.builder().skill(CHECK).skill(POLISH).resource("search", ctx -> {
             if (ctx.input(Boolean.class)) {
-                ctx.tool(new Tool(spec("search", "Search"), i -> true, i -> "ok"));
+                ctx.tool(Tool.of(spec("search", "Search"), i -> true, i -> "ok"));
             }
         }).build();
         var requests = new ArrayList<ModelRequest>();
@@ -112,7 +112,7 @@ class SessionSkillsTest {
         var workspace = Workspace.builder().skill(POLISH)
                 .communication(ctx -> new Communication() {
                     @Override public boolean cancelled() { return cancelled.get(); }
-                }).tool(Tool.responding(spec("pause", "Pause"), i -> true,
+                }).tool(Tool.of(spec("pause", "Pause"), i -> true,
                         (i, p) -> Tool.Result.pause("pending"))).build();
         var harness = Harness.builder().agent(WRITER).workspace(workspace).model(r -> {
             var task = r.messages().stream().filter(b -> b.source().equals("task")).findFirst().orElseThrow().text();
@@ -141,7 +141,7 @@ class SessionSkillsTest {
         var started = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
         var workspace = Workspace.builder().skill(POLISH)
-                .tool(new Tool(spec("read", "Read"), i -> true, i -> {
+                .tool(Tool.of(spec("read", "Read"), i -> true, i -> {
                     started.countDown();
                     assertTrue(resume.await(10, TimeUnit.SECONDS));
                     return "text";

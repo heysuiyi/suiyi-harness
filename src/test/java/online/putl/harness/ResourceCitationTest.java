@@ -188,7 +188,7 @@ class ResourceCitationTest {
 
     @Test void directCompletionCanOnlyCiteWhatWasAlreadyVisible() {
         var selected = new AtomicReference<String>();
-        var tool = Tool.responding(spec("end", "finish"), i -> true,
+        var tool = Tool.of(spec("end", "finish"), i -> true,
                 (i, progress) -> Tool.Result.complete(new Decision.Finish("done").citing(selected.get())));
         var result = run(app("summary").tool(tool).model(r -> {
             if (r.turn() == 1) return read(r);

@@ -37,8 +37,8 @@ class AgentDefinitionTest {
         assertThrows(IllegalArgumentException.class, () -> new AgentDefinition("review", "  "));
     }
 
-    private static Tool tool(String name) {
-        return new Tool(new Tool.Spec(name, "Read", Map.of()), i -> true, i -> "read");
+    private static Tool<Void> tool(String name) {
+        return Tool.of(new Tool.Spec(name, "Read", Map.of()), i -> true, i -> "read");
     }
 
     @Test void stageUsesTheActualSessionToolsAndTheExistingView() {

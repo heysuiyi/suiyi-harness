@@ -36,7 +36,7 @@ public final class Inspection {
         }, Path.class);
         WorkspaceModule steps = w -> w.resource("steps", c -> {
             var root = c.get(Path.class);
-            c.tool(new Tool(new Tool.Spec("readSteps", "Read step names and durations in seconds", Map.of()),
+            c.tool(Tool.of(new Tool.Spec("readSteps", "Read step names and durations in seconds", Map.of()),
                     invocation -> invocation.role().equals(role), invocation -> readSteps(root)));
         }, Path.class);
         var workspace = Workspace.builder().install(rules).install(steps)

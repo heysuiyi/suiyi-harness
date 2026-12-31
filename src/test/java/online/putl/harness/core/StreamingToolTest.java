@@ -28,7 +28,7 @@ class StreamingToolTest {
     private AgentLoop agent(boolean allowed, Tool.StreamingHandler handler, ModelClient client) {
         var runtime = new LoopFixture(blocks(12));
         var role = new Role("reader", "inspect", Set.of("read"));
-        var tool = new Tool(spec("read", "check"), i -> allowed, handler);
+        var tool = Tool.of(spec("read", "check"), i -> allowed, handler);
         return runtime.loop(role, tool, client);
     }
 
