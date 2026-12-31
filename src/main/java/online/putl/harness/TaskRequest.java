@@ -19,8 +19,8 @@ public record TaskRequest(String text, List<ResourceRef> references, WorkspaceFo
     }
 
     public List<ResourceRef> targets() {
-        if (!references.isEmpty()) return references.stream().distinct().toList();
-        if (!focus.selected().isEmpty()) return focus.selected().stream().distinct().toList();
-        return focus.active().stream().toList();
+        var requested = references.isEmpty() ? focus.selected() : references;
+        if (requested.isEmpty()) return focus.active().map(List::of).orElseGet(List::of);
+        return requested.size() == 1 ? requested : requested.stream().distinct().toList();
     }
 }

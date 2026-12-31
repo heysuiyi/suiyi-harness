@@ -45,26 +45,23 @@ final class ResourceDirectory {
 
     /** Keep the authorization scope local to this request. Never trust provider iteration order. */
     Map<ResourceRef, Resource> resolveAll(Role actor, Purpose purpose, Collection<ResourceRef> refs) {
-        var requested = List.copyOf(refs);
+        // Reserve slots before calling providers so their return order cannot reorder requests.
+        var ordered = new LinkedHashMap<ResourceRef, Resource>();
         var groups = new LinkedHashMap<String, Set<ResourceRef>>();
-        for (var ref : requested) {
+        for (var ref : refs) {
             String name = ref.id().provider();
             if (id.equals(ref.workspaceId()) && providers.containsKey(name)) {
+                ordered.put(ref, null);
                 groups.computeIfAbsent(name, ignored -> new LinkedHashSet<>()).add(ref);
             }
         }
-        var resolved = new HashMap<ResourceRef, Resource>();
         groups.forEach((name, group) -> providers.get(name).resolveAll(access(actor, purpose), List.copyOf(group))
                 .forEach((key, value) -> {
                     if (!group.contains(key) || value == null) throw new SecurityException("Unexpected resource entry");
                     checkReference(key, value.ref());
-                    resolved.put(key, value);
+                    ordered.put(key, value);
                 }));
-        var ordered = new LinkedHashMap<ResourceRef, Resource>();
-        for (var ref : requested) {
-            var resource = resolved.get(ref);
-            if (resource != null) ordered.put(ref, resource);
-        }
+        ordered.values().removeIf(Objects::isNull);
         return Collections.unmodifiableMap(ordered);
     }
 
