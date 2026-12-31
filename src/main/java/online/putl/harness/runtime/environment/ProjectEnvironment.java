@@ -6,15 +6,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
-import java.nio.file.Path;
+import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.function.Predicate;
 
 /**
@@ -55,7 +49,8 @@ public final class ProjectEnvironment implements Environment {
     /** Add an explicitly trusted source. The common file always comes first in each directory. */
     public ProjectEnvironment withRoleRules(String fileName, Predicate<Role> applies) {
         var extra = new RuleFile(fileName, applies);
-        if (files.stream().anyMatch(f -> root.resolve(f.name()).equals(root.resolve(fileName)))) {
+        var path = root.resolve(fileName);
+        if (files.stream().anyMatch(f -> path.equals(root.resolve(f.name())))) {
             throw new IllegalArgumentException("Duplicate rule file");
         }
         var extended = new ArrayList<>(files);
@@ -63,14 +58,12 @@ public final class ProjectEnvironment implements Environment {
         return new ProjectEnvironment(root, directory, extended, maxBytes);
     }
 
-    @Override
-    public Snapshot inspect() {
+    @Override public Snapshot inspect() {
         if (files.size() > 1) throw new IllegalStateException("Role required for scoped rules");
         return load(files);
     }
 
-    @Override
-    public Snapshot inspect(Role role) {
+    @Override public Snapshot inspect(Role role) {
         Objects.requireNonNull(role);
         return load(files.stream().filter(f -> f.applies().test(role)).toList());
     }
@@ -78,28 +71,20 @@ public final class ProjectEnvironment implements Environment {
     private Snapshot load(List<RuleFile> active) {
         var rules = new ArrayList<Instruction>();
         try {
-            Path current = root;
-            int remaining = readRules(current, active, maxBytes, rules);
-            while (!current.equals(directory)) {
-                current = current.resolve(directory.getName(current.getNameCount()));
-                remaining = readRules(current, active, remaining, rules);
+            int remaining = maxBytes;
+            Path folder = root;
+            while (true) {
+                var dir = Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!dir.isDirectory() || dir.isSymbolicLink() || dir.isOther()) {
+                    throw new SecurityException("Expected a plain project directory: " + relativeName(folder));
+                }
+                for (var source : active) remaining = readFile(folder.resolve(source.name()), remaining, rules);
+                if (folder.equals(directory)) return new Snapshot(relativeName(directory), Map.of(), rules);
+                folder = folder.resolve(directory.getName(folder.getNameCount()));
             }
-            return new Snapshot(relativeName(directory), Map.of(), rules);
         } catch (IOException error) {
             throw new UncheckedIOException("Could not inspect project rules", error);
         }
-    }
-
-    private int readRules(Path folder, List<RuleFile> active, int remaining, List<Instruction> rules) throws IOException {
-        var dir = Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        if (!dir.isDirectory() || dir.isSymbolicLink() || dir.isOther()) {
-            throw new SecurityException("Expected a plain project directory: " + relativeName(folder));
-        }
-
-        for (var source : active) {
-            remaining = readFile(folder.resolve(source.name()), remaining, rules);
-        }
-        return remaining;
     }
 
     private int readFile(Path file, int remaining, List<Instruction> rules) throws IOException {

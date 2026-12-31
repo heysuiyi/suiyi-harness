@@ -1,21 +1,11 @@
 package online.putl.harness.runtime.workspace;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.io.StringReader;
-import java.io.UncheckedIOException;
+import java.io.*;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.security.DigestOutputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
+import java.security.*;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -26,9 +16,7 @@ public final class TextSnapshot {
     public enum Status { FOUND, PARTIAL, MISSING, CHANGED }
     public record Reference(String path, String scope, String version) {}
     public record Read(Status status, String path, String version, Excerpt excerpt, List<Reference> rules) {
-        public Read {
-            rules = List.copyOf(rules);
-        }
+        public Read { rules = List.copyOf(rules); }
     }
 
     /** One page of a resource, without references to other paths. A final page may still be PARTIAL. */
@@ -70,9 +58,7 @@ public final class TextSnapshot {
         }
     }
 
-    public List<String> paths() {
-        return files.keySet().stream().sorted().toList();
-    }
+    public List<String> paths() { return files.keySet().stream().sorted().toList(); }
 
     /** Check a host-attested resource reference without extracting its contents. */
     public boolean hasVersion(String path, String expectedVersion) {
@@ -121,6 +107,7 @@ public final class TextSnapshot {
     }
 
     private List<Reference> scopedRules(String path) {
+        if (ruleNames.isEmpty()) return List.of();
         var rules = new ArrayList<Reference>();
         int boundary = path.lastIndexOf('/');
         while (true) {
@@ -137,20 +124,14 @@ public final class TextSnapshot {
     }
 
     private String version(String path) {
-        return versions.computeIfAbsent(path, key -> {
-            try {
-                var digest = MessageDigest.getInstance("SHA-256");
-                return "sha256:" + HexFormat.of().formatHex(hashText(files.get(key), digest));
-            } catch (NoSuchAlgorithmException impossible) {
-                throw new IllegalStateException(impossible);
-            }
-        });
+        return versions.computeIfAbsent(path, key -> hashText(files.get(key)));
     }
 
     /** Strict UTF-8 prevents unpaired surrogates and literal replacement bytes sharing a version. */
-    private static byte[] hashText(String text, MessageDigest digest) {
+    private static String hashText(String text) {
         var encoder = StandardCharsets.UTF_8.newEncoder();
         try {
+            var digest = MessageDigest.getInstance("SHA-256");
             if (text.length() <= 8192) {
                 digest.update(encoder.encode(CharBuffer.wrap(text)));
             } else {
@@ -160,11 +141,13 @@ public final class TextSnapshot {
                     new StringReader(text).transferTo(writer);
                 }
             }
+            return "sha256:" + HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
         } catch (CharacterCodingException malformed) {
             throw new IllegalArgumentException("Invalid Unicode in text resource", malformed);
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
-        return digest.digest();
     }
 }

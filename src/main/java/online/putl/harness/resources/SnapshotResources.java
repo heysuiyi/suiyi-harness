@@ -1,16 +1,10 @@
 package online.putl.harness.resources;
 
 import online.putl.harness.ContextAssembler.Block;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.Role;
-import online.putl.harness.Workspace;
-import online.putl.harness.WorkspaceContext;
+import online.putl.harness.*;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Objects;
+import java.util.*;
 import java.util.function.BiPredicate;
 
 /** Opt-in directory conventions for immutable text snapshots. Only the host can trust a rule source. */
@@ -44,9 +38,9 @@ public final class SnapshotResources {
             for (var path : files.paths()) {
                 int slash = path.lastIndexOf('/');
                 if (slash < 0 || !path.endsWith(".md")) continue;
-                String directory = path.substring(0, slash);
-                if (!directory.equals(folder) && !directory.endsWith("/" + folder)) continue;
-                String parent = directory.substring(0, directory.length() - folder.length());
+                int start = path.lastIndexOf('/', slash - 1) + 1;
+                if (!path.substring(start, slash).equals(folder)) continue;
+                String parent = path.substring(0, start);
                 byDirectory.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(path);
             }
             context.data((artifacts, role, task) -> {
