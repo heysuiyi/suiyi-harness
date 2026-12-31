@@ -2,15 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.resource.*;
 
-import java.util.HashSet;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
 import static online.putl.harness.resource.ResourceAccess.Purpose;
 
@@ -53,26 +45,25 @@ final class ResourceDirectory {
 
     /** Keep the authorization scope local to this request. Never trust provider iteration order. */
     Map<ResourceRef, Resource> resolveAll(Role actor, Purpose purpose, Collection<ResourceRef> refs) {
-        var requested = new LinkedHashSet<>(refs);
-        var groups = new LinkedHashMap<String, LinkedHashSet<ResourceRef>>();
+        var requested = List.copyOf(refs);
+        var groups = new LinkedHashMap<String, Set<ResourceRef>>();
         for (var ref : requested) {
             String name = ref.id().provider();
             if (id.equals(ref.workspaceId()) && providers.containsKey(name)) {
                 groups.computeIfAbsent(name, ignored -> new LinkedHashSet<>()).add(ref);
             }
         }
-        var resolved = new LinkedHashMap<ResourceRef, Resource>();
-        groups.forEach((name, group) -> {
-            var page = providers.get(name).resolveAll(access(actor, purpose), List.copyOf(group));
-            page.forEach((key, value) -> {
-                if (!group.contains(key) || value == null) throw new SecurityException("Unexpected resource entry");
-                checkReference(key, value.ref());
-                resolved.put(key, value);
-            });
-        });
+        var resolved = new HashMap<ResourceRef, Resource>();
+        groups.forEach((name, group) -> providers.get(name).resolveAll(access(actor, purpose), List.copyOf(group))
+                .forEach((key, value) -> {
+                    if (!group.contains(key) || value == null) throw new SecurityException("Unexpected resource entry");
+                    checkReference(key, value.ref());
+                    resolved.put(key, value);
+                }));
         var ordered = new LinkedHashMap<ResourceRef, Resource>();
         for (var ref : requested) {
-            if (resolved.containsKey(ref)) ordered.put(ref, resolved.get(ref));
+            var resource = resolved.get(ref);
+            if (resource != null) ordered.put(ref, resource);
         }
         return Collections.unmodifiableMap(ordered);
     }
