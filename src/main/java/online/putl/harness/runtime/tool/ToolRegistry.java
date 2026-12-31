@@ -4,19 +4,9 @@ import online.putl.harness.Role;
 import online.putl.harness.runtime.observation.Observation.Status;
 import online.putl.harness.runtime.observation.Observation;
 
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.TreeMap;
+import java.util.*;
 import java.util.concurrent.CancellationException;
-import java.util.function.BooleanSupplier;
-import java.util.function.LongConsumer;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
-import java.util.function.UnaryOperator;
+import java.util.function.*;
 
 /** Immutable registry. Hidden and unknown tools yield the same response. */
 public final class ToolRegistry {
@@ -85,34 +75,27 @@ public final class ToolRegistry {
     }
 
     /** Authorize synchronously. The returned work belongs to this attempt only. */
-    public Prepared prepare(Role role, int turn, long version, Tool.Call call,
-                                         BooleanSupplier cancelled, Tool.Attempt attempt,
-                                         LongConsumer checkVersion, UnaryOperator<Tool> adapter) {
+    public Prepared prepare(Role role, int turn, long version, Tool.Call call, BooleanSupplier cancelled,
+                            Tool.Attempt attempt, LongConsumer checkVersion, UnaryOperator<Tool> adapter) {
         Objects.requireNonNull(attempt);
         Objects.requireNonNull(checkVersion);
         if (turn < 1 || version < 0) throw new IllegalArgumentException("Invalid turn");
         checkCancellation(cancelled);
-        Tool tool = tools.get(call.name());
-        if (tool == null || !role.allowedTools().contains(call.name())) {
-            return Prepared.rejected(denied(turn, version, call));
+        var registered = tools.get(call.name());
+        if (registered == null || !role.allowedTools().contains(call.name())) return denied(turn, version, call);
+        if (!registered.spec().parameters().keySet().equals(call.arguments().keySet())) {
+            return Prepared.rejected(new Observation(turn, version, call, Status.INVALID_ARGUMENTS,
+                    "Check required argument names"));
         }
-        if (!tool.spec().parameters().keySet().equals(call.arguments().keySet())) {
-            return Prepared.rejected(new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Check required argument names"));
-        }
-        tool = adapter.apply(tool);
-        if (tool.handler() instanceof Tool.Binding<?> binding) {
-            tool = binding.bind(tool, attempt.input());
-        } else if (attempt.input() != null) {
-            tool = null;
-        }
+        var tool = adapter.apply(registered).bind(attempt.input());
         if (tool == null) {
             return Prepared.rejected(new Observation(turn, version, call, Status.INVALID_ARGUMENTS, "Invalid tool input"));
         }
         var invocation = new Tool.Invocation(role, call, cancelled, Optional.ofNullable(targets.get(call.name())));
-        if (!permitted.test(invocation)) return Prepared.rejected(denied(turn, version, call));
+        if (!permitted.test(invocation)) return denied(turn, version, call);
         checkCancellation(cancelled);
         try {
-            if (!tool.authorize().test(invocation)) return Prepared.rejected(denied(turn, version, call));
+            if (!tool.authorize().test(invocation)) return denied(turn, version, call);
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
         } catch (RuntimeException failure) {
@@ -121,11 +104,8 @@ public final class ToolRegistry {
         }
         checkCancellation(cancelled);
         // Approval may have waited for a user. Refresh the grant without asking twice.
-        if (!permitted.test(invocation)) {
-            return Prepared.rejected(denied(turn, version, call));
-        }
-        var authorized = tool;
-        return new Prepared(() -> execute(authorized, invocation, turn, version, attempt, checkVersion), true);
+        if (!permitted.test(invocation)) return denied(turn, version, call);
+        return new Prepared(() -> execute(tool, invocation, turn, version, attempt, checkVersion), true);
     }
 
     private static Observation execute(Tool tool, Tool.Invocation invocation, int turn, long version,
@@ -135,20 +115,7 @@ public final class ToolRegistry {
         checkVersion.accept(version);
         checkCancellation(invocation.cancelled());
         try (attempt) {
-            attempt.markStarted();
-            Observation.Output output;
-            var status = Status.SUCCESS;
-            if (tool.handler() instanceof Tool.Responder responder) {
-                var result = responder.respond(invocation, attempt::report);
-                output = result.output();
-                status = result.status();
-                attempt.returned(result);
-            } else {
-                output = tool.handler() instanceof Tool.StreamingHandler streaming
-                        ? streaming.stream(invocation, attempt::report)
-                        : tool.handler().output(invocation);
-            }
-            return new Observation(turn, version, call, status, output.text(), output.evidence());
+            return attempt.invoke(tool.handler(), invocation, turn, version);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new CancellationException("Tool interrupted");
@@ -171,7 +138,7 @@ public final class ToolRegistry {
         }
     }
 
-    private static Observation denied(int turn, long version, Tool.Call call) {
-        return new Observation(turn, version, call, Status.DENIED, "Tool call denied");
+    private static Prepared denied(int turn, long version, Tool.Call call) {
+        return Prepared.rejected(new Observation(turn, version, call, Status.DENIED, "Tool call denied"));
     }
 }

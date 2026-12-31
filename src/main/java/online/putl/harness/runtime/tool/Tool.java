@@ -2,18 +2,13 @@ package online.putl.harness.runtime.tool;
 
 import online.putl.harness.Role;
 import online.putl.harness.client.Decision;
+import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.Observation.Output;
 import online.putl.harness.runtime.observation.Observation.Status;
 
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.TreeMap;
+import java.util.*;
 import java.util.concurrent.CancellationException;
-import java.util.function.BiPredicate;
-import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
+import java.util.function.*;
 
 /** The host owns resource authorization and any external side effects. */
 public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, ExecutionMode mode) {
@@ -39,9 +34,7 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
             parameters.keySet().forEach(Tool::validateName);
         }
 
-        public String describe() {
-            return name + " " + description + " " + new TreeMap<>(parameters);
-        }
+        public String describe() { return name + " " + description + " " + new TreeMap<>(parameters); }
     }
 
     public record Call(String id, String name, Map<String, String> arguments) {
@@ -54,21 +47,16 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
 
     /** A target is pinned by the host before the decision. It never comes from the model's arguments. */
     public record Invocation(Role role, Call call, BooleanSupplier cancelled, Optional<String> target) {
-        public Invocation {
-            Objects.requireNonNull(target);
-        }
+        public Invocation { Objects.requireNonNull(target); }
     }
 
     /** A handler may return a visible exchange, end the stage, or hand control back to the host. */
     public static final class Result {
+        private static final Output EMPTY = new Output("");
         private final Status status;
         private final Output output;
         private final Decision.Finish completion;
         private final String reference;
-
-        private Result(Output output, Decision.Finish completion, String reference) {
-            this(Status.SUCCESS, output, completion, reference);
-        }
 
         private Result(Status status, Output output, Decision.Finish completion, String reference) {
             this.status = status;
@@ -78,16 +66,16 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
         }
 
         public static Result next(Output output) {
-            return new Result(Objects.requireNonNull(output), null, null);
+            return new Result(Status.SUCCESS, Objects.requireNonNull(output), null, null);
         }
 
         public static Result complete(Decision.Finish completion) {
-            return new Result(new Output(""), Objects.requireNonNull(completion), null);
+            return new Result(Status.SUCCESS, EMPTY, Objects.requireNonNull(completion), null);
         }
 
         public static Result pause(String reference) {
             if (reference.isBlank()) throw new IllegalArgumentException("Missing host reference");
-            return new Result(new Output(""), null, reference);
+            return new Result(Status.SUCCESS, EMPTY, null, reference);
         }
 
         /** Only for an authorized, known mismatch where the requested change did not take effect. */
@@ -130,8 +118,13 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
         return new Tool(spec, i -> true, new Binding<>(type, valid, authorize, handler));
     }
 
-    record Binding<T>(Class<T> type, Predicate<T> valid, BiPredicate<Invocation, T> authorize,
-                      BoundResponder<T> handler) implements Handler {
+    Tool bind(Object input) {
+        if (handler instanceof Binding<?> binding) return binding.bind(this, input);
+        return input == null ? this : null;
+    }
+
+    private record Binding<T>(Class<T> type, Predicate<T> valid, BiPredicate<Invocation, T> authorize,
+                              BoundResponder<T> handler) implements Handler {
         Binding {
             Objects.requireNonNull(type);
             Objects.requireNonNull(valid);
@@ -160,13 +153,8 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
         private Exception failure;
         private boolean started;
 
-        public Attempt() {
-            this(ignored -> {});
-        }
-
-        public Attempt(Consumer<String> progress) {
-            this(progress, null);
-        }
+        public Attempt() { this(ignored -> {}); }
+        public Attempt(Consumer<String> progress) { this(progress, null); }
 
         public Attempt(Consumer<String> progress, Object input) {
             this.progress = Objects.requireNonNull(progress);
@@ -174,7 +162,20 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
         }
 
         Object input() { return input; }
-        void returned(Result result) { this.result = result; }
+
+        Observation invoke(Handler handler, Invocation invocation, int turn, long version) throws Exception {
+            markStarted();
+            if (handler instanceof Responder responder) {
+                var response = responder.respond(invocation, this::report);
+                result = response;
+                return new Observation(turn, version, invocation.call(), response.status(),
+                        response.output().text(), response.output().evidence());
+            }
+            var output = handler instanceof StreamingHandler streaming
+                    ? streaming.stream(invocation, this::report) : handler.output(invocation);
+            return new Observation(turn, version, invocation.call(), Status.SUCCESS, output.text(), output.evidence());
+        }
+
         void failed(Exception error) { failure = error; }
 
         /** Detach private returns from any retained progress callback. */
@@ -210,8 +211,7 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
             }
         }
 
-        @Override
-        public synchronized void close() {
+        @Override public synchronized void close() {
             progress = null;
             input = null;
         }
@@ -229,11 +229,9 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
     /** A host reader can attach evidence without encoding it in model-controlled text. */
     @FunctionalInterface
     public interface Reader extends Handler {
-        @Override
-        Output output(Invocation invocation) throws Exception;
+        @Override Output output(Invocation invocation) throws Exception;
 
-        @Override
-        default String execute(Invocation invocation) throws Exception {
+        @Override default String execute(Invocation invocation) throws Exception {
             return output(invocation).text();
         }
     }
@@ -243,8 +241,7 @@ public record Tool(Spec spec, Predicate<Invocation> authorize, Handler handler, 
     public interface StreamingHandler extends Reader {
         Output stream(Invocation invocation, Consumer<String> progress) throws Exception;
 
-        @Override
-        default Output output(Invocation invocation) throws Exception {
+        @Override default Output output(Invocation invocation) throws Exception {
             return stream(invocation, ignored -> {});
         }
     }
