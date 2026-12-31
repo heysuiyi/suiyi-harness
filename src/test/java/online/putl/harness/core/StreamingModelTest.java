@@ -3,9 +3,7 @@ package online.putl.harness.core;
 import online.putl.harness.*;
 import online.putl.harness.client.*;
 import online.putl.harness.observability.RunEvent;
-import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
@@ -13,13 +11,14 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StreamingModelTest {
     private final ArtifactStore space = new ArtifactStore(Map.of());
-    private final LoopFixture runtime = new LoopFixture(space, new ContextAssembler(20, b -> 1, List.of()));
+    private final LoopFixture runtime = new LoopFixture(space, blocks(20));
     private final Role role = new Role("processor", "check", Set.of("read"), Set.of("result"), Set.of("result"));
     private final AtomicInteger calls = new AtomicInteger();
     private final List<RunEvent> events = new ArrayList<>();
@@ -32,8 +31,7 @@ class StreamingModelTest {
             calls.incrementAndGet();
             return "value";
         });
-        return runtime.loop(role, Environment.empty(),
-                new ToolRegistry(List.of(read)), client).observing(events::add);
+        return runtime.loop(role, read, client).observing(events::add);
     }
 
     @Test void emitsDuringGenerationAndOnlyTheCompleteDecisionCanAct() {

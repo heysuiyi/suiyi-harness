@@ -3,11 +3,9 @@ package online.putl.harness.core;
 import online.putl.harness.*;
 import online.putl.harness.client.*;
 import online.putl.harness.observability.RunEvent;
-import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
@@ -16,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.core.StreamDelta.Source.*;
@@ -27,12 +26,10 @@ class StreamingToolTest {
     private final Decision.Use use = useTool("id", "read");
 
     private AgentLoop agent(boolean allowed, Tool.StreamingHandler handler, ModelClient client) {
-        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
-                new ContextAssembler(12, b -> 1, List.of()));
+        var runtime = new LoopFixture(blocks(12));
         var role = new Role("reader", "inspect", Set.of("read"));
         var tool = new Tool(spec("read", "check"), i -> allowed, handler);
-        return runtime.loop(role, Environment.empty(),
-                new ToolRegistry(List.of(tool)), client);
+        return runtime.loop(role, tool, client);
     }
 
     @Test void onlyReturnedTextAndEvidenceReachTheNextRequest() {

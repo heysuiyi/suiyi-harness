@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.*;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ToolFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,7 +42,7 @@ class ObservationRendererTest {
 
     @Test void projectsHistoryBeforeBudgetingAndPreservesTheOriginalForTheHost() {
         var space = new ArtifactStore(Map.of());
-        var assembler = new ContextAssembler(600, b -> b.text().length(), List.of());
+        var assembler = characters(600);
         var profile = new Role("reader", "explain", Set.of("log"));
         String log = "🟢init" + "x".repeat(1000) + "fail🔴";
         var tools = new ToolRegistry(List.of(new Tool(spec("log", "read"),

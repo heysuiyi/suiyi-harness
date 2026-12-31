@@ -1,7 +1,5 @@
 package online.putl.harness.runtime.environment;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
 import online.putl.harness.LoopFixture;
 import online.putl.harness.Role;
 import online.putl.harness.client.Decision;
@@ -14,11 +12,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static online.putl.harness.LoopFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.abort;
 
@@ -73,8 +70,7 @@ class ProjectEnvironmentTest {
         var reader = new Role("reader", "inspect", Set.of());
         var processor = new Role("processor", "process", Set.of());
         var tools = new ToolRegistry(List.of());
-        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
-                new ContextAssembler(5, b -> 1, List.of()));
+        var runtime = new LoopFixture(blocks(5));
         var result = runtime.loop(reader, env, tools, r -> {
             assertEquals("common", r.messages().get(0).text());
             assertFalse(r.context().toString().contains("private"));

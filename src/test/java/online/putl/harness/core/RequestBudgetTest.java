@@ -3,15 +3,14 @@ package online.putl.harness.core;
 import online.putl.harness.*;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.observability.RunEvent;
-import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,10 +19,9 @@ class RequestBudgetTest {
     private final ArtifactStore space = new ArtifactStore(Map.of());
     private final Role role = new Role("processor", "inspect", Set.of("read"), Set.of("result"), Set.of("result"));
 
-    private AgentLoop loop(int blocks, ModelClient client) {
+    private AgentLoop loop(int limit, ModelClient client) {
         var read = new Tool(spec("read", "read"), i -> true, i -> "private output");
-        return new LoopFixture(space, new ContextAssembler(blocks, b -> 1, List.of()))
-                .loop(role, Environment.empty(), new ToolRegistry(List.of(read)), client);
+        return new LoopFixture(space, blocks(limit)).loop(role, read, client);
     }
 
     @Test void countsProtocolInputsOnceAndKeepsOnlyPreviouslyAttemptedRequests() {

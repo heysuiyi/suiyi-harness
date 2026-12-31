@@ -1,25 +1,19 @@
 package online.putl.harness.workflow;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.core.CompletionChecks;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
-import online.putl.harness.runtime.tool.SnapshotReader;
-import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
+import online.putl.harness.runtime.tool.*;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -39,7 +33,7 @@ class EvidenceContractTest {
         var profile = new Role("processor", "check", Set.of("read"), Set.of("input", "result"), Set.of("result"));
         var tools = new ToolRegistry(List.of(SnapshotReader.tool("read", current::get,
                 i -> i.role().readable().contains(i.call().arguments().get("path")), 512)));
-        var runtime = new LoopFixture(space, new ContextAssembler(2000, b -> b.text().length(), List.of()),
+        var runtime = new LoopFixture(space, characters(2000),
                 ObservationRenderer.excerpt(320, 100));
         return runtime.loop(profile, Environment.empty(), tools, request -> {
             if (request.turn() == 1) return read(0, "");

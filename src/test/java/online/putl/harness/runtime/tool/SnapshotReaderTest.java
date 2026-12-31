@@ -1,9 +1,6 @@
 package online.putl.harness.runtime.tool;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.observability.RunEvent;
@@ -14,13 +11,10 @@ import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.workspace.TextSnapshot;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.*;
+import java.util.concurrent.atomic.*;
 
+import static online.putl.harness.LoopFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SnapshotReaderTest {
@@ -36,9 +30,8 @@ class SnapshotReaderTest {
         var snapshot = new TextSnapshot(Map.of("input", content, "HIDDEN", "private"), List.of("HIDDEN"));
         var tool = SnapshotReader.tool("read", () -> snapshot,
                 i -> i.call().arguments().get("path").equals("input"), 8);
-        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
-                new ContextAssembler(1024, b -> b.text().length(), List.of()));
-        var result = runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(tool)), request -> {
+        var runtime = new LoopFixture(characters(1024));
+        var result = runtime.loop(profile, tool, request -> {
             if (request.turn() == 1) return new Decision.Use(call("", 0));
             var latest = request.observations().get(request.observations().size() - 1);
             assertEquals(Observation.Status.SUCCESS, latest.status());
@@ -66,9 +59,9 @@ class SnapshotReaderTest {
     @Test void repeatedPageIsOmittedFromBothModelViewsButRemainsInTheRun() {
         var snapshot = new TextSnapshot(Map.of("input", "abcdefgh"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 4);
-        var assembler = new ContextAssembler(20, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
-        var runtime = new LoopFixture(new ArtifactStore(Map.of()), assembler);
-        var result = runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
+        var assembler = blocks(20).omittingCoveredReads(Set.of("read"));
+        var runtime = new LoopFixture(assembler);
+        var result = runtime.loop(profile, reader, request -> {
             if (request.turn() < 3) {
                 return new Decision.Use(new Tool.Call("page-" + request.turn(), "read", call("", 0).arguments()));
             }
@@ -86,8 +79,8 @@ class SnapshotReaderTest {
         var snapshot = new TextSnapshot(Map.of("input", "012345678🌍"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> true, 16);
         var runtime = new LoopFixture(new ArtifactStore(Map.of()),
-                new ContextAssembler(10, b -> 1, List.of()), ObservationRenderer.excerpt(4, 2));
-        var result = runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(reader)), request -> {
+                blocks(10), ObservationRenderer.excerpt(4, 2));
+        var result = runtime.loop(profile, reader, request -> {
             if (request.turn() == 1) return new Decision.Use(call("", 0));
             var preview = request.observations().get(0);
             assertEquals(1, preview.evidence().size());
@@ -133,8 +126,7 @@ class SnapshotReaderTest {
         var snapshot = new TextSnapshot(Map.of("input", "private"), List.of());
         var reader = SnapshotReader.tool("read", () -> snapshot, i -> granted.get(), 16);
         var tools = new ToolRegistry(List.of(reader));
-        var runtime = new LoopFixture(new ArtifactStore(Map.of()),
-                new ContextAssembler(20, b -> 1, List.of()));
+        var runtime = new LoopFixture(blocks(20));
         var loop = runtime.loop(profile, Environment.empty(), tools, request -> {
             assertEquals(1, request.turn(), "Revoked output must not reach the client");
             return new Decision.Use(call("", 0));

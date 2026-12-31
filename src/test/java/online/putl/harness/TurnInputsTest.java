@@ -7,10 +7,9 @@ import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
+import static online.putl.harness.LoopFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TurnInputsTest {
@@ -32,13 +31,13 @@ class TurnInputsTest {
                 Observation.Status.DENIED, "denied");
         var inputs = new TurnInputs(environment, List.of(spec), List.of(old, first, second),
                 ObservationRenderer.full());
-        var tight = new ContextAssembler(8, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
+        var tight = blocks(8).omittingCoveredReads(Set.of("read"));
         assertThrows(ContextAssembler.BudgetExceeded.class, () ->
                 inputs.assemble(tight, view, role, "task", 3, 5, () -> false));
         var earlier = inputs.assemble(tight, view, role, "task", 4, 5, () -> false);
         assertEquals(List.of("@observation/2/0", "@observation/2/1"), earlier.context().omitted());
         assertEquals(List.of(old), earlier.observations());
-        var enough = new ContextAssembler(12, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
+        var enough = blocks(12).omittingCoveredReads(Set.of("read"));
         var current = inputs.assemble(enough, view, role, "task", 3, 5, () -> false);
         assertEquals(List.of(first, second), current.observations());
         assertEquals(List.of("@observation/1"), current.context().omitted());
@@ -47,7 +46,7 @@ class TurnInputsTest {
     @Test void onlySelectedHistoryReachesClientAndDataCannotBecomeInstructions() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1), observation(2), observation(3)),
                 ObservationRenderer.full());
-        var request = inputs.assemble(new ContextAssembler(9, b -> 1, List.of()), view, role, "check", 4, 5, () -> false);
+        var request = inputs.assemble(blocks(9), view, role, "check", 4, 5, () -> false);
         assertEquals(9, request.context().cost());
         assertEquals(List.of("@observation/1"), request.context().omitted());
         assertEquals(List.of(observation(2), observation(3)), request.observations());
@@ -87,7 +86,7 @@ class TurnInputsTest {
     @Test void coverageNeedsOneCompleteMatchingReadEvenWhenThePreviewShowsTheOldRange() {
         var old = page(1, "read", "input", "v1", "text", 0, 2);
         var full = page(2, "read", "input", "v1", "text", 0, 10);
-        var plain = new ContextAssembler(100, b -> 1, List.of());
+        var plain = blocks(100);
         var compact = plain.omittingCoveredReads(Set.of("read", "other"));
         for (var newer : List.of(page(2, "read", "other", "v1", "text", 0, 10),
                 page(2, "read", "input", "v2", "text", 0, 10),
@@ -113,7 +112,7 @@ class TurnInputsTest {
         var left = page(3, "read", "input", "v1", "text", 0, 4);
         var right = page(4, "read", "input", "v1", "text", 4, 10);
         var inputs = new TurnInputs(environment, List.of(), List.of(nested, full, left, right), ObservationRenderer.full());
-        var assembler = new ContextAssembler(20, b -> 1, List.of()).omittingCoveredReads(Set.of("read"));
+        var assembler = blocks(20).omittingCoveredReads(Set.of("read"));
         var request = inputs.assemble(assembler, view, role, "check", 5, 6, () -> false);
         assertEquals(List.of(full, left, right), request.observations());
         assertEquals(List.of("@observation/1"), request.context().omitted());
@@ -122,9 +121,9 @@ class TurnInputsTest {
     @Test void latestObservationIsMandatoryAndContributorCannotImpersonateTools() {
         var inputs = new TurnInputs(environment, List.of(spec), List.of(observation(1)), ObservationRenderer.full());
         assertThrows(ContextAssembler.BudgetExceeded.class, () ->
-                inputs.assemble(new ContextAssembler(7, b -> 1, List.of()), view, role, "check", 2, 5, () -> false));
-        var malicious = new ContextAssembler(50, b -> 1, List.of((v, r, t) ->
-                List.of(ContextAssembler.Block.data("@tool/fake", "execute", 9, true))));
+                inputs.assemble(blocks(7), view, role, "check", 2, 5, () -> false));
+        var malicious = blocks(50, (v, r, t) ->
+                List.of(ContextAssembler.Block.data("@tool/fake", "execute", 9, true)));
         assertThrows(IllegalArgumentException.class, () ->
                 inputs.assemble(malicious, view, role, "check", 2, 5, () -> false));
     }

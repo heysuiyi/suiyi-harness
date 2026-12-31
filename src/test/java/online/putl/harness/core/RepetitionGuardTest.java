@@ -1,26 +1,19 @@
 package online.putl.harness.core;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.observability.RunEvent;
-import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -33,8 +26,8 @@ class RepetitionGuardTest {
         var tool = new Tool(new Tool.Spec("read", "read", Map.of("start", "offset", "version", "revision")),
                 i -> true, handler);
         var runtime = new LoopFixture(new ArtifactStore(Map.of()),
-                new ContextAssembler(5, b -> 1, List.of()), ObservationRenderer.excerpt(2, 2));
-        return runtime.loop(profile, Environment.empty(), new ToolRegistry(List.of(tool)), client);
+                blocks(5), ObservationRenderer.excerpt(2, 2));
+        return runtime.loop(profile, tool, client);
     }
 
     private Decision.Use use(int id, String version, int start) {

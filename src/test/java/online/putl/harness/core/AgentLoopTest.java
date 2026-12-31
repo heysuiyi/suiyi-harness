@@ -13,6 +13,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -28,7 +29,7 @@ class AgentLoopTest {
     final Decision.Use use = useTool("call", "check");
 
     LoopFixture runtime(int budget) {
-        return new LoopFixture(space, new ContextAssembler(budget, b -> 1, List.of()));
+        return new LoopFixture(space, blocks(budget));
     }
 
     AgentLoop loop(ModelClient client) {
@@ -125,7 +126,7 @@ class AgentLoopTest {
             space.commit(space.snapshot().version(), producer, Map.of("result", "newer"));
             return "old evidence";
         });
-        var agent = runtime(50).loop(producer, Environment.empty(), new ToolRegistry(List.of(editingTool)), r -> {
+        var agent = runtime(50).loop(producer, editingTool, r -> {
             assertEquals(1, r.turn(), "Stale evidence must not reach another model decision");
             return use;
         });

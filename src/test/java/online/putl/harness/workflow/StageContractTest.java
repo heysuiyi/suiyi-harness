@@ -1,9 +1,6 @@
 package online.putl.harness.workflow;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.core.AgentLoop;
@@ -11,10 +8,9 @@ import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ContextAssembler.checkedArtifact;
 import static online.putl.harness.core.CompletionChecks.publishes;
 import static online.putl.harness.core.RunResult.Status.*;
@@ -26,7 +22,7 @@ class StageContractTest {
     final Role role = new Role("processor", "update", Set.of(), Set.of("result", "feedback", "missing"), Set.of("result", "feedback"));
 
     LoopFixture runtime(int budget, ContextAssembler.Contributor... inputs) {
-        return new LoopFixture(space, new ContextAssembler(budget, b -> 1, List.of(inputs)));
+        return new LoopFixture(space, blocks(budget, inputs));
     }
 
     AgentLoop agent(LoopFixture runtime, ModelClient client) {

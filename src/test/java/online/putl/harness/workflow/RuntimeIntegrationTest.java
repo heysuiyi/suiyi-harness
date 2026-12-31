@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.ContextAssembler.artifact;
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,8 +25,7 @@ class RuntimeIntegrationTest {
     @Test
     void nextRoleSeesPublishedResultWithoutPrivateDataOrToolHistory() {
         var space = new ArtifactStore(Map.of("result", "v1", "private", "hidden value"));
-        var runtime = new LoopFixture(space, new ContextAssembler(4096, b -> b.text().length(),
-                List.of(artifact("result", 5, true), artifact("private", 1, false))));
+        var runtime = new LoopFixture(space, characters(4096, artifact("result", 5, true), artifact("private", 1, false)));
         var producer = new Role("producer", "Update result", Set.of("check"), Set.of("result"), Set.of("result"));
         var check = new Tool(new Tool.Spec("check", "Check resource", Map.of("key", "Resource key")),
                 input -> input.role().readable().contains(input.call().arguments().get("key")),
@@ -72,7 +72,7 @@ class RuntimeIntegrationTest {
     void readOnlyRunRefreshesFactsAfterToolExecution() {
         var space = new ArtifactStore(Map.of());
         var before = space.snapshot();
-        var runtime = new LoopFixture(space, new ContextAssembler(4096, b -> b.text().length(), List.of()));
+        var runtime = new LoopFixture(space, characters(4096));
         var ran = new AtomicBoolean();
         Environment environment = () -> new Environment.Snapshot("scope",
                 Map.of("state", ran.get() ? "checked" : "pending"), List.of());

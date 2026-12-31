@@ -1,28 +1,20 @@
 package online.putl.harness.core;
 
-import online.putl.harness.ArtifactStore;
-import online.putl.harness.ContextAssembler;
-import online.putl.harness.LoopFixture;
-import online.putl.harness.Role;
+import online.putl.harness.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.ModelClient;
 import online.putl.harness.observability.RunEvent;
-import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
-import online.putl.harness.runtime.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
+import static online.putl.harness.LoopFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static online.putl.harness.observability.RunEvent.ToolOutcome.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,8 +27,7 @@ class RunEventTest {
 
     AgentLoop agent(Predicate<Tool.Invocation> authorize, Tool.Handler handler, ModelClient model) {
         var tool = new Tool(new Tool.Spec("privateTool", "Inspect", Map.of("key", "Target")), authorize, handler);
-        return new LoopFixture(space, new ContextAssembler(1024, b -> b.text().length(), List.of()))
-                .loop(profile, Environment.empty(), new ToolRegistry(List.of(tool)), model);
+        return new LoopFixture(space, characters(1024)).loop(profile, tool, model);
     }
 
     RunEvent.ToolFinished attempt(RunResult result) {
