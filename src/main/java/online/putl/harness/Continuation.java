@@ -7,7 +7,7 @@ import java.util.*;
 /** Store-only record for the single outstanding preflight batch. Never use it as an access grant. */
 public record Continuation(String reference, TaskRequest task, Optional<String> approvalMode, List<String> skills,
                            int stage, String role, String stageTask, ArtifactStore.Snapshot artifacts,
-                           PausedTurn turn) {
+                           ResourceHistory resources, PausedTurn turn) {
     public Continuation {
         skills = List.copyOf(skills);
     }

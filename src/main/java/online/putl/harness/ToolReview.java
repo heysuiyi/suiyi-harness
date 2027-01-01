@@ -216,6 +216,7 @@ final class ToolReview {
                 }
                 var command = new PendingBatch.Command(candidate.use.call(), candidate.admission.invocation().target(),
                         candidate.binding.resource(), input);
+                command.resource().ifPresent(ref -> turn.resources().deferred(command.call(), ref));
                 items.add(new PendingBatch.Item(indexed[i], Optional.of(command), Optional.empty()));
             }
             var draft = new PendingBatch(items);

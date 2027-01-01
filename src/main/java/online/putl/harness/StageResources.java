@@ -1,6 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.ContextAssembler.Block;
+import online.putl.harness.ResourceHistory.*;
 import online.putl.harness.client.*;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
@@ -21,20 +22,30 @@ final class StageResources {
     private List<Block> inputs;
     // Stable names keep repeated queries deterministic. Only the per-request maps below grant access.
     private final Map<ResourceRef, String> aliases = new HashMap<>();
-    private final Map<Continuation, Cursor> continuations = new HashMap<>();
+    private final Map<PageKey, Cursor> continuations = new HashMap<>();
     private final Consumer<ResourceEvent> events;
     private final Map<String, Exchange> exchanges = new HashMap<>();
     private final Map<String, Observation> annotated = new HashMap<>();
     private final Map<String, ResourceRef> visible = new HashMap<>();
-    private final Map<String, Continuation> cursors = new HashMap<>();
+    private final Map<String, PageKey> cursors = new HashMap<>();
     private final Map<String, Citation> sources = new HashMap<>();
 
-    private record Continuation(String tool, String query, String raw) {}
-    private record Cursor(String token, Continuation value) {}
-    private sealed interface Exchange { List<ResourceRef> refs(); }
-    private record Page(List<Resource> items, Cursor cursor, String text, List<ResourceRef> refs) implements Exchange {}
-    private record Read(ResourceRef ref, String source) implements Exchange {
-        public List<ResourceRef> refs() { return List.of(ref); }
+    ResourceHistory snapshot() { return new ResourceHistory(aliases, exchanges); }
+
+    void restore(ResourceHistory saved) {
+        // Live visible references, send permissions and citations are rebuilt by select().
+        aliases.putAll(saved.aliases());
+        exchanges.putAll(saved.exchanges());
+        for (var exchange : exchanges.values()) {
+            if (exchange instanceof Page page && page.cursor() != null) {
+                continuations.put(page.cursor().value(), page.cursor());
+            }
+        }
+    }
+
+    void deferred(Tool.Call call, ResourceRef ref) {
+        // A later receipt is subject to SEND, but cannot grant a new source citation.
+        exchanges.put(call.id(), new Read(ref, null));
     }
 
     StageResources(ResourceDirectory directory, Role role, List<ResourceRef> submitted, Consumer<ResourceEvent> events) {
@@ -101,7 +112,7 @@ final class StageResources {
     }
 
     Supplier<ResourcePage> discovery(String provider, Tool.Call call, int pageSize) {
-        var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(Continuation::raw);
+        var cursor = Optional.ofNullable(cursors.get(call.arguments().get("cursor"))).map(PageKey::raw);
         var query = new ResourceQuery(call.arguments().get("text"), pageSize, cursor);
         return () -> fetch(provider, query);
     }
@@ -128,10 +139,10 @@ final class StageResources {
             text.add(describe(alias(item.ref()), item.descriptor()) + " " + item.descriptor().description());
         }
         var next = page.nextCursor().map(raw -> continuations.computeIfAbsent(
-                new Continuation(call.name(), call.arguments().get("text"), raw), key -> new Cursor(token("p"), key))).orElse(null);
+                new PageKey(call.name(), call.arguments().get("text"), raw), key -> new Cursor(token("p"), key))).orElse(null);
         if (next != null) text.add("cursor=" + next.token());
         var body = text.toString();
-        exchanges.put(call.id(), new Page(page.items(), next, body, page.items().stream().map(Resource::ref).toList()));
+        exchanges.put(call.id(), new Page(page.items(), next, body));
         return new Observation(observation.turn(), observation.version(), call, observation.status(), body);
     }
 
@@ -194,6 +205,7 @@ final class StageResources {
     /** Rebuild the live grant set from exactly the blocks selected by this budget pass. */
     TurnRequest select(TurnRequest request) {
         if (pinned.isEmpty() && exchanges.isEmpty()) return request;
+        if (directory == null) throw new SecurityException("No resource scope");
         visible.clear();
         sources.clear();
         cursors.clear();

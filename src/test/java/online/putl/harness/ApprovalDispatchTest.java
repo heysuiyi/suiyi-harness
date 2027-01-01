@@ -78,6 +78,71 @@ class ApprovalDispatchTest {
         assertEquals(0, executed);
     }
 
+    @Test void reopenedStageRechecksDiscoveredResourcesAndPreservesAliasesWithoutReplayingTools() {
+        var store = ConversationStore.memory();
+        var searches = new AtomicInteger();
+        var alias = new AtomicReference<String>();
+        var source = new AtomicReference<String>();
+        var item = new Resource(pinned, new ResourceDescriptor("draft", "selected", ""));
+        Discoverable provider = new Discoverable() {
+            @Override public Optional<Resource> resolve(ResourceAccess access, ResourceRef ref) {
+                return denied.contains(access.purpose()) ? Optional.empty() : Optional.of(item);
+            }
+            @Override public ResourcePage discover(ResourceAccess access, ResourceQuery query) {
+                searches.incrementAndGet();
+                return new ResourcePage(List.of(item), Optional.of("private-cursor"));
+            }
+        };
+        var workspace = Workspace.builder().provider("main", binding -> provider)
+                .communication(ctx -> new Communication() {
+                    @Override public Optional<String> deferTools(PendingBatch batch) { return Optional.of("batch"); }
+                }).resource("tools", ctx -> {
+                    var tools = ctx.resourceTools();
+                    ctx.tool(tools.discoveryTool("find", "main"), SERIAL, ReviewSpec.of(RiskLevel.LOW));
+                    ctx.tool(tools.on("main", INSPECT, call -> true, call -> {
+                        executed++;
+                        return call.observed(pinned, "text");
+                    }), SERIAL, ReviewSpec.of(RiskLevel.LOW));
+                    var edit = new Tool.Spec("edit", "Edit", Map.of("ref", "target"));
+                    ctx.tool(tools.on("main", edit, call -> true, call -> fail()), SERIAL, ReviewSpec.of(RiskLevel.HIGH));
+                }).build();
+        var app = Harness.builder().standardApprovals().workspace(workspace).decisions(request -> {
+            models++;
+            return switch (request.turn()) {
+                case 1 -> useTool("search", "find", Map.of("text", "draft", "cursor", ""));
+                case 2 -> {
+                    alias.set(first(request));
+                    yield inspect("read", alias.get());
+                }
+                case 3 -> {
+                    source.set(request.resources().sources().get("read"));
+                    yield useTool("write", "edit", Map.of("ref", alias.get()));
+                }
+                default -> {
+                    assertEquals(alias.get(), first(request));
+                    assertEquals(Map.of("read", source.get()), request.resources().sources());
+                    assertTrue(request.resources().cursors().containsKey("search"));
+                    yield new Decision.Finish("ok").citing(source.get());
+                }
+            };
+        }).build();
+        try (var w = app.openWorkspace("w", "user"); var chat = w.conversation(store)) {
+            assertEquals(NEEDS_INPUT, chat.prompt("check").result().status());
+        }
+        try (var w = app.openWorkspace("w", "user"); var chat = w.conversation(store)) {
+            chat.recordToolResults("batch", List.of(ToolOutcome.denied(0, "declined")));
+            denied.add(SEND);
+            assertEquals(DENIED, chat.resume("batch").result().status());
+            assertEquals(3, models);
+            denied.clear();
+            var result = chat.resume("batch").result();
+            assertEquals(COMPLETED, result.status());
+            assertEquals(1, result.citations().size());
+            assertEquals(1, executed);
+            assertEquals(1, searches.get());
+        }
+    }
+
     @Test void onlyExecutedReadsProduceEvidenceAndOnlyWhileSendIsStillPermitted() {
         var result = run(resources(r -> {
             denied.add(SEND);

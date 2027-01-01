@@ -69,7 +69,9 @@ public final class HarnessRuntime {
                     }
                     var stage = stages.get(i);
                     var role = stage.role();
-                    var turns = workspace.stage(role, stage.task(), artifacts, i == 0 ? task.targets() : List.of(), approval);
+                    var resources = workspace.resources(role, i == 0 ? task.targets() : List.of());
+                    if (resume != null) resources.restore(resume.resources());
+                    var turns = workspace.stage(role, stage.task(), artifacts, resources, approval);
                     var exchange = journal.stage(singleRole, resume);
                     var loop = loops.apply(turns)
                             .authorizingRequests(workspace::canSend)
@@ -80,7 +82,7 @@ public final class HarnessRuntime {
                     if (result.status() == NEEDS_INPUT && exchange.pending() != null) {
                         journal.pause(new Continuation(result.pauseReference().orElseThrow(), task, mode,
                                 skills == null ? List.of() : skills.active(), i, role.id(), stage.task(),
-                                artifacts.snapshot(), exchange.pending()));
+                                artifacts.snapshot(), resources.snapshot(), exchange.pending()));
                     }
                     if (result.status() != COMPLETED || i + 1 == stages.size()) return result.withEarlierMetadata(metadata);
                     metadata.addAll(result.metadata(Object.class));

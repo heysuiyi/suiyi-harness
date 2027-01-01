@@ -175,9 +175,12 @@ public final class WorkspaceContext {
         return view;
     }
 
-    Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, List<ResourceRef> targets,
+    StageResources resources(Role role, List<ResourceRef> targets) {
+        return new StageResources(directory, role, targets, event -> publish(role, event));
+    }
+
+    Supplier<WorkspaceTurn> stage(Role role, String task, ArtifactStore artifacts, StageResources stage,
                                   Approval approval) {
-        var stage = new StageResources(directory, role, targets, event -> publish(role, event));
         var review = approval == null ? null : new ToolReview(approval, reviews, communication());
         return () -> {
             var presented = view(role, task);
