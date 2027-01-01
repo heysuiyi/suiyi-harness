@@ -175,6 +175,8 @@ public final class WorkspaceContext {
         return view;
     }
 
+    Optional<String> workspaceId() { return Optional.ofNullable(directory).map(ResourceDirectory::id); }
+
     StageResources resources(Role role, List<ResourceRef> targets) {
         return new StageResources(directory, role, targets, event -> publish(role, event));
     }

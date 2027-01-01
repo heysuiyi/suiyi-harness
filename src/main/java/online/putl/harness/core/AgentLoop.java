@@ -5,8 +5,9 @@ import online.putl.harness.client.*;
 import online.putl.harness.core.RunResult.Failure;
 import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
+import online.putl.harness.core.port.TurnCompletion;
 import online.putl.harness.model.ModelClient;
-import online.putl.harness.model.message.AssistantMessage;
+import online.putl.harness.agent.AgentInterceptor;
 import online.putl.harness.observability.InputTrace;
 import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.observability.RunEvent;
@@ -26,29 +27,34 @@ public final class AgentLoop {
         static final RequestChecks NONE = new RequestChecks(r -> true, (r, budget) -> true);
     }
 
-    private record Driver(ModelClient model, DecisionSource host) {}
     private record ToolPolicy(RepetitionGuard repetitions, boolean stopOnFailure) {}
 
     private final Supplier<? extends TurnRuntime> runtime;
-    private final Driver driver;
+    private final TurnDriver.Factory driver;
     private final BiPredicate<TurnRequest, Decision.Finish> acceptance;
     private final Consumer<? super RunEvent> observer;
     private final RequestChecks requests;
     private final ToolPolicy tools;
 
     public AgentLoop(Supplier<? extends TurnRuntime> runtime, DecisionSource host) {
-        this(runtime, new Driver(null, Objects.requireNonNull(host)));
+        this(runtime, (call, journal, history, budget) -> new HostTurnDriver(host, journal));
+        Objects.requireNonNull(host);
     }
 
     public AgentLoop(Supplier<? extends TurnRuntime> runtime, ModelClient model) {
-        this(runtime, new Driver(Objects.requireNonNull(model), null));
+        this(runtime, model, List.of());
     }
 
-    private AgentLoop(Supplier<? extends TurnRuntime> runtime, Driver driver) {
+    public AgentLoop(Supplier<? extends TurnRuntime> runtime, ModelClient model,
+                     List<AgentInterceptor> interceptors) {
+        this(runtime, ModelTurnDriver.factory(model, interceptors));
+    }
+
+    private AgentLoop(Supplier<? extends TurnRuntime> runtime, TurnDriver.Factory driver) {
         this(runtime, driver, (request, proposal) -> true, null, RequestChecks.NONE, new ToolPolicy(null, false));
     }
 
-    private AgentLoop(Supplier<? extends TurnRuntime> runtime, Driver driver,
+    private AgentLoop(Supplier<? extends TurnRuntime> runtime, TurnDriver.Factory driver,
                       BiPredicate<TurnRequest, Decision.Finish> acceptance,
                       Consumer<? super RunEvent> observer, RequestChecks requests,
                       ToolPolicy tools) {
@@ -118,7 +124,7 @@ public final class AgentLoop {
         return new RunCall(call -> {
             try (var run = new ToolRun(new ToolRun.Limits(1, maxTurns, 1, 1))) {
                 return runStage(task, maxTurns, cancelled, null, run, call,
-                        new StageJournal(List.of(), Set.of(), null, (messages, position) -> {}), Integer.MAX_VALUE);
+                        new StageJournal(List.of(), List.of(), Set.of(), null, TurnCompletion.NONE, null, (messages, position) -> {}), Integer.MAX_VALUE);
             }
         });
     }
@@ -149,7 +155,7 @@ public final class AgentLoop {
         private final ToolRun budgets;
         private final UUID id;
         private final long started;
-        private final ModelTurns model;
+        private final TurnDriver turns;
         private final StageJournal journal;
         private final int maxTurns;
 
@@ -161,12 +167,14 @@ public final class AgentLoop {
             this.budgets = Objects.requireNonNull(budgets);
             if (journal.resumed != null) {
                 var paused = journal.resumed;
-                if (paused.model() != (driver.model != null)) throw new IllegalStateException("Decision source changed");
                 budgets.restore(paused);
                 history.addAll(paused.history());
                 history.forEach(item -> seen.add(item.call().id()));
             }
-            model = driver.model == null ? null : new ModelTurns(driver.model, call, journal, history, contextBudget);
+            turns = driver.create(call, journal, history, contextBudget);
+            if (journal.resumed != null && journal.resumed.model() != turns.usesModel()) {
+                throw new IllegalStateException("Decision source changed");
+            }
             id = UUID.randomUUID();
             output = new RunOutput(id, () -> call.cancelled() || cancelled.getAsBoolean(), delta -> {
                 call.progress(delta);
@@ -210,66 +218,54 @@ public final class AgentLoop {
                 var turn = runtime.get();
                 var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(history), output, budgets.hint());
                 var budget = budgets.snapshot(maxTurns - i);
-                if (model != null) request = model.prepare(request, budget);
+                request = turns.prepare(request, budget);
                 long version = request.context().version();
-                turn.checkVersion(version);
-                output.check();
-                boolean authorized = requests.authorized().test(request);
-                output.check();
-                if (!authorized) return stop(DENIED, "Model request denied");
-                boolean fits = requests.fits().test(request, budget);
-                turn.checkVersion(version);
-                output.check();
-                if (!fits) return stop(CONTEXT_LIMIT, "Model request exceeds the available window");
+                while (true) {
+                    turn.checkVersion(version);
+                    output.check();
+                    boolean authorized = requests.authorized().test(request);
+                    output.check();
+                    if (!authorized) return stop(DENIED, "Model request denied");
+                    boolean fits = requests.fits().test(request, budget);
+                    turn.checkVersion(version);
+                    output.check();
+                    if (fits) break;
+                    var reduced = turns.withoutDeclaration(request);
+                    if (reduced.isEmpty()) return stop(CONTEXT_LIMIT, "Model request exceeds the available window");
+                    request = reduced.get();
+                }
 
                 trace.add(InputTrace.from(request));
-                if (model != null && i == 0) model.start(task);
-                var result = model == null ? askHost(turn, request, budget) : askModel(turn, request);
+                turns.beforeGeneration(task, i == 0);
+                call.turnStarted(request.turn());
+                var result = advance(turn, request, budget);
+                call.turnFinished(request.turn(), result);
                 if (result != null) return result;
             }
             return stop(TURN_LIMIT, "Turn limit reached");
         }
 
-        private RunResult askModel(TurnRuntime turn, TurnRequest request) {
-            AssistantMessage reply;
+        private RunResult advance(TurnRuntime turn, TurnRequest request, TurnBudget budget) {
+            Supplier<TurnDriver.Response> recorded;
             try (var channel = output.openModel(request.turn())) {
-                reply = model.generate(request, channel);
+                recorded = turns.generate(request, budget, channel);
             } catch (RuntimeException error) {
                 return modelFailure(error);
             }
-            model.received(request.turn(), reply);
+            var response = recorded.get();
             output.check();
             turn.checkVersion(request.context().version());
-            return switch (reply.stopReason()) {
-                case STOP -> complete(turn, request, new Decision.Finish(reply.text()));
-                case LENGTH -> stop(TRUNCATED, "Model response truncated");
-                case ABORTED -> stop(CANCELLED, "Model generation aborted");
-                case ERROR -> modelFailure(null);
-                case TOOL_USE -> {
-                    List<Decision.Use> calls;
-                    try {
-                        calls = model.tools(reply);
-                    } catch (IllegalArgumentException invalid) {
-                        yield stop(REJECTED, "Invalid tool request");
-                    }
-                    yield dispatch(turn, request, calls);
-                }
-            };
-        }
-
-        private RunResult askHost(TurnRuntime turn, TurnRequest request, TurnBudget budget) {
-            Decision decision;
-            try (var channel = output.openModel(request.turn())) {
-                decision = Objects.requireNonNull(driver.host.decide(request, budget, channel));
-            } catch (RuntimeException error) {
-                return modelFailure(error);
+            if (response instanceof TurnDriver.Stopped stop) {
+                if (stop.status() == MODEL_FAILED) return modelFailure(null);
+                return stop(stop.status(), stop.message());
             }
+            var decision = ((TurnDriver.Proposed) response).decision();
             recordMetadata(decision);
-            output.check();
-            turn.checkVersion(request.context().version());
-            journal.persist.accept(List.of(), null);
             if (decision instanceof Decision.Ask ask) return stop(NEEDS_INPUT, ask.question());
-            if (decision instanceof Decision.Finish finish) return complete(turn, request, finish);
+            if (decision instanceof Decision.Finish finish) {
+                if (turns.continueAfter(finish)) return null;
+                return complete(turn, request, finish);
+            }
             var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
             return dispatch(turn, request, calls);
         }
@@ -312,7 +308,7 @@ public final class AgentLoop {
             if (tools.stopOnFailure() && failure != null) return stop(RUNTIME_FAILED, "Tool failed");
             if (batch.reference != null) {
                 journal.pending = new PausedTurn(request.turn(), maxTurns,
-                        budgets.remaining(), budgets.replans(), request.context().version(), model != null,
+                        budgets.remaining(), budgets.replans(), request.context().version(), turns.usesModel(),
                         history, calls.stream().map(Decision.Use::call).toList());
             }
             if (reference != null) return stop(NEEDS_INPUT, "Waiting for host input");
@@ -372,10 +368,9 @@ public final class AgentLoop {
                 if (journal.resumed != null && !uncertain && reference == null && completion == null
                         && batch.size() == slots.size()) {
                     next = new PausedTurn(turn, maxTurns, budgets.remaining(), budgets.replans(),
-                            batch.get(0).version(), model != null, history, List.of());
+                            batch.get(0).version(), turns.usesModel(), history, List.of());
                 }
-                if (model != null) model.observed(batch, next);
-                else if (next != null) journal.persist.accept(List.of(), next);
+                turns.observed(batch, next);
             }
             try {
                 for (int i = first; i < history.size(); i++) current.observed(history.get(i));

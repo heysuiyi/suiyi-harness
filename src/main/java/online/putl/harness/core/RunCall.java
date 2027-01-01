@@ -2,17 +2,22 @@ package online.putl.harness.core;
 
 import online.putl.harness.call.AbstractCall;
 import online.putl.harness.model.ModelCall;
+import online.putl.harness.model.ModelRef;
+import online.putl.harness.model.GenerationOptions;
 import online.putl.harness.model.message.AssistantMessage;
 import online.putl.harness.model.message.Message;
 
 import java.util.*;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /** A single lazy submission. Its private events are separate from payload-free RunEvent diagnostics. */
 public final class RunCall extends AbstractCall<RunCall.Event, RunResult> {
-    public sealed interface Event permits Progress, MessageAdded, Completed, Failed {}
+    public sealed interface Event permits Progress, MessageAdded, TurnStarted, TurnFinished, Completed, Failed {}
+    public record TurnStarted(int turn) implements Event {}
+    public record TurnFinished(int turn, Optional<RunResult.Status> status) implements Event {}
     public record Progress(StreamDelta delta) implements Event {}
     public record MessageAdded(Message message) implements Event {}
     public record Completed(RunResult result) implements Event {
@@ -20,14 +25,53 @@ public final class RunCall extends AbstractCall<RunCall.Event, RunResult> {
     }
     public record Failed(boolean cancelled) implements Event {}
 
-    private Function<RunCall, RunResult> body;
+    private volatile Function<RunCall, RunResult> body;
     private final List<Message> messages = new ArrayList<>();
+    private final Queue<String> steering = new ConcurrentLinkedQueue<>();
+    private final Queue<String> followUps = new ConcurrentLinkedQueue<>();
     private List<String> skills = List.of();
     private String approvalMode;
+    private ModelRef model;
+    private GenerationOptions options;
 
     public RunCall(Function<RunCall, RunResult> body) {
         this.body = Objects.requireNonNull(body);
     }
+
+    /** Deliver after the current tool batch, before the next model request. */
+    public RunCall steer(String message) { return enqueue(steering, message); }
+
+    /** Deliver after a normal assistant answer. Never bypasses turn or authorization limits. */
+    public RunCall followUp(String message) { return enqueue(followUps, message); }
+
+    private RunCall enqueue(Queue<String> queue, String message) {
+        if (message.isBlank()) throw new IllegalArgumentException("Empty queued message");
+        if (isCancelled() || body == null) throw new IllegalStateException("Call closed");
+        queue.add(message);
+        return this;
+    }
+
+    String steerNext() { return steering.poll(); }
+    String followUpNext() { return followUps.poll(); }
+
+    void turnStarted(int turn) { emit(new TurnStarted(turn)); }
+    void turnFinished(int turn, RunResult result) {
+        if (!isCancelled()) emit(new TurnFinished(turn, Optional.ofNullable(result).map(RunResult::status)));
+    }
+
+    /** Override the route only for this submission. */
+    public RunCall model(ModelRef value) {
+        configure(() -> model = Objects.requireNonNull(value));
+        return this;
+    }
+
+    public RunCall options(GenerationOptions value) {
+        configure(() -> options = Objects.requireNonNull(value));
+        return this;
+    }
+
+    Optional<ModelRef> model() { return Optional.ofNullable(model); }
+    Optional<GenerationOptions> options() { return Optional.ofNullable(options); }
 
     public RunCall skills(String... names) {
         configure(() -> skills = List.of(names));

@@ -63,7 +63,7 @@ final class ModelHistory {
         return units;
     }
 
-    private static long units(Message message) {
+    static long units(Message message) {
         if (message instanceof AssistantMessage reply) {
             long units = answerUnits(reply);
             for (var call : reply.toolCalls()) {

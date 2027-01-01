@@ -16,7 +16,7 @@ import static online.putl.harness.ToolFixture.*;
 import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-class HarnessRuntimeTest {
+class AgentPlanTest {
     private static final Role AUTHOR = new Role("author", "Draft", Set.of("read"), Set.of("draft"), Set.of("draft"));
     private static final Role EDITOR = new Role("editor", "Review", Set.of(), Set.of("draft"), Set.of());
 
@@ -54,7 +54,7 @@ class HarnessRuntimeTest {
         };
         var builder = Harness.builder().workspace(workspace).decisions(client);
         var individual = builder.build();
-        var team = builder.runtime(HarnessRuntime.sequence(AUTHOR, EDITOR)).build();
+        var team = builder.plan(AgentPlan.sequence(AUTHOR, EDITOR)).build();
         assertEquals("solo", individual.run("polish").result().message());
         var result = team.run("review").result();
         assertEquals("approved", result.message());
@@ -68,11 +68,11 @@ class HarnessRuntimeTest {
             assertEquals("author", r.context().roleId());
             return new Decision.Finish("missing draft");
         });
-        var team = builder.runtime((task, tools) -> List.of(
-                new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")),
-                new HarnessRuntime.Stage(EDITOR, "review"))).build();
+        var team = builder.plan((task, tools) -> List.of(
+                new AgentPlan.Stage(AUTHOR, task, CompletionChecks.publishes("draft")),
+                new AgentPlan.Stage(EDITOR, "review"))).build();
         assertEquals(REJECTED, team.run("draft").result().status());
-        var limited = builder.runtime(HarnessRuntime.sequence(AUTHOR, EDITOR)).maxTurns(1).build();
+        var limited = builder.plan(AgentPlan.sequence(AUTHOR, EDITOR)).maxTurns(1).build();
         var stopped = limited.run("draft").result();
         assertEquals(TURN_LIMIT, stopped.status());
         assertFalse(stopped.message().contains("missing draft"));
@@ -83,7 +83,7 @@ class HarnessRuntimeTest {
 
     @Test void aNewTaskNeverInheritsThePreviousDraft() {
         var published = new AtomicBoolean();
-        var team = Harness.builder().runtime(HarnessRuntime.sequence(AUTHOR, EDITOR))
+        var team = Harness.builder().plan(AgentPlan.sequence(AUTHOR, EDITOR))
                 .workspace(c -> c.data(ContextAssembler.artifact("draft", 1, false)))
                 .decisions(r -> {
                     if (r.context().roleId().equals("author")) {
@@ -105,7 +105,7 @@ class HarnessRuntimeTest {
         var read = Tool.of(spec("read", "read"), i -> true,
                 (Tool.Reader) i -> new Observation.Output("text", List.of(new TextEvidence("doc", "1", "text", 0, 4, 0))));
         var edit = Tool.of(spec("edit", "edit"), i -> true, i -> fail("Unverified edit"));
-        var team = Harness.builder().tool(read).tool(edit).runtime(HarnessRuntime.sequence(reader, editor))
+        var team = Harness.builder().tool(read).tool(edit).plan(AgentPlan.sequence(reader, editor))
                 .workspace(c -> c.guard(i -> i.call().name().equals("read")
                         || c.reads(i.role()).covers("doc", "1", "text", 0, 4)))
                 .decisions(r -> {
@@ -125,7 +125,7 @@ class HarnessRuntimeTest {
             emit.accept("private");
             return new Decision.Finish("done");
         };
-        var team = Harness.builder().decisions(model).maxTurns(2).runtime(HarnessRuntime.sequence(AUTHOR, EDITOR))
+        var team = Harness.builder().decisions(model).maxTurns(2).plan(AgentPlan.sequence(AUTHOR, EDITOR))
                 .workspace(c -> c.communication(new Communication() {
                     @Override public void progress(Role actor, StreamDelta delta) {
                         actors.add(actor);
@@ -146,26 +146,26 @@ class HarnessRuntimeTest {
             emit.accept("preview");
             return new Decision.Finish("draft");
         };
-        var builder = Harness.builder().decisions(model).runtime(HarnessRuntime.sequence(AUTHOR, EDITOR));
+        var builder = Harness.builder().decisions(model).plan(AgentPlan.sequence(AUTHOR, EDITOR));
         var broken = builder.workspace(c -> c.communication(new Communication() {
             @Override public void progress(Role actor, StreamDelta delta) { throw new IllegalStateException(); }
         })).build();
         assertEquals(RUNTIME_FAILED, broken.run("review").result().status());
         var cancelled = builder.workspace(c -> c.communication(new Communication() {
             @Override public boolean cancelled() { return stop.get(); }
-        })).runtime((task, tools) -> List.of(new HarnessRuntime.Stage(AUTHOR, task, (r, f) -> {
+        })).plan((task, tools) -> List.of(new AgentPlan.Stage(AUTHOR, task, (r, f) -> {
             stop.set(true);
             return true;
-        }), new HarnessRuntime.Stage(EDITOR, task))).build();
+        }), new AgentPlan.Stage(EDITOR, task))).build();
         assertEquals(CANCELLED, cancelled.run("review").result().status());
         assertEquals(2, calls.get());
     }
 
     @Test void theSameStageInstanceCanRunTwiceWithoutSharingPrivateHistory() {
         var calls = new AtomicInteger();
-        var stage = new HarnessRuntime.Stage(AUTHOR, "draft");
+        var stage = new AgentPlan.Stage(AUTHOR, "draft");
         var team = Harness.builder().decisions(r -> new Decision.Finish("done " + calls.incrementAndGet()))
-                .runtime((task, tools) -> List.of(stage, stage)).build();
+                .plan((task, tools) -> List.of(stage, stage)).build();
         assertEquals("done 2", team.run("run").result().message());
     }
 

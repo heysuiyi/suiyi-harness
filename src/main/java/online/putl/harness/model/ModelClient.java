@@ -36,6 +36,14 @@ public final class ModelClient {
 
     public Optional<ModelRef> defaultModel() { return defaultModel; }
 
+    public ModelCapabilities capabilities() {
+        return defaultModel.map(adapter::capabilities).orElseGet(adapter::capabilities);
+    }
+
+    public ModelCapabilities capabilities(ModelRef model) {
+        return adapter.capabilities(Objects.requireNonNull(model));
+    }
+
     public ModelCall generate(ModelRequest request) {
         Objects.requireNonNull(request);
         if (request.model().isEmpty() && defaultModel.isPresent()) {

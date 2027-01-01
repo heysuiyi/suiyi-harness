@@ -2,7 +2,7 @@ package online.putl.example;
 
 import online.putl.harness.ContextAssembler;
 import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
+import online.putl.harness.AgentPlan;
 import online.putl.harness.Role;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
@@ -61,7 +61,7 @@ public final class Inspection {
         var options = HarnessOptions.builder().runtime(r -> r.maxTurns(2))
                 .context(c -> c.maxContextUnits(4096)).build();
         var harness = Harness.builder().decisions(policy).workspace(workspace).options(options)
-                .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(role, task, Inspection::verified)))
+                .plan((task, tools) -> List.of(new AgentPlan.Stage(role, task, Inspection::verified)))
                 .build();
         try (var session = harness.conversation(SAMPLE)) {
             var result = session.prompt("Sum the step durations and verify the total").result();

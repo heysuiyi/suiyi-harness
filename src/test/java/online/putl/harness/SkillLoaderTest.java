@@ -22,7 +22,7 @@ class SkillLoaderTest {
     private static final Skill STYLE = new Skill("style", "Style guide", "Keep the author's voice", Set.of());
     private static final Tool<Void> SEARCH = Tool.of(spec("search", "Search"), i -> true, i -> "ok");
 
-    private static Harness.Builder review(Skill skill) {
+    private static HarnessBuilder review(Skill skill) {
         return Harness.builder().agent(REVIEW).workspace(Workspace.builder()
                 .install(Workspace.skillLoader()).skill(skill).build());
     }

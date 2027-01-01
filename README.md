@@ -1,22 +1,34 @@
 # suiyi-harness
 
-**让 Agent 调用你已有的 Java 业务服务。** 业务代码决定何时调用哪个助手，配置层为各个入口选择模型、技能和工具。suiyi-harness 负责组装每轮请求、调度工具和核验结果。核心运行时只依赖 `java.base`，支持 Java 17 及以上版本。
+Java 17+ 的 Agent 运行时。用 `run()` 完成一次任务，打开 `Conversation` 后可多次调用 `prompt()`。模型、工具、工作区、审批和存储可以独立装配。核心通过构造参数和接口接收依赖，使用 Jackson 编解码数据，在普通 Java 和 Spring 应用中都能运行。
 
-[快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
-
-**当前开发版 0.5.0-SNAPSHOT** 统一了模型调用、单次任务与持续会话。升级时请查看[入口迁移与历史规则](docs/loop.md)。使用已发布的 0.4.2 请参阅[原版文档](docs/release-0.4.2.md)。
-
-## 能解决什么问题
-
-> 比较我勾选的三篇稿件，标出原文出处。改稿前先让我确认。
-
-页面把用户选中的文章、版本和位置交给工作区。模型可以一次申请读取三篇，框架逐项检查权限，在并发上限内执行，再按请求顺序返回结果。用户点击回答中的来源时，应用按引用定位到对应版本和选区。
-
-需要改稿时，用户可以一次确认多篇修改。只要本批有一项待确认，所有修改都会等到宿主接手。确认后，业务服务重新核对权限和稿件版本，避免覆盖其他人的修改。[并发编辑示例](examples/workspace/README.md#两个会话同时提交)演示了两个会话同时修改一篇文章时的处理过程。
+[编程助手](examples/coding-assistant/README.md) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [架构与职责](docs/README.md#pijava-和-spring-的分工) · [开发文档](docs/README.md)
 
 ## 快速开始
 
-安装 JDK 17+ 和 Maven。以下命令在仓库根目录用 Windows PowerShell 执行。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。示例均在本地模拟模型决策，无需 API 密钥。
+安装 JDK 17+ 和 Maven，在仓库根目录运行以下命令。
+
+```sh
+mvn install
+mvn -f examples/coding-assistant/pom.xml verify
+java -jar examples/coding-assistant/target/coding-assistant.jar --demo --root examples/coding-assistant -p "find *Test.java"
+java -jar examples/coding-assistant/target/coding-assistant.jar --demo --root examples/coding-assistant
+```
+
+第一条 Java 命令列出真实项目中的测试文件。第二条进入交互终端，依次输入 `grep Confirmation`、`skill review`、`/history`、`/exit`，即可观察工具调用、技能加载和会话历史。离线模式使用确定性模型，支持的指令见[编程助手说明](examples/coding-assistant/README.md)。设置 `OPENAI_API_KEY` 并去掉 `--demo` 后可用自然语言交互。
+
+**只在可信项目中运行。** 写入、编辑和执行命令需要在交互终端逐次确认。命令拥有当前用户的系统权限。单次输出模式 `-p` 和重定向输入仅开放只读工具。会话明文存放在用户目录的 `.suiyi-harness/coding/` 下。
+
+### 用 Spring 装配
+
+```java
+@Bean
+Harness harness(ModelClient model, Workspace workspace) {
+    return Harness.builder().model(model).workspace(workspace).build();
+}
+```
+
+[示例配置](examples/coding-assistant/src/main/java/online/putl/example/coding/CodingAssistant.java) 用 Spring Context 的 `@Bean` 注入模型、项目、工具和确认策略。业务类直接接收 `Harness`。普通 Java 使用同一个构建器，省略 `workspace(...)` 即可运行普通对话。
 
 ### 运行一次任务或继续对话
 
@@ -24,10 +36,11 @@
 var harness = Harness.builder().model(client).workspace(workspace).build();
 var result = harness.run("检查标题").result();
 
-try (var chat = harness.conversation()) {
+try (var chat = harness.conversation(ConversationStore.jsonl(Path.of("draft.jsonl")))) {
     var first = chat.prompt("读一下我选中的稿件").result();
     var next = chat.prompt("精简上一句").onText(System.out::print).result();
     var history = chat.messages();
+    var entries = chat.entries();
 }
 ```
 
@@ -59,7 +72,7 @@ java -cp target/classes examples/model/ResumeWriting.java
 java -cp target/classes examples/model/ResumeWriting.java --save-only
 ```
 
-两条路径都会重复提交同一份确认结果，两次确认只写入一次。第一条路径多生成一条助手回复。会话采用线性历史，待确认批次解决后才能发起新任务。默认存储只在进程内有效，跨重启恢复需接入持久化存储。详见[审批后的恢复](docs/loop.md#审批后的恢复)。
+两条路径都会重复提交同一份确认结果，两次确认只写入一次。第一条路径多生成一条助手回复。待确认批次解决后才能发起新任务。默认存储在内存中，使用 `ConversationStore.jsonl(path)` 可跨重启恢复。通过 `branch` 从已完成的回答继续，`compact` 只改变后续请求的上下文。详见[历史和存储](docs/history.md)与[审批后的恢复](docs/loop.md#审批后的恢复)。
 
 ### 运行写作与审稿示例
 
@@ -197,7 +210,7 @@ try (var chat = writer.conversation()) {
 
 选择「帮我批准」后，[ChatService](examples/agents/src/main/java/online/putl/example/agents/ChatService.java) 只把有待办引用的提案交给 [ProposalService](examples/agents/src/main/java/online/putl/example/agents/ProposalService.java)。只有操作符合业务规则且委托仍有效时才调用审批助手。普通问答和澄清不会触发审批。
 
-使用 `.agent(...)` 时，角色的工具范围来自当前 Harness 和会话显式注册的工具。将写入能力放在单独模块中，只安装到需要的入口。已有固定多阶段任务可以继续使用 `.runtime(plan)`，同一个构建器不能同时设置这两个入口。
+使用 `.agent(...)` 时，角色的工具范围来自当前 Harness 和会话显式注册的工具。将写入能力放在单独模块中，只安装到需要的入口。固定多阶段任务使用 `.plan(agentPlan)`，同一个构建器不能同时设置这两个入口。
 
 ## 复用配置和模块
 
@@ -270,7 +283,7 @@ NEEDS_INPUT 请选择一篇已发布的文章
 
 [WorkspaceModule](src/main/java/online/putl/harness/module/WorkspaceModule.java) 在 `install` 时展开声明。打开会话时，框架先绑定能力、检查依赖，再按声明顺序执行初始化器。当前用户、选区和审批渠道适合在此时绑定。
 
-给共创助手增加提案工具时，可以复用 `selection` 和 `reader`，再安装应用提供的 `proposals` 模块。请在同一个 `Workspace.Builder` 上调用 `install(...)` 组合模块。多次调用 `Harness.Builder.workspace(...)` 只保留最后一个工作区。
+给共创助手增加提案工具时，可以复用 `selection` 和 `reader`，再安装应用提供的 `proposals` 模块。请在同一个 `Workspace.Builder` 上调用 `install(...)` 组合模块。多次调用 `HarnessBuilder.workspace(...)` 只保留最后一个工作区。
 
 ### 配置上限与本轮余额
 
@@ -290,7 +303,7 @@ NEEDS_INPUT 请选择一篇已发布的文章
 
 ### 1. 接入模型
 
-把网关接入 [ModelClient](src/main/java/online/putl/harness/model/ModelClient.java)。应用负责凭据、网络超时和协议编码。模型返回 `AssistantMessage`，工具调用和结果由循环配对。
+使用内置的 [OpenAI Chat Completions 或 Anthropic Messages 适配器](docs/model.md)，或将自有网关接入 [ModelClient](src/main/java/online/putl/harness/model/ModelClient.java)。模型返回 `AssistantMessage`，工具调用和结果由循环配对。
 
 ```java
 var client = ModelClient.of(gateway::generate);
@@ -398,16 +411,16 @@ var options = HarnessOptions.builder()
 - `maxContextUnits` 以 UTF-16 码元计算选入的文本长度。渠道的完整请求窗口由[模型适配器单独估算](docs/loop.md#每轮模型能看到什么)。
 - `LIFECYCLE` 只向诊断监听器发送每个阶段的开始和结束事件。默认 `TOOLS` 还发送逐项工具结果。切换级别不影响运行轨迹或额度。
 
-**兼容原有提案工具。** 旧工具仍可先保存提案，再用 `Tool.Result.pause(key)` 返回引用。迁移到执行前审批时，同一动作只保留一条确认路径。确认时由业务服务[原子校验权限、版本和必要依赖](docs/design-0.3.1.md#6-工作区乐观并发)，并保存幂等回执。
+**写入前确认。** 在工具执行层配置审核策略，同一动作只保留一条确认路径。确认时由业务服务[原子校验权限、版本和必要依赖](docs/design-0.3.1.md#6-工作区乐观并发)，并保存幂等回执。
 
 已确认发生冲突且变更未生效时，工具可返回 `Tool.Result.conflict(safeMessage)` 让模型在预算内重新判断。取消或提交结果未知时先查回执，避免重复写入。详见[返回状态与重试](docs/loop.md#返回状态与重试)。
 
 ## 构建和运行
 
-在仓库根目录执行 `mvn verify` 构建核心并运行测试。以下单文件示例可以直接使用编译后的类。
+在仓库根目录执行 `mvn verify` 构建核心并运行测试。以下单文件示例可以直接使用编译后的类。本文命令采用 PowerShell，在 macOS 和 Linux 上将 `-cp` 中的路径分隔符 `;` 换成 `:`。
 
 ```powershell
-java -cp target/classes examples/Coding.java
+java -cp target/classes examples/SnapshotProject.java
 java -cp target/classes examples/Approval.java
 java -cp target/classes examples/Proposal.java
 java -cp target/classes examples/Writing.java
@@ -419,7 +432,7 @@ java -cp target/classes examples/Writing.java
 | 复用配置、组合模块、检查工具授权 | [标题示例](#复用配置和模块) · [读稿、检索与提案测试](src/test/java/online/putl/harness/WritingModulesTest.java) |
 | 读取多个章节并逐项回到原文 | [交互式文档工作区](examples/workspace/README.md) |
 | 两个会话同时修改一篇文章，响应丢失后查询回执 | [并发写入](examples/workspace/README.md#两个会话同时提交) |
-| 按项目目录加载局部规则与技能 | [Coding](examples/Coding.java) |
+| 按项目目录加载局部规则与技能 | [SnapshotProject](examples/SnapshotProject.java) |
 | 审批期间切换目标，或跨请求确认提案 | [Approval](examples/Approval.java) · [Proposal](examples/Proposal.java) |
 | 让作者和编辑分阶段交接成果 | [Writing](examples/Writing.java) |
 | 在独立 Maven 项目中接入资源与工具 | [Inspection](examples/inspection/src/main/java/online/putl/example/Inspection.java) · [SharedWorkspace](examples/inspection/src/main/java/online/putl/example/SharedWorkspace.java) |
@@ -443,6 +456,7 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 
 ## 进一步阅读
 
+- [运行入口与扩展点](docs/loop.md#选择运行入口) · [模型协议](docs/model.md) · [会话存储与历史投影](docs/history.md) · [资源范围与追问](docs/workspace.md#追问与资源范围)
 - [0.4.2 按任务选择审批模式与批量确认工具调用](docs/design-0.4.2.md) · [实现与验证](docs/progress-0.4.2.md)
 - [0.4.1 Agent 与模块复用设计](docs/design-0.4.1.md) · [按入口装配工作区](docs/design-0.4.1.md#32-用同一模块装配不同工作区) · [实现与验收](docs/progress-0.4.1.md)
 - [工作区与会话](docs/workspace.md) · [模型接入与运行结果](docs/loop.md)

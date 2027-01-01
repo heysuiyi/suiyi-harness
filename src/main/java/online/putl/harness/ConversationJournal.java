@@ -1,8 +1,11 @@
 package online.putl.harness;
 
 import online.putl.harness.ConversationStore.*;
+import online.putl.harness.ConversationEntry.Boundary;
 import online.putl.harness.approval.ToolOutcome;
 import online.putl.harness.core.StageJournal;
+import online.putl.harness.core.RunResult;
+import online.putl.harness.core.port.TurnCompletion;
 import online.putl.harness.model.message.*;
 
 import java.util.*;
@@ -13,11 +16,16 @@ final class ConversationJournal {
     private final Snapshot start;
     private long version;
     private Continuation current;
+    private WorkspaceHistory scoped;
+    private int messageCount;
+    private int stageStart;
+    private boolean independentStart;
 
     ConversationJournal(Writer writer, Snapshot start) {
         this.writer = writer;
         this.start = start;
         version = start.version();
+        messageCount = start.messages().size();
         current = start.continuation().orElse(null);
     }
 
@@ -31,7 +39,7 @@ final class ConversationJournal {
         var pending = require(reference);
         var resolved = pending.turn().resolve(sorted);
         var messages = pending.turn().messages(start.messages(), resolved.lastBatch());
-        int end = messages.isEmpty() ? -1 : start.messages().size() + messages.size();
+        int end = messages.isEmpty() ? -1 : messageCount + messages.size();
         commit(messages, pending.at(resolved, pending.resources(), pending.skills()), new Receipt(reference, sorted, end));
     }
 
@@ -50,19 +58,45 @@ final class ConversationJournal {
         return reference == null ? null : current;
     }
 
-    StageJournal stage(boolean singleRole, Continuation resume, StageResources resources, SessionSkills skills) {
-        var history = singleRole ? start.messages() : List.<Message>of();
-        var settled = new HashSet<Integer>();
-        if (singleRole) start.receipts().values().forEach(receipt -> settled.add(receipt.messageEnd()));
-        if (!singleRole && resume != null && resume.turn().model()) {
-            int index = start.messages().size() - 1;
-            while (index > 0 && !(start.messages().get(index) instanceof UserMessage)) index--;
-            history = start.messages().subList(index, start.messages().size());
+    StageJournal stage(boolean singleRole, boolean model, boolean independent,
+                       Continuation resume, StageResources resources, SessionSkills skills) {
+        var projection = start.projection();
+        var raw = start.messages();
+        stageStart = resume == null ? messageCount : resume.messageStart();
+        independentStart = independent && model && resume == null && messageCount == raw.size();
+        int first = raw.size();
+        if (resume != null && resume.turn().model()) {
+            // A follow-up can precede the first tool call. Tool counts cannot identify the stage boundary.
+            first = stageStart;
+            if (first < projection.offset() || first >= raw.size() || !(raw.get(first) instanceof UserMessage)) {
+                throw new IllegalStateException("Missing paused prompt");
+            }
         }
-        return new StageJournal(history, settled, resume == null ? null : resume.turn(), (messages, position) -> {
+        var previous = new ArrayList<Message>();
+        var settled = Set.<Integer>of();
+        String summary = null;
+        if (model && singleRole && resources.scoped()) {
+            scoped = new WorkspaceHistory(resources, start, first, independent);
+            previous.addAll(scoped.previous());
+            summary = scoped.summary();
+        } else if (singleRole && !independent) {
+            previous.addAll(raw.subList(projection.offset(), first));
+            settled = projection.settledEnds();
+            summary = projection.summary().orElse(null);
+        }
+        return new StageJournal(List.copyOf(previous), raw.subList(first, raw.size()),
+                settled, summary, scoped == null ? TurnCompletion.NONE : scoped,
+                resume == null ? null : resume.turn(), (messages, position) -> {
             if (position == null) advance(messages);
             else commit(messages, resume.at(position, resources.snapshot(), skills == null ? List.of() : skills.active()), null);
         });
+    }
+
+    void accept(RunResult result) {
+        if (scoped == null) return;
+        var entry = scoped.accepted(messageCount, result.observations());
+        writer.commit(version, new Change(List.of(), Optional.empty(), Optional.empty(), List.of(entry)));
+        version++;
     }
 
     private void advance(List<Message> messages) {
@@ -77,12 +111,20 @@ final class ConversationJournal {
         if (start.receipts().containsKey(next.reference())) {
             throw new IllegalStateException("Approval reference already used");
         }
-        commit(List.of(), next, null);
+        commit(List.of(), next.startingAt(stageStart), null);
     }
 
     private void commit(List<Message> messages, Continuation next, Receipt receipt) {
-        writer.commit(version, new Change(messages, Optional.ofNullable(next), Optional.ofNullable(receipt)));
+        var boundary = Boundary.NORMAL;
+        if (!messages.isEmpty() && messages.get(0) instanceof UserMessage) {
+            if (independentStart) boundary = Boundary.INDEPENDENT;
+            else if (messageCount > stageStart) boundary = Boundary.SUPPLEMENT;
+        }
+        writer.commit(version, new Change(messages, Optional.ofNullable(next), Optional.ofNullable(receipt),
+                List.of(), Optional.empty(), boundary));
+        independentStart = false;
         version++;
+        messageCount += messages.size();
         current = next;
     }
 }

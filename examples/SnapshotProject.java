@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Two modules of an immutable sample project. No disk, credentials or network required. */
-public class Coding {
+public class SnapshotProject {
     private static final String ORDER = "order/OrderService.java";
     private static final String TAX = "tax/TaxService.java";
 
@@ -28,7 +28,7 @@ public class Coding {
                 .resource(SnapshotResources.instructions("AGENTS.md", 4096, (role, path) -> trusted.contains(path)))
                 .resource(SnapshotResources.skillSummaries(".skills", 256, (role, path) -> true))
                 .build();
-        var coding = Harness.builder().decisions(Coding::decide).workspace(workspace).build();
+        var coding = Harness.builder().decisions(SnapshotProject::decide).workspace(workspace).build();
         var project = new TextSnapshot(Map.of(
                 "AGENTS.md", "Report errors without editing.",
                 "order/AGENTS.md", "Keep two decimal places using HALF_UP.",

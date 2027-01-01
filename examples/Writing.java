@@ -1,6 +1,6 @@
 import online.putl.harness.ContextAssembler;
 import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
+import online.putl.harness.AgentPlan;
 import online.putl.harness.Role;
 import online.putl.harness.Workspace;
 import online.putl.harness.WorkspaceContext;
@@ -35,9 +35,9 @@ public class Writing {
 
         var author = new Role("author", "Publish a draft", Set.of("readArticle"), Set.of("draft"), Set.of("draft"));
         var editor = new Role("editor", "Review the draft", Set.of(), Set.of("draft"), Set.of());
-        var team = builder.runtime((task, tools) -> List.of(
-                new HarnessRuntime.Stage(author, task, CompletionChecks.publishes("draft")),
-                new HarnessRuntime.Stage(editor, "Review the published draft"))).build();
+        var team = builder.plan((task, tools) -> List.of(
+                new AgentPlan.Stage(author, task, CompletionChecks.publishes("draft")),
+                new AgentPlan.Stage(editor, "Review the published draft"))).build();
 
         for (var harness : List.of(solo, team)) {
             try (var session = harness.conversation(address)) {

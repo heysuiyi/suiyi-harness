@@ -404,7 +404,7 @@ var writer = Harness.builder()
         .build();
 ```
 
-`agent(definition)` 复用同一个 [HarnessRuntime.Plan](../src/main/java/online/putl/harness/HarnessRuntime.java)。上例的工具名是手写的固定集合。新入口在生成阶段时使用当前会话实际登记的工具名，因而能包含读稿模块打开会话时才创建的工具。省略自定义验收器时，计划等价于以下片段。
+`agent(definition)` 复用同一个 [HarnessRuntime.Plan](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.1/src/main/java/online/putl/harness/HarnessRuntime.java)。上例的工具名是手写的固定集合。新入口在生成阶段时使用当前会话实际登记的工具名，因而能包含读稿模块打开会话时才创建的工具。省略自定义验收器时，计划等价于以下片段。
 
 ```java
 HarnessRuntime.Plan plan = (task, registeredTools) -> {
@@ -419,7 +419,7 @@ HarnessRuntime.Plan plan = (task, registeredTools) -> {
 | 构建 Harness | [Harness.Builder](../src/main/java/online/putl/harness/Harness.java) | 解析模型与配置，合并静态工具，保存身份和单阶段计划。显式 `runtime(plan)` 与 `agent(...)` 互斥，无论设置顺序如何均在构建时报告冲突。本版有技能声明的工作区须绑定 `agent(...)`，构建时检查 |
 | 打开会话 | [WorkspaceContext](../src/main/java/online/putl/harness/WorkspaceContext.java) | 执行 `prepare`。有技能时，在 `initialize` 前按会话绑定内部技能状态和指令贡献者。初始化器登记动态工具。所有初始化完成后，用 `toolNames()` 核对依赖，确定本会话可选的技能 |
 | 提交任务 | [Session](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.1/src/main/java/online/putl/harness/Session.java)、[TaskRequest](../src/main/java/online/putl/harness/TaskRequest.java) | 取得会话执行权后复制并校验初始选择，仍走 `runtime.run(context, task)`。显式附件、选区、活动对象的目标优先级不变 |
-| 生成计划 | [Plan / Stage](../src/main/java/online/putl/harness/HarnessRuntime.java)、[Role](../src/main/java/online/putl/harness/Role.java) | `Plan.stages` 使用初始化后的注册名生成一个角色和一个阶段。验收器沿用现有约定，默认不读写跨阶段成果 |
+| 生成计划 | [Plan / Stage](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.1/src/main/java/online/putl/harness/HarnessRuntime.java)、[Role](../src/main/java/online/putl/harness/Role.java) | `Plan.stages` 使用初始化后的注册名生成一个角色和一个阶段。验收器沿用现有约定，默认不读写跨阶段成果 |
 | 每轮决策 | [WorkspaceTurn](../src/main/java/online/putl/harness/WorkspaceTurn.java)、[AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) | 重算环境、技能指令和可见工具，复用请求授权、预算、模型调用、工具派发和验收 |
 | 返回 | [RunResult](../src/main/java/online/putl/harness/core/RunResult.java) | 返回原始执行结果。应用将状态映射为业务结果，保留待办引用、失败、引用来源、用量和必要诊断 |
 

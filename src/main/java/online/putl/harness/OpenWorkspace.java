@@ -9,18 +9,23 @@ import static online.putl.harness.resource.ResourceAccess.Purpose.DESCRIBE;
 
 /** Never call a host factory, provider or cleanup under the lifecycle lock. */
 final class OpenWorkspace implements WorkspaceHandle, UserResources {
-    private final Harness harness;
+    @FunctionalInterface
+    interface ConversationFactory {
+        Conversation create(ResourceDirectory resources, Runnable release, ConversationStore store, Object[] inputs);
+    }
+
+    private final ConversationFactory conversations;
     private final String id;
     private final OwnedResources owned = new OwnedResources();
     private ResourceDirectory directory;
     private int active;
 
-    OpenWorkspace(Harness harness, String id, Object scope,
+    OpenWorkspace(ConversationFactory conversations, String id, Object scope,
                   Map<String, Function<WorkspaceBinding, ResourceProvider>> factories) {
         if (id.isBlank()) throw new IllegalArgumentException("Empty workspace id");
         Objects.requireNonNull(scope);
         this.id = id;
-        this.harness = harness;
+        this.conversations = conversations;
         directory = OwnedResources.open(() -> {
             var providers = new LinkedHashMap<String, ResourceProvider>();
             factories.forEach((name, factory) -> {
@@ -82,7 +87,7 @@ final class OpenWorkspace implements WorkspaceHandle, UserResources {
 
     @Override public Conversation conversation(ConversationStore store, Object... inputs) {
         var current = acquire();
-        return OwnedResources.open(() -> harness.bind(current, this::release, store, inputs), this::release);
+        return OwnedResources.open(() -> conversations.create(current, this::release, store, inputs), this::release);
     }
 
     private <T> T use(Function<ResourceDirectory, T> operation) {

@@ -117,7 +117,7 @@ class WritingModulesTest {
         var workspace = Workspace.builder().install(BINDING).install(READ);
         for (var module : optional) workspace.install(module);
         return Harness.builder().options(OPTIONS).decisions(model).workspace(workspace.build())
-                .runtime(HarnessRuntime.sequence(WRITER)).build();
+                .plan(AgentPlan.sequence(WRITER)).build();
     }
 
     private static Decision.Use use(String name) { return useTool(name, name); }
@@ -217,8 +217,8 @@ class WritingModulesTest {
         });
         var remaining = new ArrayList<Integer>();
         var result = Harness.builder().workspace(Workspace.builder().install(handoff).build()).options(OPTIONS)
-                .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(author, task),
-                        new HarnessRuntime.Stage(reviewer, "review", (r, finish) -> false)))
+                .plan((task, tools) -> List.of(new AgentPlan.Stage(author, task),
+                        new AgentPlan.Stage(reviewer, "review", (r, finish) -> false)))
                 .requestBudgetForTurn(4096, 0, (request, budget) -> {
                     remaining.add(budget.remainingTurns());
                     return request.context().cost();

@@ -1,7 +1,7 @@
 package online.putl.harness.agent;
 
 import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
+import online.putl.harness.AgentPlan;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
 import online.putl.harness.client.TurnRequest;
@@ -76,11 +76,11 @@ class AgentDefinitionTest {
     }
 
     @Test void customPlansAndAgentsAreExclusiveInEitherOrder() {
-        var plan = HarnessRuntime.single();
+        var plan = AgentPlan.single();
         var builder = Harness.builder().decisions(r -> new Decision.Finish(r.context().roleId()));
-        assertEquals("assistant", builder.runtime(plan).build().run("test").result().message());
+        assertEquals("assistant", builder.plan(plan).build().run("test").result().message());
         assertThrows(IllegalStateException.class, () -> builder.agent(REVIEW).build());
         assertThrows(IllegalStateException.class, () -> Harness.builder().decisions(r -> new Decision.Finish("ok"))
-                .agent(REVIEW).runtime(plan).build());
+                .agent(REVIEW).plan(plan).build());
     }
 }

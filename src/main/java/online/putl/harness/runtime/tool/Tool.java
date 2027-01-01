@@ -1,6 +1,8 @@
 package online.putl.harness.runtime.tool;
 
 import online.putl.harness.Role;
+import online.putl.harness.model.ToolDefinition;
+import online.putl.harness.model.content.JsonObject;
 import online.putl.harness.client.Decision;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.Observation.Output;
@@ -49,29 +51,41 @@ public final class Tool<T> {
         return "Tool[spec=" + spec + ", authorize=" + authorize + ", handler=" + handler + ", mode=" + mode + "]";
     }
 
-    // The same fields are rendered on every subsequent turn. Sort once and reject nulls on entry.
-    private static Map<String, String> fields(Map<String, String> source) {
-        var copy = Map.copyOf(source);
-        return copy.size() < 2 ? copy : Collections.unmodifiableMap(new TreeMap<>(copy));
-    }
-
-    /** Each named input is a required string. */
-    public record Spec(String name, String description, Map<String, String> parameters) {
+    /** One definition drives provider encoding and local validation before dispatch. */
+    public record Spec(String name, String description, JsonObject parameters) {
         public Spec {
             validateName(name);
             if (description.isBlank()) throw new IllegalArgumentException("Missing tool description");
-            parameters = fields(parameters);
-            parameters.keySet().forEach(Tool::validateName);
+            ToolSchema.validate(parameters);
         }
 
-        public String describe() { return name + " " + description + " " + parameters; }
+        public Spec(String name, String description, Map<String, String> requiredStrings) {
+            this(name, description, ToolSchema.strings(requiredStrings));
+        }
+
+        public ToolDefinition definition() { return new ToolDefinition(name, description, parameters); }
+        public boolean accepts(JsonObject arguments) { return ToolSchema.accepts(parameters, arguments); }
+        public boolean wellTyped(JsonObject arguments) { return ToolSchema.wellTyped(parameters, arguments); }
+        public String describe() { return name + " " + description + " " + ToolSchema.describe(parameters); }
     }
 
-    public record Call(String id, String name, Map<String, String> arguments) {
+    public record Call(String id, String name, JsonObject jsonArguments) {
         public Call {
             if (id.isBlank() || id.length() > 256) throw new IllegalArgumentException("Invalid call id");
             validateName(name);
-            arguments = fields(arguments);
+            Objects.requireNonNull(jsonArguments);
+        }
+
+        public Call(String id, String name, Map<String, ?> arguments) { this(id, name, JsonObject.of(arguments)); }
+
+        /** Convenience view for text-only operations. Never stringify a nested JSON value. */
+        public Map<String, String> arguments() {
+            var fields = new TreeMap<String, String>();
+            jsonArguments.values().forEach((key, value) -> {
+                if (!(value instanceof String text)) throw new IllegalArgumentException("Expected text field " + key);
+                fields.put(key, text);
+            });
+            return Collections.unmodifiableMap(fields);
         }
     }
 
@@ -114,6 +128,12 @@ public final class Tool<T> {
             return new Result(Status.CONFLICT, new Output(safeMessage), null, null);
         }
 
+        /** A known failure with a diagnostic safe to return to the model and persist in history. */
+        public static Result failed(String safeMessage) {
+            if (safeMessage.isBlank()) throw new IllegalArgumentException("Failure requires a safe message");
+            return new Result(Status.FAILED, new Output(safeMessage), null, null);
+        }
+
         public static Result denied() {
             return new Result(Status.DENIED, new Output("Tool call denied"), null, null);
         }
@@ -138,15 +158,49 @@ public final class Tool<T> {
         Result respond(Invocation invocation, T input, Consumer<String> progress) throws Exception;
     }
 
+    /** Capture an immutable business command after authorization, without performing the operation. */
+    @FunctionalInterface
+    public interface CommandFactory<T> {
+        Optional<T> prepare(Invocation invocation) throws Exception;
+    }
+
     /** A tool that returns text or a reader's observation. */
     public static Tool<Void> of(Spec spec, Predicate<Invocation> authorize, Handler handler) {
-        if (handler instanceof Binding<?>) throw new IllegalArgumentException("Use bound for private commands");
+        if (handler instanceof Binding<?> || handler instanceof Preparation<?>) {
+            throw new IllegalArgumentException("Register private commands with their original tool");
+        }
         return new Tool<>(spec, authorize, handler, ExecutionMode.SINGLE);
     }
 
     /** A tool that can report progress and return a structured result. */
     public static Tool<Void> of(Spec spec, Predicate<Invocation> authorize, Responder handler) {
         return new Tool<>(spec, authorize, handler, ExecutionMode.SINGLE);
+    }
+
+    /** Review and execution share the same captured command. An empty preparation denies the call. */
+    public static <T> Tool<T> prepared(Spec spec, Predicate<Invocation> authorize,
+                                       CommandFactory<T> factory, BoundResponder<T> handler) {
+        return new Tool<>(spec, authorize, new Preparation<>(factory, handler), ExecutionMode.SINGLE);
+    }
+
+    record Preparation<T>(CommandFactory<T> factory, BoundResponder<T> handler) implements Handler {
+        Preparation {
+            Objects.requireNonNull(factory);
+            Objects.requireNonNull(handler);
+        }
+
+        Optional<Resolved> resolve(Spec spec, Invocation invocation) throws Exception {
+            return factory.prepare(invocation).map(command -> new Resolved(command,
+                    of(spec, ignored -> true, (i, progress) -> handler.respond(i, command, progress))));
+        }
+
+        @Override public String execute(Invocation invocation) {
+            throw new IllegalStateException("A prepared tool requires admission");
+        }
+    }
+
+    record Resolved(Object command, Tool<?> tool) {
+        @Override public String toString() { return "Resolved[redacted]"; }
     }
 
     /** The private input is validated before authorization. Supply an immutable snapshot. */

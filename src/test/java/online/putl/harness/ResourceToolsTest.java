@@ -55,7 +55,7 @@ class ResourceToolsTest {
         }
     };
 
-    private Harness.Builder app(Predicate<ResourceCall> authorize, Function<ResourceCall, Tool.Result> handle) {
+    private HarnessBuilder app(Predicate<ResourceCall> authorize, Function<ResourceCall, Tool.Result> handle) {
         return Harness.builder().workspace(Workspace.builder()
                 .provider("main", binding -> provider)
                 .provider("other", binding -> (access, ref) -> Optional.of(item(ref)))
@@ -370,7 +370,7 @@ class ResourceToolsTest {
     }
 
     @Test void roleAndToolRegistrationStillControlDiscovery() {
-        var limited = app(call -> true, call -> fail()).runtime(HarnessRuntime.sequence(
+        var limited = app(call -> true, call -> fail()).plan(AgentPlan.sequence(
                 new Role("limited", "", Set.of("inspect")))).decisions(r -> {
             assertEquals(List.of(INSPECT), r.tools());
             if (r.turn() == 1) return find("search", "same", "");

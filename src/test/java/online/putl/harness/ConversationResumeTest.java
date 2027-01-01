@@ -52,7 +52,7 @@ class ConversationResumeTest {
         return request.messages().stream().filter(m -> !(m instanceof SystemMessage)).toList();
     }
 
-    private Harness.Builder writer() {
+    private HarnessBuilder writer() {
         return Harness.builder().workspace(c -> c.communication(channel)).standardApprovals()
                 .maxTurns(6).maxCallsPerTurn(4).maxToolCalls(8)
                 .tool(Tool.of(EDIT, i -> !i.call().arguments().get("text").equals("blocked"),
@@ -294,7 +294,7 @@ class ConversationResumeTest {
         var author = new Role("author", "Draft", Set.of(), Set.of("draft"), Set.of("draft"));
         var editor = new Role("editor", "Review", Set.of("edit"), Set.of("draft"), Set.of());
         var roles = new ArrayList<String>();
-        var app = writer().runtime(HarnessRuntime.sequence(author, editor, new Role("final", "Finish", Set.of())))
+        var app = writer().plan(AgentPlan.sequence(author, editor, new Role("final", "Finish", Set.of())))
                 .workspace(c -> {
                     c.communication(channel);
                     c.data(ContextAssembler.artifact("draft", 1, false));

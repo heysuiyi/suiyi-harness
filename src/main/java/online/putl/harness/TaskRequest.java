@@ -7,11 +7,20 @@ import java.util.List;
 import java.util.Objects;
 
 /** Immutable submission. Explicit attachments take precedence over selection and the active object. */
-public record TaskRequest(String text, List<ResourceRef> references, WorkspaceFocus focus) {
+public record TaskRequest(String text, List<ResourceRef> references, WorkspaceFocus focus, boolean independent) {
     public TaskRequest {
         if (text.isBlank()) throw new IllegalArgumentException("Empty task");
         references = List.copyOf(references);
         Objects.requireNonNull(focus);
+    }
+
+    public TaskRequest(String text, List<ResourceRef> references, WorkspaceFocus focus) {
+        this(text, references, focus, false);
+    }
+
+    /** Start a task without borrowing history or focus from earlier prompts. */
+    public static TaskRequest independent(String text) {
+        return new TaskRequest(text, List.of(), WorkspaceFocus.EMPTY, true);
     }
 
     public TaskRequest(String text) {

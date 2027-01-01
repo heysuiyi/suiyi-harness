@@ -278,7 +278,7 @@ class ConversationTest {
         });
         assertThrows(IllegalStateException.class, () -> Harness.builder().model(model)
                 .decisions(r -> new Decision.Finish("unused")).build());
-        var harness = Harness.builder().model(model).runtime(HarnessRuntime.sequence(
+        var harness = Harness.builder().model(model).plan(AgentPlan.sequence(
                 new Role("draft", "write", Set.of()), new Role("review", "review", Set.of()))).build();
         try (var chat = harness.conversation()) {
             for (int i = 0; i < 2; i++) {

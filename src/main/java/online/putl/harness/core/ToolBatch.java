@@ -212,7 +212,8 @@ final class ToolBatch implements TurnRuntime.Batch {
         }
 
         ToolOutcome outcome() {
-            if (raw != null && (raw.status() == SUCCESS || raw.status() == CONFLICT)) return ToolOutcome.RETURNED;
+            if (raw != null && (raw.status() == SUCCESS || raw.status() == CONFLICT
+                    || raw.status() == FAILED && result != null)) return ToolOutcome.RETURNED;
             if (attempt == null || !attempt.started()) return ToolOutcome.NOT_STARTED;
             return raw != null && raw.status() == DENIED ? ToolOutcome.RETURNED : ToolOutcome.UNCERTAIN;
         }

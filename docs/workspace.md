@@ -4,23 +4,52 @@
 
 ## 目标与边界
 
-**让业务开发者通过定义工作区接入新业务，复用同一套任务执行循环。** 从编程切换到写作时，开发者只需提供相应的资源、工具、权限和执行策略，无需修改核心循环。
+[Workspace](../src/main/java/online/putl/harness/Workspace.java) 声明资源、工具、技能和环境限制。应用按已验证的访问范围打开工作区，用 [Conversation](../src/main/java/online/putl/harness/Conversation.java) 继续任务。模型的决策、工具调度与验收由 Harness 执行。
 
-接入入口位于 [online.putl.harness](../src/main/java/online/putl/harness)。Workspace 协调资源，Runtime 组织单人执行或预先指定的串行交接，模型决定下一步。
-
-通信支持进度、取消与[执行前批量交接](loop.md#执行前审批)。审批策略由 Harness 装配。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。宿主通过私有引用和对应的可信记录区分 `Communication.deferTools` 保存的批次和旧工具通过 `Tool.Result.pause(reference)` 返回的[单项提案](../examples/Proposal.java)。具体存储和外部写入由业务负责。
-
-本页保留[原有三项验收](#6-验收)。0.3.0 新增[共享工作区验收](design-0.3.0.md#9-验收标准)。持久化恢复、Web 和桌面端通信实现、多 Agent 并行协作或自主调度均由宿主按需提供。0.3.1 增加[同轮多工具调用](design-0.3.1.md)与有界调度。
-
-## 0.3.0 如何选择入口
+## 如何选择入口
 
 | 需求 | 入口 |
 | --- | --- |
-| 纯对话或仅用普通工具 | `harness.run(text).result()` |
-| 仅绑定会话组件、通信和订阅 | `harness.conversation(inputs...)` |
-| 用户需要浏览和定位资源，或让多个会话复用提供者 | `harness.openWorkspace(id, verifiedScope)`，随后用 `space.resources()` 和 `space.conversation(inputs...)` |
+| 单次问答或普通工具任务 | `harness.run(text).result()` |
+| 复用会话组件、通信和历史 | `harness.conversation(store, inputs...)` |
+| 用户浏览资源、指定目标或让多个会话复用提供者 | `harness.openWorkspace(id, verifiedScope)`，随后用 `space.resources()` 和 `space.conversation(store, inputs...)` |
 
-注册 `Workspace.Builder.provider` 后必须通过句柄建立已验证的访问范围。`Workspace.Resource` 仍表示会话组件，业务对象使用 `online.putl.harness.resource.Resource`。每个会话独立提交 `TaskRequest`，关闭所有会话后再关闭句柄。详见[开发者接入指南](design-0.3.0.md#7-开发者接入指南)。
+注册 `Workspace.Builder.provider` 后必须通过句柄绑定访问范围。`Workspace.Resource` 是会话初始化组件，业务对象由 `online.putl.harness.resource.Resource` 表示。以下示例假设宿主已经核验用户、工作区和会话归属，并选择了私有日志路径。`selected` 是用户指定的 `ResourceRef`。
+
+```java
+var store = ConversationStore.jsonl(privatePath);
+try (var space = harness.openWorkspace(workspaceId, verifiedScope);
+     var chat = space.conversation(store)) {
+    var task = new TaskRequest("总结这一章", List.of(selected), WorkspaceFocus.EMPTY);
+    var first = chat.prompt(task).result();
+    if (first.status() == RunResult.Status.COMPLETED) {
+        var shorter = chat.prompt("缩短到一百字").result();
+    }
+}
+```
+
+应用按已验证用户、工作区和对话隔离存储。空存储首次用于工作区任务时，框架将工作区 ID 写入首条记录。再次读取历史或提交任务时校验这个绑定，切换分支也不能改变它。已有工作区绑定的存储不能交给其他工作区或无绑定入口，已有内容且无绑定的存储也不能直接转为工作区会话。
+
+工作区 ID 只标识工作区。用户身份和会话归属仍由应用验证，日志路径不能直接采信外部输入。省略 `store` 时，每次打开使用新的内存存储。原始消息、工具结果、分支和摘要均属于私有历史，展示内容由应用选择。详见[会话存储与恢复](history.md)。
+
+### 追问与资源范围
+
+单角色模型会话通过 [WorkspaceHistory](../src/main/java/online/putl/harness/WorkspaceHistory.java) 选择能进入下一次请求的内容。模型适配器只需处理工具协议和正文。应用可以显式选择目标，也可以让模型发现资源。
+
+| 当前任务 | 下次追问 |
+| --- | --- |
+| 用户指定了目标 | 附件优先，其次是选择列表，再其次是当前活动对象。工具发现的其他对象不自动替换用户目标 |
+| 用户未指定目标 | 继承同工作区、同角色最近一次已验收任务的焦点。没有既有焦点且最终请求只有一个已读取来源时，可采用这个来源 |
+| 模型搜索到 A、B、C | 搜索候选不自动成为焦点。读取 B 后，模型可在符合条件时声明 B 为后续主题 |
+| `chat.prompt(TaskRequest.independent("换个话题"))` | 在当前分支建立新的历史边界。后续追问从该任务开始，原始记录仍保留 |
+
+仅当实际路由声明支持正文和工具调用并存、工具选择为自动、输出为文本、本轮有已观察的来源且用户未显式指定目标时，运行时才考虑加入保留声明 `harness_finish`。模型在同一回复中给出正文和这一个声明，`subjects` 只能引用本轮可见的来源代号。空列表保留原主题。普通正文仍能结束任务，未提供有效主题时按默认规则处理。只有声明没有正文，或混入业务调用时，整条回复被拒绝。若任务继续追问，中间声明不生效。
+
+如果请求超过模型窗口，运行时可移除可选声明，再对精简后的完整请求重新授权和估算。仍超限时返回 `CONTEXT_LIMIT`。授权失败直接停止，整个过程不会额外调用模型。
+
+焦点决定下一次追问优先围绕什么资源。历史授权还要核对回答依赖的全部来源。例如上一答对比 A 和 B，即使新焦点为 B，下一轮也不会仅凭 B 的权限重放对比结论。来源不明、超出当前目标或无发送权限的历史会被跳过。已选目标本身失效时，本次请求可能被拒绝。可显式换到仍有权限的目标，或以独立任务重新开始。
+
+持久历史保留完整工具交换。跨任务只把符合条件的问题和最终正文交给模型，摘要也需要其覆盖的前缀满足授权。上一轮的代号、工具调用和审批回执都不能授予当前写权限。应用仍需在执行工具和提交修改时检查身份、目标及版本。参见[资源历史测试](../src/test/java/online/putl/harness/WorkspaceHistoryTest.java)。
 
 ### 共享资源与并发调用
 
@@ -30,7 +59,7 @@
 
 用户侧 `space.resources().resolveAll(refs)` 按输入顺序返回可见项。提供者可覆盖 `ResourceProvider.resolveAll(access, refs)` 合并同一用途下的查询，用原请求引用作为键。默认逐项委托 `resolve`。派发时的 `USE` 仍单独复核，发送与引用权限分别在 `SEND`、`CITE` 核验。
 
-旧同步弹窗、处理器内暂停和直接完成保留 `SINGLE`。执行前审批支持 `SERIAL` 和 `PARALLEL` 批次。其他会话仍可能同时写入。业务服务在提交点原子验证操作主体、目标版本和必要依赖，将变更与幂等回执一起保存。无法确认写入是否生效时先查回执。参见[双会话示例](../examples/workspace/README.md#两个会话同时提交)。
+处理器内暂停和直接完成要求 `SINGLE`。执行前审批支持 `SERIAL` 和 `PARALLEL` 批次。其他会话仍可能同时写入。业务服务在提交点原子验证操作主体、目标版本和必要依赖，将变更与幂等回执一起保存。无法确认写入是否生效时先查回执。参见[双会话示例](../examples/workspace/README.md#两个会话同时提交)。
 
 ## 1. 使用者如何接入
 
@@ -84,11 +113,10 @@ try (var chat = coding.conversation(projectPath)) {
 
 项目根目录来自本次 `conversation(projectPath)`。同一个 `coding` 可以同时打开两个项目，两个会话中的 `readIntro` 分别访问自己的文件。根规则在打开时读取，README 正文等模型调用后才读取。实际业务还需限制访问范围、文件类型和读取大小。
 
-[完整编程示例](../examples/Coding.java)使用内存中的项目快照，演示多轮工具调用和局部规则切换。[审批示例](../examples/Approval.java)演示等待批准期间切换目标。在仓库根目录运行以下命令。
+[终端编程助手](../examples/coding-assistant/README.md) 展示了真实目录读取、文件编辑、命令确认与会话恢复。可用 `--demo` 离线验证。只需观察审批期间的目标切换时，可运行[审批示例](../examples/Approval.java)。
 
 ```powershell
 mvn verify
-java -cp target/classes examples/Coding.java
 java -cp target/classes examples/Approval.java
 java -cp target/classes examples/Writing.java
 ```
@@ -109,13 +137,13 @@ java -cp target/classes examples/Writing.java
 
 | 时点 | 工作区的行为 |
 | --- | --- |
-| 注册和 `build()` | 在同一构建器第二次注册同名工具时立即报错。通用工具与工作区静态工具的冲突在 `Harness.build()` 合并时报告 |
+| 注册和 `build()` | 在同一构建器第二次注册同名工具时立即报错。通用工具与工作区静态工具的冲突在 `HarnessBuilder.build()` 合并时报告 |
 | 打开 `conversation(...)` | 根据宿主输入确定工作区域和访问范围。合并通用声明与本次 `prepare` 提供的资源，先完成注册，再检查必要依赖并初始化 |
 | 就绪 | 发现适用规则、技能和可用资料，绑定当前通信渠道。此时可以等待用户消息，无需请求模型 |
 | 运行 `chat.prompt(task).result()` | Runtime 根据当前执行者取得工作区视图。工具反馈或环境变化后，下一轮重新选取材料和工具 |
 | 关闭 `chat.close()` | 清理本会话的订阅和读取记录。按逆序关闭通过 `context.own(...)` 登记的资源。宿主管理的共享服务仍由宿主关闭 |
 
-只有打开时才能确定的冲突在 `open` 返回前报告，并清理已登记的会话资源。缺少必需能力的错误会指出资源名和类型。一个会话可顺序执行多次 `run`。运行中再次调用 `run` 或 `close` 会抛出 `IllegalStateException`。需要中止时，先通过通信渠道发出取消信号，等当前调用返回后再关闭。
+动态注册冲突在 `conversation(...)` 返回前报告，失败时清理已登记的会话资源。一个会话可顺序执行多次 `prompt(...).result()`。运行中再次启动其他任务或调用 `close()` 会抛出 `IllegalStateException`。需要中止时，先调用 `call.cancel()`，等当前调用结束后再关闭。
 
 ## 3. 资源如何配合
 
@@ -130,9 +158,30 @@ java -cp target/classes examples/Writing.java
 
 ### 复用工作区声明
 
-0.4.0 的 [WorkspaceModule](../src/main/java/online/putl/harness/module/WorkspaceModule.java) 可通过 `Workspace.builder().install(read).install(search).build()` 组合。安装同步展开声明，可嵌套，重复安装也会重新执行。当前展开路径再次遇到同一个模块实例会报错。若装配失败，应丢弃该构建器。
+[WorkspaceModule](../src/main/java/online/putl/harness/module/WorkspaceModule.java) 用 `Workspace.builder().install(read).install(search).build()` 组合。安装同步展开声明，支持嵌套。重复安装会重新执行，同一路径递归安装相同模块会报错。跨模块依赖由初始化器的 `requires` 声明，参见 [Inspection](../examples/inspection/src/main/java/online/putl/example/Inspection.java)。
 
-模块只声明能力和规则。用户、当前目标、审批渠道与监听器缓存随会话绑定。跨模块依赖由初始化器的 `requires` 声明，避免在工厂里查找尚未绑定的能力。参见 [Inspection](../examples/inspection/src/main/java/online/putl/example/Inspection.java) 和[旧工作区迁移方法](design-0.4.0.md#83-迁移已有工作区)。
+模块管理声明，应用可以用构造函数或 Spring 装配服务。审批模式由 `HarnessBuilder` 配置，业务工具用 `ReviewSpec` 提供风险等级和审查材料。通信渠道负责显示进度、接收取消信号和交接待确认批次。更换审批方式时可以单独替换 `Approval` 策略。详见[执行前审批](loop.md#执行前审批)。
+
+### 按任务激活技能
+
+```java
+var skill = new Skill("proofread", "校对", "检查错别字并引用原句。", Set.of("read"));
+var workspace = Workspace.builder()
+        .tool(read)
+        .skill(skill)
+        .install(Workspace.skillLoader())
+        .build();
+var editor = Harness.builder()
+        .agent(new AgentDefinition("editor", "帮助作者校对文章。"))
+        .model(client)
+        .workspace(workspace)
+        .build();
+try (var chat = editor.conversation()) {
+    var result = chat.prompt("校对开头").skills("proofread").result();
+}
+```
+
+带技能的工作区需绑定 `AgentDefinition`。上例假设工具名为 `read`。应用用 `skills(...)` 选择本次任务的初始技能，也可以安装 `Workspace.skillLoader()` 允许模型通过 `load_skill` 自行选择。技能的工具依赖只用于检查可用性。技能不会注册额外工具或扩大权限。新任务重新选择技能，审批后恢复沿用原任务的激活列表。
 
 ### 能力共享
 
@@ -195,7 +244,7 @@ context.on(TextEvidence.class, (role, span) -> skills.discoverFor(role, span.res
 
 `context.contribute` 提供当前环境、可信指令和工具限制。`context.data` 注册按角色和任务选材的 [Contributor](../src/main/java/online/putl/harness/ContextAssembler.java)，可将技能摘要等标为可选数据。必需材料放不下时，在调用模型前返回 `CONTEXT_LIMIT`。默认每次运行最多 16 轮，所有执行阶段共享。每轮默认预算为 65,536 个 UTF-16 单元，按文本块计量。可通过 `maxTurns(...)` 和 `contextBudget(...)` 修改。具体模型协议的 token 限制由接入方核对。
 
-本轮规则和工具来自同一份环境视图。动态系统指令（Trends）只来自受信任的指令源。普通文件和工具返回值作为数据处理。隐藏工具只阻止后续调用。对历史有发送限制时，由宿主注册 `context.authorizingRequests(...)` [复核完整请求](loop.md#撤权后的历史)，拒绝时返回 `DENIED`。
+本轮规则和工具来自同一份环境视图。系统指令只来自受信任的指令源。普通文件和工具返回值作为数据处理。隐藏工具只阻止后续调用。应用可注册 `context.authorizingRequests(...)` [复核完整请求](loop.md#撤权后的历史)，拒绝时返回 `DENIED`。
 
 ### 文本快照里的局部规则与技能
 
@@ -279,9 +328,9 @@ context.tool(Tool.of(editSpec, i -> project.canEdit(), project::saveIfAuthorized
 
 工具参数通过校验后，Runtime 在审批前和派发时分别检查动态开关、目标和 `guard`。这些检查可能多次执行，应保持无副作用。`Tool.authorize` 负责准入，同步确认使用独立的 [Approval 策略](../examples/Approval.java)。业务需把批准绑定到当前用户、会话、操作、目标版本和本次改动。处理器应使用本次绑定的标识，实际写入处仍需原子地核对版本和权限。
 
-跨请求确认优先使用执行前审批。收到 `NEEDS_INPUT` 并核对引用后即可关闭原会话。用户确认时由宿主重新验证身份、目标版本和权限，按业务幂等规则执行。用同一身份、工作区和存储重新打开会话，[记录结果并按需继续](loop.md#审批后的恢复)。引用本身不授予写入权限。旧处理器内的 `Tool.Result.pause(reference)` 已经启动过工具，只能由宿主处理原提案。
+跨请求确认时，`Communication.deferTools` 保存待确认批次。收到 `NEEDS_INPUT` 并核对引用后即可关闭原会话。用户确认时由宿主重新验证身份、目标版本和权限，按业务幂等规则执行。用同一身份、工作区和存储重新打开会话，[记录结果并按需继续](loop.md#审批后的恢复)。处理器主动返回的 `Tool.Result.pause(reference)` 已经启动过工具，由宿主处理[单项提案](../examples/Proposal.java)，不创建可恢复的预检批次。
 
-等待期间如果业务已单向切换到只读评审，旧调用收到 `DENIED` 观察，处理器不会执行。下一轮同时更新指令和工具列表。单向阶段由业务系统持久化，重新打开时读取最新状态。模型请求澄清时返回 `NEEDS_INPUT`。宿主把问题交给用户，并在下次运行时显式提供获准使用的答复和背景。普通澄清不能充当批准。
+等待期间如果业务切换到只读评审，宿主应拒绝过期的写入。重新打开时读取最新状态，同时更新指令和工具列表。宿主决策源也可用 `Decision.Ask` 返回 `NEEDS_INPUT` 请求澄清。澄清答复不能充当批准。
 
 ## 5. 同一套规范如何用于写作
 
@@ -310,26 +359,23 @@ var builder = Harness.builder().decisions(decisions).workspace(writingWorkspace)
 var writer = builder.build();
 var author = new Role("author", "提交草稿", Set.of("readArticle"), Set.of("draft"), Set.of("draft"));
 var editor = new Role("editor", "复核草稿", Set.of(), Set.of("draft"), Set.of());
-var team = builder.runtime((task, tools) -> List.of(
-        new HarnessRuntime.Stage(author, task, CompletionChecks.publishes("draft")),
-        new HarnessRuntime.Stage(editor, "复核已提交的草稿"))).build();
+var team = builder.plan((task, tools) -> List.of(
+        new AgentPlan.Stage(author, task, CompletionChecks.publishes("draft")),
+        new AgentPlan.Stage(editor, "复核已提交的草稿"))).build();
 
 try (var chat = team.conversation(new Address(userId, conversationId))) {
     var result = chat.prompt("润色当前章节，并请编辑复核").result();
 }
 ```
 
-独立写作使用 `writer`，作者和编辑协作使用 `team`。作者通过 `Decision.Finish(answer, Map.of("draft", text))` 提交草稿。`CompletionChecks.publishes("draft")` 要求本阶段提交非空草稿，否则不会进入编辑阶段。各阶段使用同一个任务且没有额外验收条件时，可以简写为 `HarnessRuntime.sequence(author, editor)`。
+独立写作使用 `writer`，作者和编辑协作使用 `team`。作者通过 `new Decision.Finish(answer, Map.of("draft", text))` 提交草稿。`CompletionChecks.publishes("draft")` 要求本阶段提交非空草稿，否则不会进入编辑阶段。各阶段使用同一个任务且没有额外验收条件时，可以简写为 `AgentPlan.sequence(author, editor)`。`agent(definition)` 和 `plan(plan)` 二选一。
 
 ## 6. 验收
 
 在仓库根目录执行 `mvn verify`，按[示例命令](#一个-ide-插件如何打开项目)核对以下三项行为。示例使用本地确定性模型。
 
-| 验收项 | 通过条件 | 验证依据 |
-| --- | --- | --- |
-| 接入与隔离 | 只提供模型即可运行。工作区在打开时绑定资源，两个会话访问同名资源互不干扰。工具重名或缺少必需能力时，首次模型调用前报错。关闭时释放会话资源 | [会话测试](../src/test/java/online/putl/harness/HarnessTest.java) |
-| 资源与授权 | 从订单切换到税务时，下一轮保留根规则并替换局部材料。审批期间撤权或切换绑定目标，旧调用的写入次数为零。宿主拒绝发送历史时，不再请求模型 | [编程](../examples/Coding.java)、[审批](../examples/Approval.java)、[资源协作](../src/test/java/online/putl/harness/WorkspaceCoordinationTest.java)、[快照选材](../src/test/java/online/putl/harness/SnapshotResourcesTest.java)、[工具目标](../src/test/java/online/putl/harness/ToolTargetTest.java) |
-| 跨业务复用 | 编程和写作共用 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java)。写作使用同一份工作区定义完成单人执行和作者、编辑串行交接。编辑只收到获准共享的草稿，无法读取作者的私有工具历史 | [写作](../examples/Writing.java)、[运行方式测试](../src/test/java/online/putl/harness/HarnessRuntimeTest.java) |
+| 验收项 | 通过条件 
+共用 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java)。写作使用同一份工作区定义完成单人执行和作者、编辑串行交接。编辑只收到获准共享的草稿，无法读取作者的私有工具历史 | [写作](../examples/Writing.java)、[阶段计划测试](../src/test/java/online/putl/harness/AgentPlanTest.java) |
 
 ## 设计参考
 

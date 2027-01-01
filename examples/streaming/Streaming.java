@@ -1,6 +1,6 @@
 import online.putl.harness.Communication;
 import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
+import online.putl.harness.AgentPlan;
 import online.putl.harness.Role;
 import online.putl.harness.model.ModelClient;
 import online.putl.harness.model.message.AssistantMessage;
@@ -48,7 +48,7 @@ public final class Streaming {
                         if (output.checkError()) throw new CancellationException();
                     }
                 }))
-                .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(role, task,
+                .plan((task, tools) -> List.of(new AgentPlan.Stage(role, task,
                         (request, finish) -> !finish.answer().isBlank())))
                 .build();
         var result = harness.run("receive").result();

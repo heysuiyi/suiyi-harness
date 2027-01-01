@@ -78,7 +78,7 @@ final class ToolReview {
         // exact input against the tool's class before it reaches the heterogeneous candidate list.
         @SuppressWarnings("unchecked")
         ApprovalItem item(int index, ApprovalTool tool) {
-            return ((ReviewSpec<Object>) spec).item(index, tool, admission.invocation(), use.data().value());
+            return ((ReviewSpec<Object>) spec).item(index, tool, admission.invocation(), admission.command().orElse(null));
         }
     }
 
@@ -202,7 +202,7 @@ final class ToolReview {
                     continue;
                 }
                 var candidate = candidates[i];
-                var input = candidate.use.data().value();
+                var input = candidate.admission.command().orElse(null);
                 if (candidate.spec == SessionSkills.LOADER || !candidate.spec.canDefer(input)
                         || !candidate.binding.canDefer()) {
                     batch.rejectBatch();

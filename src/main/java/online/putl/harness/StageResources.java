@@ -18,6 +18,7 @@ final class StageResources {
     private final ResourceDirectory directory;
     private final Role role;
     private final List<ResourceRef> submitted;
+    private List<ResourceRef> inherited = List.of();
     private final Map<String, Resource> pinned = new LinkedHashMap<>();
     private List<Block> inputs;
     // Stable names keep repeated queries deterministic. Only the per-request maps below grant access.
@@ -55,6 +56,33 @@ final class StageResources {
         this.events = events;
     }
 
+    boolean scoped() { return directory != null; }
+    String roleId() { return role.id(); }
+    String workspaceId() { return directory.id(); }
+    boolean explicitTarget() { return !submitted.isEmpty(); }
+    List<ResourceRef> pinnedTargets() { return pinned.values().stream().map(Resource::ref).distinct().toList(); }
+    List<ResourceRef> observedSubjects() { return sources.values().stream().map(Citation::ref).distinct().toList(); }
+    Optional<ResourceRef> subject(String token) { return Optional.ofNullable(sources.get(token)).map(Citation::ref); }
+
+    void inherit(List<ResourceRef> focus) {
+        if (!explicitTarget()) inherited = List.copyOf(focus);
+    }
+
+    boolean permitsHistory(List<ResourceRef> refs) {
+        var current = explicitTarget() ? submitted : inherited;
+        for (var ref : refs) {
+            if (current.stream().noneMatch(target -> target.id().equals(ref.id())
+                    && target.workspaceId().equals(ref.workspaceId()) && target.selector().equals(ref.selector())
+                    && (target.revision().isEmpty() || target.revision().equals(ref.revision())))) return false;
+            try {
+                if (directory.resolve(role, SEND, ref).isEmpty()) return false;
+            } catch (ResourceConflictException | SecurityException stale) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static String token(String prefix) {
         return prefix + UUID.randomUUID().toString().replace("-", "");
     }
@@ -63,11 +91,12 @@ final class StageResources {
 
     /** Pin once inside the first turn. SEND permission is still checked for every request. */
     List<Block> inputs() {
-        if (submitted.isEmpty()) return List.of();
+        var targets = explicitTarget() ? submitted : inherited;
+        if (targets.isEmpty()) return List.of();
         if (inputs != null) return inputs;
         if (directory == null) throw new SecurityException("No resource scope");
         var blocks = new ArrayList<Block>();
-        for (var resource : directory.requireAll(role, DESCRIBE, submitted).values()) {
+        for (var resource : directory.requireAll(role, DESCRIBE, targets).values()) {
             String alias = alias(resource.ref());
             if (pinned.putIfAbsent(alias, resource) != null) continue;
             var descriptor = resource.descriptor();
@@ -87,12 +116,12 @@ final class StageResources {
     private static String detail(String alias) { return "@resource-detail/" + alias; }
 
     boolean canUse(String provider, Tool.Call call) {
-        var ref = visible.get(call.arguments().get("ref"));
+        var ref = visible.get(call.jsonArguments().get("ref"));
         return ref != null && ref.id().provider().equals(provider) && directory.resolve(role, USE, ref).isPresent();
     }
 
     ResourceAdapters.Call call(Tool.Invocation invocation) {
-        var ref = visible.get(invocation.call().arguments().get("ref"));
+        var ref = visible.get(invocation.call().jsonArguments().get("ref"));
         return new ResourceAdapters.Call(directory.access(role, USE), ref, invocation);
     }
 

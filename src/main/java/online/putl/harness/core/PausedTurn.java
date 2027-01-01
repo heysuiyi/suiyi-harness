@@ -54,10 +54,10 @@ public record PausedTurn(int turn, int maxTurns, int remainingCalls, int remaini
         for (int i = 0; i < requests.size(); i++) {
             var request = requests.get(i);
             var call = calls.get(i);
-            if (!request.name().equals(call.name()) || !request.arguments().values().equals(call.arguments())) {
+            if (!request.name().equals(call.name()) || !request.arguments().equals(call.jsonArguments())) {
                 throw new IllegalStateException("Pending call changed");
             }
-            messages.add(ModelTurns.result(request, results.get(i)));
+            messages.add(ModelTurnDriver.result(request, results.get(i)));
         }
         return List.copyOf(messages);
     }

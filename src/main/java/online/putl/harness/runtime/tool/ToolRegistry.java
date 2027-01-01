@@ -50,7 +50,8 @@ public final class ToolRegistry {
     public Observation invoke(Role role, int turn, long version, Tool.Call call,
                               BooleanSupplier cancelled) {
         var tool = tools.get(call.name());
-        if (tool != null && role.allowedTools().contains(call.name()) && tool.handler() instanceof Tool.Responder) {
+        if (tool != null && role.allowedTools().contains(call.name())
+                && (tool.handler() instanceof Tool.Responder || tool.handler() instanceof Tool.Preparation<?>)) {
             throw new IllegalArgumentException("A responding tool requires an explicit attempt");
         }
         return invoke(role, turn, version, call, cancelled, new Tool.Attempt());
@@ -85,14 +86,16 @@ public final class ToolRegistry {
     /** An admitted call has a fixed input and target, but still needs a live grant at dispatch. */
     public final class Admission {
         private final Tool<?> tool;
+        private final Object command;
         private final Tool.Invocation invocation;
         private final int turn;
         private final long version;
         private final Observation rejection;
         private final Exception failure;
 
-        private Admission(Tool<?> tool, Tool.Invocation invocation, int turn, long version) {
+        private Admission(Tool<?> tool, Tool.Invocation invocation, Object command, int turn, long version) {
             this.tool = tool;
+            this.command = command;
             this.invocation = invocation;
             this.turn = turn;
             this.version = version;
@@ -104,6 +107,7 @@ public final class ToolRegistry {
             this.rejection = rejection;
             this.failure = failure;
             tool = null;
+            command = null;
             invocation = null;
             turn = rejection.turn();
             version = rejection.version();
@@ -111,6 +115,8 @@ public final class ToolRegistry {
 
         public Optional<Observation> rejection() { return Optional.ofNullable(rejection); }
         public Optional<Exception> failure() { return Optional.ofNullable(failure); }
+        /** Private input for the host review projection only. Never put it in an observation. */
+        public Optional<Object> command() { return Optional.ofNullable(command); }
         public Tool.Invocation invocation() {
             if (rejection != null) throw new IllegalStateException("Rejected tool call");
             return invocation;
@@ -138,7 +144,7 @@ public final class ToolRegistry {
         checkCancellation(cancelled);
         var registered = tools.get(call.name());
         if (registered == null || !role.allowedTools().contains(call.name())) return refuse(turn, version, call);
-        if (!registered.spec().parameters().keySet().equals(call.arguments().keySet())) {
+        if (!registered.spec().accepts(call.jsonArguments())) {
             return new Admission(new Observation(turn, version, call, Status.INVALID_ARGUMENTS,
                     "Check required argument names"), null);
         }
@@ -151,13 +157,23 @@ public final class ToolRegistry {
         checkCancellation(cancelled);
         try {
             if (!tool.authorize().test(invocation)) return refuse(turn, version, call);
+            if (tool.handler() instanceof Tool.Preparation<?> factory) {
+                checkCancellation(cancelled);
+                var prepared = factory.resolve(tool.spec(), invocation);
+                if (prepared.isEmpty()) return refuse(turn, version, call);
+                input = prepared.get().command();
+                tool = prepared.get().tool();
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Tool preparation interrupted");
         } catch (CancellationException cancelledCall) {
             throw cancelledCall;
-        } catch (RuntimeException failure) {
+        } catch (Exception failure) {
             return new Admission(failed(turn, version, call), failure);
         }
         checkCancellation(cancelled);
-        return new Admission(tool, invocation, turn, version);
+        return new Admission(tool, invocation, input, turn, version);
     }
 
     private Admission refuse(int turn, long version, Tool.Call call) {

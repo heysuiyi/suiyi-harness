@@ -38,6 +38,6 @@ public record Observation(int turn, long version, Tool.Call call, Status status,
 
     public String describe() {
         return "turn=" + turn + " version=" + version + " call=" + call.id() + " tool=" + call.name()
-                + " arguments=" + call.arguments() + " status=" + status + "\n" + text;
+                + " arguments=" + call.jsonArguments().values() + " status=" + status + "\n" + text;
     }
 }

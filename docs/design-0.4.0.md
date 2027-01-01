@@ -97,7 +97,7 @@ flowchart TB
 | 工作区与资源 | 绑定访问范围，定位对象、版本和选区 | `WorkspaceContext`、[resource](../src/main/java/online/putl/harness/resource/) |
 | 上下文 | 按角色选择材料，区分可信指令与外部数据 | [ContextAssembler](../src/main/java/online/putl/harness/ContextAssembler.java)、`WorkspaceView` |
 | 工具 | 描述可执行动作，检查参数、授权并执行 | [runtime.tool](../src/main/java/online/putl/harness/runtime/tool/)、`ToolScheduler` |
-| 执行 | 组织阶段、推进决策、管理共享额度、交付成果 | [HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java)、[core](../src/main/java/online/putl/harness/core/) |
+| 执行 | 组织阶段、推进决策、管理共享额度、交付成果 | [HarnessRuntime](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.0/src/main/java/online/putl/harness/HarnessRuntime.java)、[core](../src/main/java/online/putl/harness/core/) |
 | 策略 | 在发送、调用、验收等具体位置作出业务判断 | `authorizingRequests`、`guard`、`Stage.acceptance` |
 | 诊断 | 向宿主报告耗时、派发结果和输入选择 | [observability](../src/main/java/online/putl/harness/observability/) |
 
@@ -180,7 +180,7 @@ public enum ToolFailurePolicy {
 | `ResolvedHarnessOptions` | `Harness.Builder.build()` 合并、推导并校验后固定，所有字段都有值 | `Harness` 按此分配每次运行的预算，宿主通过 `harness.resolvedOptions()` 只读核对最终值 |
 | `TurnBudget` | 每次准备模型决策时，从本次运行的实际余额生成 | [模型适配器和请求估算器](#53-模型适配器如何获知剩余额度)读取同一份不可变快照 |
 
-解析结果只包含下表中的数值和枚举，不包含模型、监听器、用户信息或可变计数器。应用可用 `harness.resolvedOptions().tools().maxToolCalls()` 核对总上限。执行中的扣减由 [HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java) 和 [ToolRun](../src/main/java/online/putl/harness/core/ToolRun.java) 管理。
+解析结果只包含下表中的数值和枚举，不包含模型、监听器、用户信息或可变计数器。应用可用 `harness.resolvedOptions().tools().maxToolCalls()` 核对总上限。执行中的扣减由 [HarnessRuntime](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.0/src/main/java/online/putl/harness/HarnessRuntime.java) 和 [ToolRun](../src/main/java/online/putl/harness/core/ToolRun.java) 管理。
 
 | 配置组 | 字段 | 默认值 | 与 0.3.1 的对应关系 |
 | --- | --- | --- | --- |

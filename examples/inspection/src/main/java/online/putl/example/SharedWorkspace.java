@@ -2,7 +2,7 @@ package online.putl.example;
 
 import online.putl.harness.ContextAssembler;
 import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
+import online.putl.harness.AgentPlan;
 import online.putl.harness.Role;
 import online.putl.harness.TaskRequest;
 import online.putl.harness.Workspace;
@@ -96,7 +96,7 @@ public final class SharedWorkspace {
                 }).build();
         var reader = new Role("reader", "Cite a sensor measurement.", Set.of("find", "inspect"));
         return Harness.builder().workspace(workspace).decisions(SharedWorkspace::decide)
-                .runtime((text, names) -> List.of(new HarnessRuntime.Stage(reader, text,
+                .plan((text, names) -> List.of(new AgentPlan.Stage(reader, text,
                         (request, finish) -> finish.citations().size() == 1
                                 && finish.citations().get(0).tool().equals("inspect"))))
                 .maxTurns(3).build();

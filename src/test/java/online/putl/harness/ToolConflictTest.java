@@ -52,7 +52,7 @@ class ToolConflictTest {
 
     @Test void conflictBudgetSpansStagesAndResetsForNewRuns() {
         var role = new Role("actor", "", Set.of("apply"));
-        var harness = Harness.builder().runtime(HarnessRuntime.sequence(role, role))
+        var harness = Harness.builder().plan(AgentPlan.sequence(role, role))
                 .tool(Tool.of(APPLY, i -> true, (i,out) -> Tool.Result.conflict("stale")))
                 .decisions(thenFinish(new Decision.Use(call("c")), "not applied")).build();
         for (int i = 0; i < 2; i++) {
@@ -62,7 +62,7 @@ class ToolConflictTest {
         }
     }
 
-    private Harness.Builder configure(ResourceProvider provider, java.util.function.Function<ResourceCall, Tool.Result> action) {
+    private HarnessBuilder configure(ResourceProvider provider, java.util.function.Function<ResourceCall, Tool.Result> action) {
         var ws = Workspace.builder().provider("docs", b -> provider).resource("ops", ctx ->
                 ctx.tool(ctx.resourceTools().on("docs", new Tool.Spec("write", "Write", Map.of("ref","target")),
                         call -> true, action))).build();

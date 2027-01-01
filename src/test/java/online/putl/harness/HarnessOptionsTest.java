@@ -25,7 +25,7 @@ class HarnessOptionsTest {
         assertTrue(empty.tools().maxToolCalls().isEmpty());
         assertTrue(empty.runtime().maxConflictReplans().isEmpty());
         var thread = Thread.currentThread();
-        var builder = new Harness.Builder().decisions(request -> {
+        var builder = new HarnessBuilder().decisions(request -> {
             assertSame(thread, Thread.currentThread());
             assertTrue(request.tools().isEmpty());
             assertEquals(List.of("Hi", "turn=1/16"), request.messages().stream()
@@ -162,7 +162,7 @@ class HarnessOptionsTest {
         var events = new ArrayList<RunEvent>();
         var author = new Role("author", "", Set.of("read"));
         var reviewer = new Role("reviewer", "", Set.of());
-        var builder = Harness.builder().maxTurns(3).runtime(HarnessRuntime.sequence(author, reviewer))
+        var builder = Harness.builder().maxTurns(3).plan(AgentPlan.sequence(author, reviewer))
                 .tool(Tool.of(READ, i -> true, i -> "ok")).decisions(request -> {
                     if (!request.tools().isEmpty() && request.turn() == 1) return USE.withMetadata(1);
                     return new Decision.Finish("done").withMetadata(2);

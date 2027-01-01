@@ -207,14 +207,14 @@ class ApprovalModeTest {
     @Test void visibleHintsAreBudgetedOnceBeforeTheRoleAndRecomputedForEachStage() {
         var seen = new ArrayList<TurnRequest>();
         var hidden = Tool.of(spec("hidden", "hidden"), i -> fail(), i -> fail());
-        var plan = HarnessRuntime.sequence(new Role("read", "reader", Set.of("hidden", "read")),
+        var plan = AgentPlan.sequence(new Role("read", "reader", Set.of("hidden", "read")),
                 new Role("write", "writer", Set.of("edit")));
         var workspace = Workspace.builder().tool(hidden, SINGLE, ReviewSpec.of(HIGH))
                 .tool(EDIT, SERIAL, ReviewSpec.of(NORMAL)).tool(READ, SERIAL, ReviewSpec.of(LOW))
                 .resource("filter", c -> c.contribute(v -> { v.disable("hidden"); v.instruction("first", "rule"); }))
                 .build();
         var estimated = new AtomicReference<TurnRequest>();
-        var h = Harness.builder().standardApprovals().workspace(workspace).runtime(plan)
+        var h = Harness.builder().standardApprovals().workspace(workspace).plan(plan)
                 .requestBudget(9999, 0, r -> { estimated.set(r); return 1; })
                 .decisions((StreamingDecisionSource) (r, stream) -> {
                     assertSame(estimated.get(), r);

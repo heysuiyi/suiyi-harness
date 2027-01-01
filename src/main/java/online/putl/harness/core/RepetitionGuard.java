@@ -40,7 +40,7 @@ record RepetitionGuard(int sameResults, Set<String> tools) {
                     var call = calls.get(index).call();
                     if (prior.turn() != request.turn() - round || prior.status() != Observation.Status.SUCCESS
                             || prior.version() != request.context().version()
-                            || !prior.call().name().equals(call.name()) || !prior.call().arguments().equals(call.arguments())
+                            || !prior.call().name().equals(call.name()) || !prior.call().jsonArguments().equals(call.jsonArguments())
                             || !prior.evidence().equals(last.evidence()) || !prior.text().equals(last.text())) return false;
                 }
             }

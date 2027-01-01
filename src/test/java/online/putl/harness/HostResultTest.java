@@ -30,9 +30,9 @@ class HostResultTest {
         var read = Tool.of(spec("read", "Read draft"), i -> true, i -> "source");
         var team = Harness.builder().tool(read).maxTurns(3)
                 .workspace(w -> w.data(ContextAssembler.artifact("draft", 1, false)))
-                .runtime((task, tools) -> List.of(
-                        new HarnessRuntime.Stage(AUTHOR, task, (r, f) -> f.value(Draft.class).filter(draft::equals).isPresent()),
-                        new HarnessRuntime.Stage(EDITOR, task, (r, f) -> f.value(Review.class).filter(review::equals).isPresent())))
+                .plan((task, tools) -> List.of(
+                        new AgentPlan.Stage(AUTHOR, task, (r, f) -> f.value(Draft.class).filter(draft::equals).isPresent()),
+                        new AgentPlan.Stage(EDITOR, task, (r, f) -> f.value(Review.class).filter(review::equals).isPresent())))
                 .decisions(request -> {
                     assertFalse(request.toString().contains("private-"));
                     if ("editor".equals(request.context().roleId())) {
@@ -64,7 +64,7 @@ class HostResultTest {
     }
 
     @Test void aPassedCheckAloneCannotReleaseTheValueIfTheCommitIsDenied() {
-        var result = Harness.builder().runtime(HarnessRuntime.sequence(EDITOR))
+        var result = Harness.builder().plan(AgentPlan.sequence(EDITOR))
                 .decisions(r -> new Decision.Finish("ready", Map.of("draft", "changed")).withValue(new Draft("private-note")))
                 .build().run("review").result();
         assertEquals(DENIED, result.status());
@@ -80,7 +80,7 @@ class HostResultTest {
                 }))
                 .decisions(r -> new Decision.Finish("proposal").withValue(new Draft("private-note")));
         for (boolean cancel : List.of(false, true)) {
-            var run = builder.runtime((task, tools) -> List.of(new HarnessRuntime.Stage(AUTHOR, task, (r, finish) -> {
+            var run = builder.plan((task, tools) -> List.of(new AgentPlan.Stage(AUTHOR, task, (r, finish) -> {
                 assertEquals("private-note", finish.value(Draft.class).orElseThrow().note());
                 cancelled.set(cancel);
                 return cancel;
@@ -94,7 +94,7 @@ class HostResultTest {
 
     @Test void exhaustionBetweenStagesKeepsUsageButCannotDeliverAnIntermediateValue() {
         var usage = new Usage("private-route", 3, 1024);
-        var result = Harness.builder().runtime(HarnessRuntime.sequence(AUTHOR, EDITOR)).maxTurns(1)
+        var result = Harness.builder().plan(AgentPlan.sequence(AUTHOR, EDITOR)).maxTurns(1)
                 .decisions(r -> new Decision.Finish("ready").withValue(new Draft("private-note")).withMetadata(usage))
                 .build().run("write").result();
         assertEquals(TURN_LIMIT, result.status());

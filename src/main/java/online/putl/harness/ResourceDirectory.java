@@ -18,6 +18,8 @@ final class ResourceDirectory {
         this.providers = Map.copyOf(providers);
     }
 
+    String id() { return id; }
+
     ResourceAccess access(Role actor, Purpose purpose) {
         return new ResourceAccess() {
             @Override public String workspaceId() { return id; }

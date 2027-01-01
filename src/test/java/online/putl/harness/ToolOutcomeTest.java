@@ -111,8 +111,8 @@ class ToolOutcomeTest {
 
     @Test void directCompletionInTheLastTurnStillChecksAcceptanceAndWriteAccess() {
         var builder = Harness.builder().decisions(r -> use(PREVIEW)).tool(preview("revised")).maxTurns(1);
-        var accepted = builder.runtime((task, tools) -> List.of(
-                new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")))).build().run("revise").result();
+        var accepted = builder.plan((task, tools) -> List.of(
+                new AgentPlan.Stage(AUTHOR, task, CompletionChecks.publishes("draft")))).build().run("revise").result();
         assertEquals(COMPLETED, accepted.status());
         assertEquals("private preview", accepted.message());
         assertEquals(1, accepted.committedVersion().orElseThrow());
@@ -120,7 +120,7 @@ class ToolOutcomeTest {
         assertTrue(accepted.pauseReference().isEmpty());
 
         var readOnly = new Role("reviewer", "", Set.of(PREVIEW.name()), Set.of("draft"), Set.of());
-        var denied = builder.runtime(HarnessRuntime.sequence(readOnly)).build().run("review").result();
+        var denied = builder.plan(AgentPlan.sequence(readOnly)).build().run("review").result();
         assertEquals(DENIED, denied.status());
         assertTrue(denied.committedVersion().isEmpty());
         assertFalse(denied.message().contains("private preview"));
@@ -133,9 +133,9 @@ class ToolOutcomeTest {
                     c.tool(preview(c.input(String.class)));
                     c.data(ContextAssembler.artifact("draft", 1, false));
                 })
-                .runtime((task, tools) -> List.of(
-                        new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")),
-                        new HarnessRuntime.Stage(EDITOR, "review")))
+                .plan((task, tools) -> List.of(
+                        new AgentPlan.Stage(AUTHOR, task, CompletionChecks.publishes("draft")),
+                        new AgentPlan.Stage(EDITOR, "review")))
                 .decisions(r -> {
                     if (r.context().roleId().equals(AUTHOR.id())) return use(PREVIEW);
                     reviews.incrementAndGet();
@@ -171,7 +171,7 @@ class ToolOutcomeTest {
         assertEquals(List.of(1, 2), success.metadata(Integer.class));
         assertEquals(new Edit("private edit"), success.value(Edit.class).orElseThrow());
         assertFalse(success.toString().contains("private edit"));
-        var stopped = builder.runtime((task, tools) -> List.of(new HarnessRuntime.Stage(AUTHOR, task, (r, finish) -> {
+        var stopped = builder.plan((task, tools) -> List.of(new AgentPlan.Stage(AUTHOR, task, (r, finish) -> {
             assertTrue(finish.value(Edit.class).isPresent());
             cancelled.set(true);
             return false;

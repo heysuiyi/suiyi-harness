@@ -6,7 +6,7 @@
 
 | 验收编号 | 可复核的入口 | 验证的行为 |
 | --- | --- | --- |
-| 01–04、23、34 | [身份测试](../src/test/java/online/putl/harness/agent/AgentDefinitionTest.java)、[资源测试](../src/test/java/online/putl/harness/agent/SkillTest.java)、[运行时测试](../src/test/java/online/putl/harness/HarnessRuntimeTest.java) | 注解和直接构造绑定同一类身份。手写计划和 Agent 声明互斥。旧入口继续使用原有角色、模型和执行循环 |
+| 01–04、23、34 | [身份测试](../src/test/java/online/putl/harness/agent/AgentDefinitionTest.java)、[资源测试](../src/test/java/online/putl/harness/agent/SkillTest.java)、[运行时测试](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.1/src/test/java/online/putl/harness/HarnessRuntimeTest.java) | 注解和直接构造绑定同一类身份。手写计划和 Agent 声明互斥。旧入口继续使用原有角色、模型和执行循环 |
 | 06–08、12–14、29、32 | [会话技能测试](../src/test/java/online/putl/harness/SessionSkillsTest.java)、[工作区模块测试](../src/test/java/online/putl/harness/WorkspaceModuleTest.java) | 会话初始化完成后核对工具依赖。整组校验初始选择。按安装顺序组装，任务退出时清空。同名快照文件保持为数据 |
 | 09–12、31、33、35 | [加载工具测试](../src/test/java/online/putl/harness/SkillLoaderTest.java) | `load_skill` 需显式安装，依赖齐备才列入目录。普通工具额度、独占执行、重复调用、指令预算与外发限制均生效 |
 | 15、25、28–30 | [技能装配测试](../src/test/java/online/putl/harness/WorkspaceSkillTest.java)、[共享模块示例测试](../examples/agents/src/test/java/online/putl/example/agents/SharedModulesTest.java) | 同一模块跨构建器复用，重复声明按规则报错。模型切换保持对话身份，审稿和写作的稿件、提案能力分别绑定 |

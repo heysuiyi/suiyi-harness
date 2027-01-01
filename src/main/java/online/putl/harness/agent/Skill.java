@@ -28,7 +28,10 @@ public record Skill(String name, String description, String instructions, Set<St
         }
     }
 
-    private static Skill parse(String id, String source) {
+    /** Parse an application-selected UTF-8 skill using the same header rules as classpath loading. */
+    public static Skill parse(String id, String source) {
+        AgentResources.id(id);
+        source = source.replace("\r\n", "\n");
         int end = source.indexOf("\n---\n");
         if (!source.startsWith("---\n") || end < 4) {
             throw new IllegalArgumentException("Missing skill header");

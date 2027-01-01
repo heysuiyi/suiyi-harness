@@ -54,7 +54,7 @@ final class Guide implements AutoCloseable {
                 .install(activity).install(discovery).install(reading).build();
         var role = new Role("reader", "摘录原文并附上来源。匹配多个章节时请用户选择。", Set.of("find", "read"));
         var harness = Harness.builder().workspace(workspace).decisions(Guide::decide).options(OPTIONS)
-                .runtime((text, names) -> List.of(new HarnessRuntime.Stage(role, text, Guide::accept)))
+                .plan((text, names) -> List.of(new AgentPlan.Stage(role, text, Guide::accept)))
                 .build();
         space = harness.openWorkspace(Manual.SPACE, reader);
     }

@@ -81,7 +81,7 @@ class BatchDecisionTest {
         var hidden = Tool.of(spec("hidden", "secret"), i -> fail(), i -> fail());
         var onlyRead = new Role("reader", "", Set.of("read"));
         var harness = Harness.builder().tool(read, SERIAL).tool(hidden)
-                .runtime(HarnessRuntime.sequence(onlyRead)).maxCallsPerTurn(4)
+                .plan(AgentPlan.sequence(onlyRead)).maxCallsPerTurn(4)
                 .decisions(r -> r.turn() == 1 ? Decision.batch(call(1,"valid"), new Tool.Call("h","hidden",Map.of()),
                         new Tool.Call("n","missing",Map.of()), new Tool.Call("b","read",Map.of()))
                         : new Decision.Finish("done")).build();
@@ -117,7 +117,7 @@ class BatchDecisionTest {
 
     @Test void capsAcrossStagesAndResetsOnNewRun() {
         var role = new Role("r", "", Set.of("read"));
-        var agent = Harness.builder().tool(read, SERIAL).runtime(HarnessRuntime.sequence(role, role))
+        var agent = Harness.builder().tool(read, SERIAL).plan(AgentPlan.sequence(role, role))
                 .maxCallsPerTurn(2).maxToolCalls(3)
                 .decisions(r -> r.turn()==1 ? batch(1) : new Decision.Finish("stage")).build();
         assertEquals(TOOL_LIMIT, agent.run("test").result().status());

@@ -55,7 +55,7 @@ class TurnBudgetTest {
         var author = new Role("author", "", Set.of("read"));
         var reviewer = new Role("review", "", Set.of("read"));
         var harness = Harness.builder().maxTurns(4).maxToolCalls(3).maxCallsPerTurn(3)
-                .runtime(HarnessRuntime.sequence(author, reviewer))
+                .plan(AgentPlan.sequence(author, reviewer))
                 .tool(Tool.of(READ, i -> true, i -> "value"), SERIAL)
                 .decisions(model((r, budget) -> {
                     seen.add(budget);

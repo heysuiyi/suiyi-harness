@@ -46,7 +46,7 @@ class HarnessRequestBudgetTest {
             emit.accept("preview");
             return new Decision.Finish("done");
         };
-        var result = Harness.builder().decisions(client).runtime(HarnessRuntime.sequence(author, editor))
+        var result = Harness.builder().decisions(client).plan(AgentPlan.sequence(author, editor))
                 .workspace(w -> w.communication(new Communication() {}))
                 .requestBudget(10, 2, request -> {
                     estimates.add(request.context().roleId());

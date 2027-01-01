@@ -85,7 +85,7 @@ class SnapshotResourcesTest {
         var author = new Role("author", "check", Set.of("read"));
         var editor = new Role("editor", "check", Set.of());
         var reviewer = new Role("reviewer", "check", Set.of("read"));
-        var harness = Harness.builder().workspace(workspace()).runtime(HarnessRuntime.sequence(author, editor, reviewer))
+        var harness = Harness.builder().workspace(workspace()).plan(AgentPlan.sequence(author, editor, reviewer))
                 .decisions(r -> {
                     if (r.context().roleId().equals("editor")) {
                         assertEquals(List.of("root", "common summary"), materials(r));

@@ -2,25 +2,56 @@
 
 [设计首页](README.md) · [工作区与会话](workspace.md) · [完整示例](../README.md#构建和运行)
 
-## 从 0.4.2 迁移
+## 选择运行入口
 
 ```java
 var harness = Harness.builder().model(client).workspace(workspace).build();
 var once = harness.run("校对标题").result();
-try (var chat = harness.conversation()) {
+
+try (var chat = harness.conversation(store)) {
     var first = chat.prompt("读稿").result();
-    var second = chat.prompt("写一段导语").onText(System.out::print).result();
+    var second = chat.prompt("写一段导语")
+            .model(editor)
+            .options(GenerationOptions.builder().maxOutputTokens(600).build())
+            .onText(System.out::print)
+            .result();
 }
 ```
 
-| 原用法 | 0.5.0-SNAPSHOT |
-| --- | --- |
-| `harness.run(task)` 直接取结果 | `harness.run(task).result()` |
-| `harness.open(inputs...)`、`space.openSession(inputs...)` | `harness.conversation(inputs...)`、`space.conversation(inputs...)` |
-| `session.newRun(task).skills("check").approvalMode(id).run()` | `chat.prompt(task).skills("check").approvalMode(id).result()` |
-| `loop.runStreaming(task, n, sink)` | `loop.run(task, n).onProgress(sink).result()` |
-| 返回 `Decision` 的 `client.ModelClient`、`client.StreamingModelClient` | `client.DecisionSource`、`client.StreamingDecisionSource`，用 `builder.decisions(source)` 注册 |
-| 宿主的 `client.ModelRequest` | `client.TurnRequest`，含本轮上下文、工具、观察和工作区资源 |
+只调用一次模型用 `client.generate(...)`。需要模型和工具循环时，用 `harness.run(...)` 打开临时会话，或在同一个 `Conversation` 里多次 `prompt(...)`。配置了资源提供者的应用需要先[打开工作区](workspace.md#如何选择入口)。以上 `editor` 是客户端可用的 `ModelRef`，`store` 是当前用户在该工作区的私有会话存储。
+
+这些入口都返回惰性的 Call。第一次 `result()` 执行调用，重复取值共享同一结果。开始前可配置监听器。`run`、`prompt` 和 `resume` 返回的 [RunCall](../src/main/java/online/putl/harness/core/RunCall.java) 支持用 `model(ref)`、`options(generationOptions)` 覆盖本次提交的模型与生成参数。后续提交重新使用默认配置。
+
+### 运行中的补充消息
+
+```java
+var call = chat.prompt("找出文中的时间线冲突").onText(System.out::print);
+call.steer("先检查第 3 章");
+call.followUp("再列出需要作者确认的问题");
+var result = call.result();
+```
+
+- `steer` 在工具批次结束后、下一次模型请求前补充一条用户消息。它也可以在模型给出答案时接续，不会中断已开始的工具。
+- `followUp` 在模型给出答案后接续。两类消息各自按加入顺序消费，同一时点优先取 `steer`。可以在 Call 运行中从其他线程加入。
+- 只有进入下一次模型调用的补充消息才记入历史。它们共用本次任务的轮次、上下文和工具额度。任务结束、等待审批、取消或额度耗尽时，未消费的消息不会转入下一次提交。
+
+### 定制每轮模型请求
+
+通过 `Harness.builder().model(client).interceptor(customizer)` 注册 [AgentInterceptor](../src/main/java/online/putl/harness/agent/AgentInterceptor.java)。例如最后一轮改走短回答路由。
+
+```java
+var customizer = new AgentInterceptor() {
+    @Override public ModelRequest prepareRequest(ModelRequest request, TurnBudget budget) {
+        if (budget.remainingTurns() > 1) return request;
+        return new ModelRequest(Optional.of(shortAnswerModel), request.messages(),
+                request.tools(), request.options());
+    }
+};
+```
+
+拦截器按注册顺序接收已组装的请求和额度快照，可修改路由、消息、工具声明或生成参数。随后运行时按实际路由能力决定是否提供工作区终结声明，并对最终请求执行发送授权和窗口估算。应用仍须在业务工具处校验权限。拦截器由多个会话共享，应保持线程安全。
+
+模型给出正文且调用方的追问队列为空时，循环依次检查 `AgentInterceptor.followUp(answer)`，采用第一个非空的追问。每次返回追问都会消耗后续轮次，条件满足时返回 `Optional.empty()` 让循环进入验收。
 
 ### 模型调用
 
@@ -28,20 +59,20 @@ try (var chat = harness.conversation()) {
 
 | 模型结束原因 | 循环动作 |
 | --- | --- |
-| `STOP` | 以正文进入验收，保留原始内容块和用量 |
-| `TOOL_USE` | 校验整批调用，按工作区工具定义派发，再把结果按原顺序交给模型 |
+| `STOP` | 没有后续消息时以正文进入验收，保留原始内容块和用量 |
+| `TOOL_USE` | 校验整批业务调用，按工具定义派发并按原顺序反馈。独立的工作区终结声明进入完成流程 |
 | `LENGTH` | 返回 `TRUNCATED`，保留部分回复，不执行任何工具 |
 | `ERROR`、`ABORTED` | 保留模型报告，分别返回 `MODEL_FAILED`、`CANCELLED` |
 
-工具协议里的 ID 只在一条模型回复内唯一。运行时为每次执行分配独立 ID，用于工具观察、资源关联和审批回执，发回模型的结果仍引用原 ID。现有 `Tool.Spec` 声明必填字符串参数。无效 JSON 和非字符串参数会让整个批次在派发前返回 `REJECTED`。授权拒绝和缺少必填字段可通过错误结果反馈给模型。工具增量和未结束的回复都不会触发派发。
+工具协议里的 ID 只在一条模型回复内唯一。运行时为每次执行分配独立 ID，用于工具观察、资源关联和审批回执，发回模型的结果仍引用原 ID。无效 JSON 或已声明参数的类型错误会在派发前拒绝整批。缺少顶层必填字段等问题可通过工具错误反馈给模型。参见[结构化参数](#公开参数与私有输入)。增量和未结束的回复不会触发派发。
 
 ### 持续会话与历史
 
-`chat.messages()` 是会话内的原始消息快照，`result.messages()` 只包含本次新产生的消息。给 `harness.conversation(store, inputs...)` 或 `space.conversation(store, inputs...)` 传入同一份 [ConversationStore](../src/main/java/online/putl/harness/ConversationStore.java) 可继续会话。用户消息、模型完整回复和工具结果批次分别在完成时落入存储。流式增量和诊断监听器不承担持久化职责。存储失败时不要自动重试有副作用的任务。
+`result.messages()` 仅含本次新增消息，`chat.messages()` 包含活动分支的原始消息，`chat.entries()` 包含所有分支的条目。模型路径记录用户任务、完整助手消息与真实工具结果。展示前由应用按用户权限筛选。工作区指令、临时资料和可用工具每轮重新生成。
 
-模型路径保留用户任务、完整助手消息和实际工具结果。工作区指令、临时资料和可用工具每轮重新生成。发给模型时优先保留当前任务，再按上下文预算从最近的完整问答开始选择。审批暂停、截断、失败和缺少结果的记录留在历史里，不补造工具结果。自定义 `runtime(plan)` 的角色可以变化，因此不会把之前提交的历史自动发给各阶段。阶段间通过显式成果交接。
+默认单角色会话从最近的完整问答开始选择历史。在绑定资源的工作区，框架只投影[来源仍获授权的问答](workspace.md#追问与资源范围)，不会把原始工具结果直接跨任务重放。审批暂停、截断和失败等记录仍可审计。显式指定 `plan(...)` 时，阶段通过[已提交成果](workspace.md#5-同一套规范如何用于写作)交接，不自动传递先前任务的私有历史。
 
-`context.authorizingRequests(turn -> ...)` 和请求预算估算器都能通过 `turn.modelInput()` 读取本轮实际模型输入，包括入选的旧消息。发送前需要重新检查旧内容的权限。日志和界面只能使用应用允许展示的字段。会话内的不同任务串行执行，同一 Call 的多个取值者共享执行结果。
+用 `chat.branch(entryId)` 从指定条目继续，`chat.compact(summary, keepLastPrompts)` 为历史前缀提供应用生成的摘要。两个操作都保留原始消息，也不会撤销工具写入。存在待恢复记录时不能分支或压缩。详见[历史、分支与恢复](history.md)。
 
 ## 宿主决策
 
@@ -58,7 +89,7 @@ try (var chat = harness.conversation()) {
 
 ### 一次决策发出多个调用
 
-先通过 `maxCallsPerTurn(n)` 允许多个调用。模型适配器取到完整响应后，单项返回 `Use`，多项返回 `Decision.batch(a, b)`。需要私有输入时用 `new Decision.Batch(List.of(useA.withInput(dtoA), useB.withInput(dtoB)))`。用量只在最外层附加一次。断流或缺少结束信号时抛出适配异常，避免执行半份计划。
+通过 `maxCallsPerTurn(n)` 设置单轮上限。模型适配器返回含多个 `ToolCallBlock` 的完整 `AssistantMessage`。宿主决策源可返回 `Decision.batch(a, b)`，有私有输入时用 `new Decision.Batch(List.of(useA.withInput(dtoA), useB.withInput(dtoB)))`。断流或缺少终止信号时适配器应报错，避免只执行部分计划。
 
 - 默认工具为 `SINGLE`，必须独占本轮。`SERIAL` 按原序单独执行，相邻的 `PARALLEL` 调用在 `maxConcurrency(n)` 内并行。默认每轮和并发上限都是 1。并发度为 1 时仍可批量决策。
 - 每个模型决策耗一轮，所有阶段共享 `maxTurns`、`maxToolCalls` 和 `maxConflictReplans`。工具总额度默认跟随 `maxTurns`，通过整批检查后按项预留，拒绝和失败也消耗额度。启用多调用时，`@turn` 列出 `maxCalls` 与 `singleOnly`。
@@ -67,7 +98,22 @@ try (var chat = harness.conversation()) {
 
 ### 执行前审批
 
-启用模式目录后，本轮有工具时，框架把 `@approval` 放在环境规则之后、角色之前。它是必需指令，计入上下文预算，已包含在 `messages()` 中。适配器若自行过滤块来源，须保留这项指令。模型看到的工具名称和公开参数不变。提示只用于规划，最终决定由运行时获取。
+通过 `HarnessBuilder.toolPolicy(...)` 注册可重复的 [ToolExecutionPolicy](../src/main/java/online/putl/harness/runtime/tool/ToolExecutionPolicy.java)，适合校验当前权限或目标状态。它与工作区的 `context.guard(...)` 一起生效。运行时可能多次检查这些条件，把交互确认放到 `Approval.review` 中。
+
+```java
+var harness = Harness.builder()
+        .model(client)
+        .tool(edit, ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH)
+                .callMaterial(invocation -> invocation.call().jsonArguments().get("version")))
+        .toolPolicy(invocation -> access.permits(invocation))
+        .workspace(workspace)
+        .standardApprovals()
+        .build();
+```
+
+上例假设 `edit` 需要版本参数，工作区已绑定 `Communication.deferTools`。启用审批模式后，每个业务工具都需要 `ReviewSpec`。`standardApprovals()` 默认采用人工确认模式，低风险工具直接通过，其余交给宿主确认。选择完全访问模式前由应用核验用户资格，原有的工具权限检查仍然生效。也可以用 `approvalMode(...)` 注册自定义策略并通过 `defaultApproval(id)` 指定默认模式。
+
+本轮有工具时，运行时将已启用的审批规则作为必需指令 `@approval` 计入上下文预算。提示用于规划，实际决定由工具执行层取得。
 
 1. 当前阶段先检查调用 ID、额度、独占工具与重复保护。通过后按原始项数预留一次额度。未配置审批和内置完全访问保留原派发路径。
 2. 其余模式先对整批预检。只向 `Approval.review` 提供可执行项和显式投影的材料。`authorize` 只做一次业务准入，`guard`、目标及资源权限可重复检查。无效项保留原位置。
@@ -77,7 +123,7 @@ try (var chat = harness.conversation()) {
 
 `ReviewSpec.of(risk)` 只声明风险。对 `Tool.bound`，可用 `.material(Edit::reviewMaterial)` 向审批策略提供必要的摘要。若需把不可变的原命令交给受信宿主保存待办，须单独启用 `.allowInputHandoff()`。仅提供摘要时，策略可以直接允许或拒绝，但不能把原命令交给宿主。普通工具没有私有命令，仍可申请人工确认。
 
-无法交接的组合返回 `REJECTED`，应拆开提出。没有通信渠道或未提供引用时返回 `DENIED`，空白引用或保存异常返回 `RUNTIME_FAILED`。原先通过 `Communication.approve` 进行的同步确认请移至 `Approval.review`。用 `ReviewSpec.callMaterial` 从已准入调用的参数和绑定目标提取审查材料，或用 `material` 投影宿主私有命令。同一动作只使用一条确认路径。
+无法交接的组合返回 `REJECTED`。没有通信渠道或未提供引用时返回 `DENIED`，空白引用或保存异常返回 `RUNTIME_FAILED`。同步确认也通过 `Approval.review` 处理。用 `ReviewSpec.callMaterial` 从已准入调用的参数和绑定目标提取审查材料，或用 `material` 投影宿主私有命令。同一动作只使用一条确认路径。
 
 ### 审批后的恢复
 
@@ -110,19 +156,17 @@ try (var chat = harness.conversation(store)) {
 
 ### 实现会话存储
 
-`ConversationStore.memory()` 只在进程内保留状态。跨进程使用时，按已验证的用户、工作区和对话隔离存储，保留完整消息、私有恢复记录和已处理回执。业务命令、审批人与业务幂等键由应用单独保存。
+默认使用 `ConversationStore.memory()`。需要跨进程恢复时，可用 `ConversationStore.jsonl(privatePath)`，或注入应用实现的 [ConversationStore](../src/main/java/online/putl/harness/ConversationStore.java)。按已验证的用户、工作区和会话隔离存储。文件包含完整正文、工具参数、审批恢复状态与回执，路径由可信应用选择。恢复时沿用同一身份、工作区和会话配置。
 
-1. `load()` 返回不可变的同版本快照。`acquire()` 为一次提交申请独占写入权，并发占用时快速失败。关闭或进程退出时释放，用户审批等待期间不占用写入权。
-2. `Writer.commit(expectedVersion, change)` 在同一事务中核对版本，追加消息，替换当前恢复记录，加入新回执，并递增版本。空的恢复记录表示清除原记录。可参考[内存实现](../src/main/java/online/putl/harness/MemoryConversationStore.java)。持久化实现应防止过期写入者继续提交。
-3. 每次交接使用本会话内唯一的私有引用。业务提交与会话回填可分开完成。应用在业务提交时原子保存幂等回执，断线后查回执并重试回填。切勿让客户端直接提交模型工具结果或凭引用执行操作。
+`load()` 返回不可变快照，`acquire()` 取得单次提交的独占写入权。自定义实现可用 `snapshot.next(change)` 计算新状态，在同一事务内核对版本并保存条目、分支位置、恢复点和回执。不要依赖流式监听器重建历史。业务提交与会话回填分开完成，断线后先对账，再按同一私有引用补录结果。详见[会话存储](history.md)。
 
 ### 读取本轮剩余额度
 
 需要在宿主决策中使用额度时，普通决策源可覆写 `decide(request, budget)`，流式决策源可覆写 `stream(request, budget, onText)`。两个接口都保留原抽象方法，供不传额度的调用方使用。
 
-[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) 的 `remainingTurns()` 包括当前轮，`remainingToolCalls()` 是跨阶段共享的剩余调用数，`maxCallsThisTurn()` 取总余额与单轮上限的较小值。工具余额为 0 时不再向模型发送工具声明，已完成的调用仍然配对保留，模型可以继续回答。历史可能因切换阶段或裁剪而减少，适配器应直接读取[额度快照](design-0.4.0.md#53-模型适配器如何获知剩余额度)。
+[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) 的 `remainingTurns()` 包括当前轮，`remainingToolCalls()` 是跨阶段共享的剩余调用数，`maxCallsThisTurn()` 取总余额与单轮上限的较小值。工具余额为 0 时，循环停止提供业务工具声明，仍可保留完整交换供模型回答。工作区的终结声明单独处理，不派发业务操作。
 
-渠道估算器需要这些数字时，使用 `Harness.Builder.requestBudgetForTurn(window, reservedOutput, (request, budget) -> ...)`。外发授权通过后，估算器与宿主决策源收到同一份请求和快照。它与 `requestBudget(...)` 共用一个窗口，最后一次设置生效。
+渠道估算器需要这些数字时，在构建器上使用 `requestBudgetForTurn(window, reservedOutput, (request, budget) -> ...)`。外发授权通过后，估算器可通过 `request.modelInput()` 读取实际模型输入。它与 `requestBudget(...)` 共用一个窗口，最后一次设置生效。
 
 ### 工作区代号与来源
 
@@ -140,6 +184,7 @@ try (var chat = harness.conversation(store)) {
 | --- | --- |
 | `Tool.Result.next(output)` | 保存正文和证据，仍有轮次时组装下一轮请求 |
 | `Tool.Result.conflict(safeMessage)` | 返回 `CONFLICT` 观察，仅用于可披露且确定没有写入的条件冲突 |
+| `Tool.Result.failed(safeMessage)` | 将可安全保存和发送的错误交给模型。配置 `stopOnToolFailure()` 时停止本次运行 |
 | `Tool.Result.denied()` | 返回通用 `DENIED` 观察，不产生来源 |
 | `Tool.Result.complete(finish)` | 用本轮实际发送的请求执行阶段验收、权限检查和版本提交。验收通过后可进入下一阶段 |
 | `Tool.Result.pause(reference)` | 结束本次运行，返回 `NEEDS_INPUT` 和仅供宿主读取的 `pauseReference()`。后续阶段不启动 |
@@ -148,7 +193,29 @@ try (var chat = harness.conversation(store)) {
 
 ### 公开参数与私有输入
 
-`Tool.Spec.parameters()` 继续声明必填字符串。公开的 `Tool.Call` 会出现在工具历史里，包括调用 ID。宿主适配器将可选字段、嵌套列表和长正文解析为不可变 DTO，再通过 `withInput` 绑定。私有输入不进入工具历史。示例中缺失替换文本会被拒绝，空字符串则表示用户要求删除。
+模型只能提供公开参数。需要在执行前生成不可变命令时，使用 `Tool.prepared(spec, authorize, factory, handler)`。权限通过后，`factory` 读取当前状态并返回 `Optional.of(command)`，返回空值会拒绝该项。准备阶段不得写入。审核器通过 `ReviewSpec.material(...)` 获得命令的预览，允许后处理器接收原命令并在提交时复核版本。交给外部审批前仍需显式启用 `allowInputHandoff()`。参见[文件修改工具](../examples/coding-assistant/src/main/java/online/putl/example/coding/CodingTools.java)。
+
+[Tool.Spec](../src/main/java/online/putl/harness/runtime/tool/Tool.java) 接收不可变的 `JsonObject` 参数定义。模型和本地执行共用同一份定义。只需必填字符串时，可以用 `Map.of("path", "文件路径")` 简写。包含数字、布尔值、嵌套对象或数组时，用 `invocation.call().jsonArguments()` 读取原类型。纯文本便捷方法 `arguments()` 遇到非字符串会报错。
+
+```java
+var schema = JsonObject.of(Map.of(
+        "type", "object",
+        "properties", Map.of(
+                "chapters", Map.of("type", "array", "items", Map.of("type", "integer")),
+                "includeNotes", Map.of("type", "boolean")),
+        "required", List.of("chapters"),
+        "additionalProperties", false));
+var spec = new Tool.Spec("outline", "获取章节大纲", schema);
+var outline = Tool.of(spec, invocation -> canRead(invocation.role()), invocation -> {
+    var args = invocation.call().jsonArguments();
+    var chapters = (List<?>) args.get("chapters");
+    return book.outline(chapters, Boolean.TRUE.equals(args.get("includeNotes")));
+});
+```
+
+本地支持的 [Schema 子集](../src/main/java/online/putl/harness/runtime/tool/ToolSchema.java) 要求根为对象。对象声明 `properties`，数组声明 `items`，各节点可用 `enum`。对象支持 `required` 和布尔型 `additionalProperties`。未支持的约束在创建定义时报告。业务范围、所有权和版本仍由应用校验。
+
+公开参数会出现在工具历史里。宿主决策源若需附加私有命令，可用 `Tool.bound` 和 `withInput` 传入不可变 DTO。下例的空字符串表示删除选区。
 
 ```java
 record Edit(String original, String replacement) {}
@@ -182,7 +249,7 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 
 ### 撤权后的历史
 
-`view.disable("edit")` 阻止本轮执行该工具。需要禁止向模型继续发送以前的读取结果时，在工作区注册 `context.authorizingRequests(...)`，对已选入的完整请求复核当前权限，返回 `false` 时本轮停止。工具请求、用户审批与最终写入分别在对应边界复核，见[开关、授权与写入](workspace.md#开关授权与写入)。
+`view.disable("edit")` 控制后续工具可用性。工作区按当前来源与 `SEND` 权限选择可重放的历史。对于外部资料、工具正文或额外业务规则，注册 `context.authorizingRequests(...)` 复核 `turn.modelInput()` 中的完整请求，返回 `false` 会在发送前停止。写入时的权限与版本校验见[开关、授权与写入](workspace.md#开关授权与写入)。
 
 ### 按版本分段读取
 

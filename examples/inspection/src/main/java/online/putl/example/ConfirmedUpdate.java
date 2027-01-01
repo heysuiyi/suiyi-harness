@@ -2,7 +2,7 @@ package online.putl.example;
 
 import online.putl.harness.Communication;
 import online.putl.harness.Harness;
-import online.putl.harness.HarnessRuntime;
+import online.putl.harness.AgentPlan;
 import online.putl.harness.Role;
 import online.putl.harness.TaskRequest;
 import online.putl.harness.Workspace;
@@ -94,7 +94,7 @@ public final class ConfirmedUpdate {
                             }));
                 }).build();
         var operator = new Role("operator", "Request approval before changes", Set.of("propose"));
-        return Harness.builder().workspace(workspace).runtime(HarnessRuntime.sequence(operator))
+        return Harness.builder().workspace(workspace).plan(AgentPlan.sequence(operator))
                 .decisions(r -> new Decision.Use(new Tool.Call("p", "propose", Map.of(
                         "ref", r.resources().targets().get(0).token(), "limit", "35")))).build();
     }

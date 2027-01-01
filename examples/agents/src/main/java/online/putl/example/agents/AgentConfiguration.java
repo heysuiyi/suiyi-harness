@@ -26,7 +26,7 @@ final class AgentConfiguration {
         }
     }
 
-    private Harness.Builder settings(AgentDefinition identity) {
+    private HarnessBuilder settings(AgentDefinition identity) {
         var prefix = identity.name() + ".";
         var options = HarnessOptions.builder().runtime(r -> r
                 .maxTurns(Integer.parseInt(config.getProperty(prefix + "max-turns")))

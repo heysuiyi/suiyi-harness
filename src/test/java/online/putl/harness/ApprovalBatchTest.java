@@ -61,11 +61,11 @@ class ApprovalBatchTest {
                 return Tool.Result.next(new Observation.Output("ok"));
             });
 
-    private Harness.Builder builder(Decision decision) {
+    private HarnessBuilder builder(Decision decision) {
         return builder(decision, review);
     }
 
-    private Harness.Builder builder(Decision decision, ReviewSpec<? super Edit> spec) {
+    private HarnessBuilder builder(Decision decision, ReviewSpec<? super Edit> spec) {
         return Harness.builder().standardApprovals().workspace(ctx -> ctx.communication(channel))
                 .tool(tool, SERIAL, spec).maxCallsPerTurn(8).maxToolCalls(8).maxTurns(2)
                 .traceLevel(TraceLevel.TOOLS).observe(e -> {
@@ -73,12 +73,43 @@ class ApprovalBatchTest {
                 }).decisions(thenFinish(decision, "ok"));
     }
 
-    private RunResult reviewed(Harness.Builder builder, Approval policy) {
+    private RunResult reviewed(HarnessBuilder builder, Approval policy) {
         var h = builder.approvalMode("review", "Reviewer", "review", request -> {
             reviews++;
             return policy.review(request);
         }).build();
         try (var s = h.conversation()) { return s.prompt(TASK).approvalMode("review").result(); }
+    }
+
+    @Test void approvalAndExecutionShareOnePrivateCommandAndRejectCallerSubstitution() {
+        var command = new Edit("private-version", "preview");
+        var preparations = new AtomicInteger();
+        var edit = Tool.prepared(spec("edit", "Save draft"), i -> true, i -> {
+            preparations.incrementAndGet();
+            return Optional.of(command);
+        }, (i, captured, progress) -> {
+            assertSame(command, captured);
+            writes.add(captured.target());
+            return Tool.Result.next(new Observation.Output("ok"));
+        });
+        var builder = Harness.builder().standardApprovals().workspace(ctx -> ctx.communication(channel))
+                .tool(edit, SERIAL, review).decisions(thenFinish(useTool("id", "edit"), "ok"));
+        var result = reviewed(builder, request -> request.decide(item -> {
+            assertEquals(new Diff("preview"), item.material(Diff.class).orElseThrow());
+            return ALLOW;
+        }));
+        assertEquals(COMPLETED, result.status());
+        assertEquals(List.of("private-version"), writes);
+        assertEquals(1, preparations.get());
+        assertEquals(NEEDS_INPUT, builder.build().run(TASK).result().status());
+        assertSame(command, saved.get(0).items().get(0).command().orElseThrow().input(Edit.class).orElseThrow());
+        var invalid = builder.decisions(thenFinish(edit(9), "ok")).build().run(TASK).result();
+        assertEquals(Observation.Status.INVALID_ARGUMENTS, invalid.observations().get(0).status());
+        var denied = builder.decisions(thenFinish(useTool("id", "edit"), "ok"))
+                .toolPolicy(i -> false).build().run(TASK).result();
+        assertEquals(Observation.Status.DENIED, denied.observations().get(0).status());
+        assertEquals(2, preparations.get());
+        assertEquals(1, writes.size());
     }
 
     @Test void threeReadsAndThreeEditsUseTwoDecisionsAndOneHostReceipt() {

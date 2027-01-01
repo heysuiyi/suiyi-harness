@@ -76,7 +76,9 @@ record ResourceAdapters(ResourceDirectory directory) implements ResourceTools {
     @Override public Tool<Void> on(String provider, Tool.Spec spec, Predicate<ResourceCall> authorize,
                                    Function<ResourceCall, Tool.Result> execute) {
         directory.requireProvider(provider, false);
-        if (!spec.parameters().containsKey("ref")) throw new IllegalArgumentException("Missing ref parameter");
+        if (!(spec.parameters().get("properties") instanceof Map<?, ?> fields) || !fields.containsKey("ref")) {
+            throw new IllegalArgumentException("Missing ref parameter");
+        }
         Objects.requireNonNull(authorize);
         Objects.requireNonNull(execute);
         return Tool.of(spec, i -> false, new Adapter((stage, call) -> stage.canUse(provider, call), (binding, i) -> {

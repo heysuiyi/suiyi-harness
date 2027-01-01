@@ -20,7 +20,7 @@ class DeadlineTest {
     private final AtomicLong now = new AtomicLong(Long.MAX_VALUE - 5);
     private final Deadline deadline = new Deadline(Duration.ofNanos(10), now::get);
 
-    private Harness.Builder timed(Deadline limit) {
+    private HarnessBuilder timed(Deadline limit) {
         return Harness.builder().workspace(c -> {
             c.communication(new Communication() {
                 @Override public boolean cancelled() { return limit.getAsBoolean(); }
@@ -32,7 +32,7 @@ class DeadlineTest {
     @Test void stagesShareTimeEvenAcrossClockWrap() {
         var first = new Role("first", "publish", Set.of(), Set.of("result"), Set.of("result"));
         var second = new Role("second", "check", Set.of(), Set.of("result"), Set.of());
-        var result = timed(deadline).maxTurns(2).runtime(HarnessRuntime.sequence(first, second)).decisions(r -> {
+        var result = timed(deadline).maxTurns(2).plan(AgentPlan.sequence(first, second)).decisions(r -> {
             if (r.context().roleId().equals("first")) {
                 now.addAndGet(6);
                 assertFalse(r.cancelled().getAsBoolean());
