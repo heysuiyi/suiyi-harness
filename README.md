@@ -2,7 +2,7 @@
 
 Java 17+ 的 Agent 运行时。用 `run()` 完成一次任务，打开 `Conversation` 后可多次调用 `prompt()`。模型、工具、工作区、审批和存储可以独立装配。核心通过构造参数和接口接收依赖，使用 Jackson 编解码数据，在普通 Java 和 Spring 应用中都能运行。
 
-[编程助手](examples/coding-assistant/README.md) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [架构与职责](docs/README.md#pijava-和-spring-的分工) · [开发文档](docs/README.md)
+[0.5.0 升级指南与已知限制](docs/release-0.5.0.md) · [编程助手](examples/coding-assistant/README.md) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [架构与职责](docs/README.md#pijava-和-spring-的分工) · [开发文档](docs/README.md)
 
 ## 快速开始
 
@@ -79,8 +79,8 @@ java -cp target/classes examples/model/ResumeWriting.java --save-only
 ```powershell
 mvn install
 mvn -f examples/agents/pom.xml verify
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.agents.WritingExample
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.agents.BatchWritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0.jar" online.putl.example.agents.WritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0.jar" online.putl.example.agents.BatchWritingExample
 ```
 
 `WritingExample` 先输出写作建议、独立审稿报告和选区预览，随后演示原有提案流程。`BatchWritingExample` 用同一组两篇初稿分别演示本人确认、代审与完全访问。
@@ -100,7 +100,7 @@ java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml verify
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.5.0.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址，试试这两个操作。
@@ -112,13 +112,13 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.
 
 ### 用于其他项目
 
-在本仓库根目录执行 `mvn install` 将当前开发版安装到本机 Maven 仓库，然后在业务项目中声明依赖。
+已配置项目 Maven 私服时，直接在业务项目中声明依赖。也可以检出 `v0.5.0`，在仓库根目录执行 `mvn install` 安装到本机 Maven 仓库。升级自 0.4.x 时请先按[升级指南](docs/release-0.5.0.md)迁移调用方并重新编译。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.5.0-SNAPSHOT</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -444,7 +444,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "../../target/suiyi-harness-0.5.0-SNAPSHOT.jar"
+$jar = "../../target/suiyi-harness-0.5.0.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate

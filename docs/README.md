@@ -1,6 +1,6 @@
 # suiyi-harness 开发指南
 
-[安装与快速开始](../README.md) · [模型接入](model.md) · [执行循环](loop.md) · [会话历史](history.md) · [工作区](workspace.md)
+[0.5.0 发布说明与升级指南](release-0.5.0.md) · [安装与快速开始](../README.md) · [模型接入](model.md) · [执行循环](loop.md) · [会话历史](history.md) · [工作区](workspace.md)
 
 ## 按任务查找
 
@@ -79,7 +79,7 @@ try (var space = harness.openWorkspace(workspaceId, verifiedScope);
 
 ## 历史版本
 
-以下文档保留当时发布的接口和设计。当前开发版的用法见页面顶部的专题指南。
+以下文档保留当时发布的接口和设计。当前版本的用法见页面顶部的专题指南。
 
 - [0.4.2 发布说明](release-0.4.2.md) · [工具审批](design-0.4.2.md) · [验证记录](progress-0.4.2.md)
 - [0.4.1 发布说明](release-0.4.1.md) · [Agent 与技能](design-0.4.1.md) · [验证记录](progress-0.4.1.md)

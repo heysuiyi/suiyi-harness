@@ -89,7 +89,7 @@ HTTP 默认总超时两分钟，包含读取响应体。单次响应上限为 16
 
 ```powershell
 mvn package
-java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" -cp target/suiyi-harness-0.5.0-SNAPSHOT.jar examples/model/Generate.java
+java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" -cp target/suiyi-harness-0.5.0.jar examples/model/Generate.java
 ```
 
 [Generate.java](../examples/model/Generate.java) 第一轮只声明可读稿件的工具，模型返回带有调用 ID 的 `ToolCallBlock`。示例检查工具名和稿件 ID，提供固定的读取结果。第二轮按顺序传入系统指令、用户问题、第一轮完整回复和工具结果。应用只打印正文增量与最后的统计信息。
