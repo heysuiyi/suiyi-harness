@@ -113,7 +113,7 @@ try (var chat = harness.conversation(store)) {
 `ConversationStore.memory()` 只在进程内保留状态。跨进程使用时，按已验证的用户、工作区和对话隔离存储，保留完整消息、私有恢复记录和已处理回执。业务命令、审批人与业务幂等键由应用单独保存。
 
 1. `load()` 返回不可变的同版本快照。`acquire()` 为一次提交申请独占写入权，并发占用时快速失败。关闭或进程退出时释放，用户审批等待期间不占用写入权。
-2. `Writer.commit(expectedVersion, change)` 在同一事务中核对版本，追加消息，替换当前恢复记录，加入新回执，并递增版本。空的恢复记录表示清除原记录。可参考 `Snapshot.apply`。持久化实现应防止过期写入者继续提交。
+2. `Writer.commit(expectedVersion, change)` 在同一事务中核对版本，追加消息，替换当前恢复记录，加入新回执，并递增版本。空的恢复记录表示清除原记录。可参考[内存实现](../src/main/java/online/putl/harness/MemoryConversationStore.java)。持久化实现应防止过期写入者继续提交。
 3. 每次交接使用本会话内唯一的私有引用。业务提交与会话回填可分开完成。应用在业务提交时原子保存幂等回执，断线后查回执并重试回填。切勿让客户端直接提交模型工具结果或凭引用执行操作。
 
 ### 读取本轮剩余额度

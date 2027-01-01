@@ -70,7 +70,7 @@ public final class Harness {
 
     /** The application filters this catalog and verifies the user's choice on every submission. */
     public List<ApprovalDescriptor> approvalModes() { return approvals.descriptors; }
-    public Optional<String> defaultApprovalId() { return approvals.defaultId; }
+    public Optional<String> defaultApprovalId() { return approvals.defaultId(); }
 
     public Conversation conversation(Object... inputs) {
         return conversation(ConversationStore.memory(), inputs);

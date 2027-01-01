@@ -27,12 +27,12 @@ final class ModelHistory {
         return selected.stream().flatMap(List::stream).toList();
     }
 
-    // Stop at the prompt boundary. Never fabricate a result for a paused or uncertain write.
     private static boolean failed(Message message) {
         return message instanceof AssistantMessage reply
                 && (reply.stopReason() == StopReason.ERROR || reply.stopReason() == StopReason.ABORTED);
     }
 
+    // Stop at the prompt boundary. Never fabricate a result for a paused or uncertain write.
     private static boolean complete(List<Message> prompt, boolean settled) {
         if (prompt.size() < 2) return false;
         int pending = 0;

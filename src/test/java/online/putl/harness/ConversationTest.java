@@ -37,6 +37,27 @@ class ConversationTest {
         return request.messages().stream().filter(m -> !(m instanceof SystemMessage)).toList();
     }
 
+    @Test void memoryStorePreservesSnapshotsAndFencesClosedOrOutdatedWriters() {
+        var store = ConversationStore.memory();
+        var original = store.load();
+        var first = store.acquire();
+        var question = ConversationStore.Change.append(List.of(UserMessage.text("check")));
+        try (first) {
+            first.commit(original.version(), question);
+            assertThrows(ConcurrentModificationException.class, () -> first.commit(original.version(), question));
+            assertThrows(IllegalStateException.class, store::acquire);
+        }
+        var submitted = store.load();
+        try (var second = store.acquire()) {
+            assertThrows(IllegalStateException.class, () -> first.commit(submitted.version(), question));
+            second.commit(submitted.version(), ConversationStore.Change.append(List.of(AssistantMessage.text("ok"))));
+        }
+        assertTrue(original.messages().isEmpty());
+        assertEquals(question.messages(), submitted.messages());
+        assertEquals(2, store.load().messages().size());
+        assertEquals(2, store.load().version());
+    }
+
     @Test void fullExchangeSurvivesReopeningWithoutReplayingWorkspaceOrReexecutingTools() {
         var requests = new ArrayList<ModelRequest>();
         var executionIds = new HashSet<String>();

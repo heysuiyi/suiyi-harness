@@ -10,7 +10,7 @@ final class ApprovalRegistry {
 
     private final Map<String, Approval> modes;
     final List<ApprovalDescriptor> descriptors;
-    final Optional<String> defaultId;
+    private final Optional<String> defaultId;
 
     ApprovalRegistry(List<Registration> registrations, List<String> defaults) {
         var index = new HashMap<String, Approval>();
