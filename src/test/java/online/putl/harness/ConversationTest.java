@@ -167,6 +167,24 @@ class ConversationTest {
         assertEquals(Observation.Status.INVALID_ARGUMENTS, result.observations().get(2).status());
     }
 
+    @Test void onlyAdmittedModelCallsCanProjectArgumentsAndPinnedTargetsForReview() {
+        var spec = ReviewSpec.of(RiskLevel.HIGH).callMaterial(i ->
+                i.target().orElseThrow() + "/" + i.call().arguments().get("id"));
+        var harness = Harness.builder().workspace(c -> c.contribute(v -> v.target("read", "book")))
+                .tool(Tool.of(READ, i -> "a".equals(i.call().arguments().get("id")), i -> "draft"), SERIAL, spec)
+                .maxCallsPerTurn(2).approvalMode("review", "Review", "Check material", r -> {
+                    assertEquals(1, r.items().size());
+                    assertEquals("book/a", r.items().get(0).material(String.class).orElseThrow());
+                    return r.decide(item -> ApprovalDecision.ALLOW);
+                }).defaultApproval("review")
+                .model(ModelClient.of(request -> dialogue(request).size() == 1
+                        ? use(read("1", "a"), read("2", "b")) : AssistantMessage.text("ok"))).build();
+        var result = harness.run("review").result();
+        assertEquals(COMPLETED, result.status());
+        assertEquals(List.of(Observation.Status.SUCCESS, Observation.Status.DENIED),
+                result.observations().stream().map(Observation::status).toList());
+    }
+
     @Test void approvalDefersExactlyOnceAndTheFollowingPromptCannotReplayTheOutstandingWrite() {
         var pending = new ArrayList<PendingBatch>();
         var receipt = new Communication() {

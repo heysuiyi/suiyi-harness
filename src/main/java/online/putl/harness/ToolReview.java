@@ -78,7 +78,7 @@ final class ToolReview {
         // exact input against the tool's class before it reaches the heterogeneous candidate list.
         @SuppressWarnings("unchecked")
         ApprovalItem item(int index, ApprovalTool tool) {
-            return ((ReviewSpec<Object>) spec).item(index, tool, use.data().value());
+            return ((ReviewSpec<Object>) spec).item(index, tool, admission.invocation(), use.data().value());
         }
     }
 
@@ -214,7 +214,7 @@ final class ToolReview {
                     batch.defer(Optional.empty());
                     return;
                 }
-                var command = new PendingBatch.Command(candidate.use.call(), candidate.admission.target(),
+                var command = new PendingBatch.Command(candidate.use.call(), candidate.admission.invocation().target(),
                         candidate.binding.resource(), input);
                 items.add(new PendingBatch.Item(indexed[i], Optional.of(command), Optional.empty()));
             }

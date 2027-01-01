@@ -77,7 +77,7 @@ try (var chat = harness.conversation()) {
 
 `ReviewSpec.of(risk)` 只声明风险。对 `Tool.bound`，可用 `.material(Edit::reviewMaterial)` 向审批策略提供必要的摘要。若需把不可变的原命令交给受信宿主保存待办，须单独启用 `.allowInputHandoff()`。仅提供摘要时，策略可以直接允许或拒绝，但不能把原命令交给宿主。普通工具没有私有命令，仍可申请人工确认。
 
-无法交接的组合返回 `REJECTED`，应拆开提出。没有通信渠道或未提供引用时返回 `DENIED`，空白引用或保存异常返回 `RUNTIME_FAILED`。旧 `Communication.approve` 与处理器内 `pause` 仍可在旧入口使用。迁移时移除同一动作的旧交互，避免重复要求确认。
+无法交接的组合返回 `REJECTED`，应拆开提出。没有通信渠道或未提供引用时返回 `DENIED`，空白引用或保存异常返回 `RUNTIME_FAILED`。原先通过 `Communication.approve` 进行的同步确认请移至 `Approval.review`。用 `ReviewSpec.callMaterial` 从已准入调用的参数和绑定目标提取审查材料，或用 `material` 投影宿主私有命令。同一动作只使用一条确认路径。
 
 ### 读取本轮剩余额度
 

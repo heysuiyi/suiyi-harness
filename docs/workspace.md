@@ -257,7 +257,7 @@ flowchart TD
 
 目标标识由宿主保存，不进入模型请求和输入轨迹。工具在审批前、审批后分别复核本轮标识。标识改变、增加或消失时，旧调用会得到 `DENIED` 观察。其他工具的目标变化不影响本次调用。审批、业务检查和处理器通过 `invocation.target()` 取得原始标识。未绑定目标的工具返回 `Optional.empty()`。`disable` 和 `target` 都检查注册名。引用未知工具或给同一工具声明冲突的目标时，构建本轮视图就会失败，返回 `RUNTIME_FAILED`。
 
-下面的宿主将修改目标固定为本次打开的一个文件。工具要求模型提交预期版本。业务服务提供当前阶段、版本和原子写入操作。需要审批时先绑定本次会话的通信渠道，再取 `context.communication()::approve`。未绑定时使用默认拒绝的渠道。
+下面的宿主将修改目标固定为本次打开的一个文件。工具要求模型提交预期版本。业务服务提供当前阶段、版本和原子写入操作。宿主通过 `approvalMode` 选择审批策略，通过 `callMaterial` 限定审批器可见的材料。
 
 ```java
 context.contribute(view -> {
@@ -272,11 +272,12 @@ context.guard(i -> {
     return expected.equals(project.version())
             && context.reads(i.role()).covers(path, expected, "text", 0, project.length());
 });
-context.tool(Tool.of(editSpec, context.communication()::approve,
-        i -> project.saveIfAuthorizedAndCurrent(i)));
+context.tool(Tool.of(editSpec, i -> project.canEdit(), project::saveIfAuthorizedAndCurrent),
+        ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH)
+                .callMaterial(i -> i.target().orElseThrow()));
 ```
 
-工具参数通过校验后，Runtime 在 `Tool.authorize` 前后分别检查动态开关、目标和 `guard`。这些检查可能多次执行，应保持无副作用。同步审批只在 `authorize` 中发起一次。未配置审批逻辑的 `Communication.approve` 默认拒绝。业务需把批准绑定到当前用户、会话、操作、目标版本和本次改动。处理器应使用本次绑定的标识，实际写入处仍需原子地核对版本和权限。
+工具参数通过校验后，Runtime 在审批前和派发时分别检查动态开关、目标和 `guard`。这些检查可能多次执行，应保持无副作用。`Tool.authorize` 负责准入，同步确认使用独立的 [Approval 策略](../examples/Approval.java)。业务需把批准绑定到当前用户、会话、操作、目标版本和本次改动。处理器应使用本次绑定的标识，实际写入处仍需原子地核对版本和权限。
 
 跨请求确认时，先授权“创建提案”这个操作。处理器保存提案并返回 `Tool.Result.pause(reference)`，当前运行随即结束，原会话可以关闭。用户确认时由宿主加载提案，重新验证身份、目标版本和权限，按业务幂等规则执行。需要继续对话时再发起新任务，显式提供允许回传的结果。引用本身不授予写入权限。
 

@@ -140,17 +140,13 @@ class WorkspaceModuleTest {
     }
 
     @Test void communicationFactoriesRunBeforeInitializersEvenWhenDeclaredLast() {
-        var approvals = new AtomicInteger();
-        var channel = new Communication() {
-            @Override public boolean approve(Tool.Invocation call) {
-                approvals.incrementAndGet();
-                return true;
-            }
-        };
+        var channel = new Communication() {};
         WorkspaceModule factory = w -> w.communication(c -> channel);
         WorkspaceModule late = w -> w.resource("late", c -> c.communication(channel));
-        WorkspaceModule action = w -> w.resource("action", c ->
-                c.tool(Tool.of(READ, c.communication()::approve, i -> "ok")));
+        WorkspaceModule action = w -> w.resource("action", c -> {
+            var bound = c.communication();
+            c.tool(Tool.of(READ, i -> bound == channel, i -> "ok"));
+        });
         var delayed = Workspace.builder().install(action).install(late);
         for (var workspace : List.of(Workspace.builder().install(factory).install(action),
                 Workspace.builder().install(action).install(factory), delayed)) {
@@ -158,7 +154,6 @@ class WorkspaceModuleTest {
                     .decisions(thenFinish(USE, "done")).build().run("test").result();
             assertEquals(workspace == delayed ? Observation.Status.DENIED : Observation.Status.SUCCESS,
                     result.observations().get(0).status());
-            assertEquals(workspace == delayed ? 0 : 1, approvals.getAndSet(0));
             assertEquals(COMPLETED, result.status());
         }
         var conflict = harness(Workspace.builder().resource("should-not-run", c -> fail())

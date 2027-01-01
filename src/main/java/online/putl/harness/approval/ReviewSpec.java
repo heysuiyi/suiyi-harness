@@ -1,15 +1,18 @@
 package online.putl.harness.approval;
 
+import online.putl.harness.runtime.tool.Tool;
+
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /** Immutable host configuration. Review material and handing a command to the host are separate opt-ins. */
 public final class ReviewSpec<T> {
     private final RiskLevel risk;
     private final boolean handoff;
-    private final Function<? super T, ?> projection;
+    private final BiFunction<Tool.Invocation, T, ?> projection;
 
-    private ReviewSpec(RiskLevel risk, boolean handoff, Function<? super T, ?> projection) {
+    private ReviewSpec(RiskLevel risk, boolean handoff, BiFunction<Tool.Invocation, T, ?> projection) {
         this.risk = Objects.requireNonNull(risk);
         this.handoff = handoff;
         this.projection = projection;
@@ -27,14 +30,21 @@ public final class ReviewSpec<T> {
 
     /** Only this projection is visible to the reviewer. The tool supplies the command type. */
     public <C extends T> ReviewSpec<C> material(Function<? super C, ?> project) {
-        return new ReviewSpec<>(risk, handoff, Objects.requireNonNull(project));
+        Objects.requireNonNull(project);
+        return new ReviewSpec<>(risk, handoff,
+                (call, input) -> input == null ? null : Objects.requireNonNull(project.apply(input)));
+    }
+
+    /** Project the validated arguments and pinned target, including calls proposed by a ModelClient. */
+    public ReviewSpec<T> callMaterial(Function<Tool.Invocation, ?> project) {
+        Objects.requireNonNull(project);
+        return new ReviewSpec<>(risk, handoff, (call, input) -> Objects.requireNonNull(project.apply(call)));
     }
 
     public RiskLevel risk() { return risk; }
     public boolean canDefer(Object input) { return input == null || handoff; }
 
-    public ApprovalItem item(int index, ApprovalTool tool, T input) {
-        var material = projection == null || input == null ? null : Objects.requireNonNull(projection.apply(input));
-        return new ApprovalItem(index, tool, material);
+    public ApprovalItem item(int index, ApprovalTool tool, Tool.Invocation call, T input) {
+        return new ApprovalItem(index, tool, projection == null ? null : projection.apply(call, input));
     }
 }

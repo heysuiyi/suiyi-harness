@@ -1,6 +1,8 @@
 package online.putl.harness;
 
+import online.putl.harness.approval.*;
 import online.putl.harness.client.Decision;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -24,21 +26,19 @@ class ToolTargetTest {
         var selected = new AtomicReference<>("internal/A#1");
         var approvals = new ArrayList<Tool.Invocation>();
         var writes = new ArrayList<String>();
-        var terminal = new Communication() {
-            @Override public boolean approve(Tool.Invocation action) {
-                approvals.add(action);
-                if (approvals.size() == 1) selected.set("internal/B#2");
-                return true;
-            }
-        };
-        var harness = Harness.builder().workspace(c -> {
-            c.communication(terminal);
+        Approval policy = request -> request.decide(item -> {
+            approvals.add(item.material(Tool.Invocation.class).orElseThrow());
+            if (approvals.size() == 1) selected.set("internal/B#2");
+            return ApprovalDecision.ALLOW;
+        });
+        var harness = Harness.builder().approvalMode("review", "Review", "Check target", policy)
+                .defaultApproval("review").workspace(c -> {
             c.contribute(view -> view.target("edit", selected.get()));
-            c.tool(Tool.of(EDIT, c.communication()::approve, invocation -> {
+            c.tool(Tool.of(EDIT, i -> true, invocation -> {
                 assertSame(approvals.get(1), invocation);
                 writes.add(invocation.target().orElseThrow());
                 return "updated";
-            }));
+            }), ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH).callMaterial(i -> i));
         }).decisions(request -> {
             assertFalse(request.toString().contains("internal/"));
             assertEquals(List.of(EDIT), request.tools());

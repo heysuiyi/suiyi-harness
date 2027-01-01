@@ -37,7 +37,6 @@ class ApprovalBatchTest {
             saved.add(batch);
             return save.apply(batch);
         }
-        @Override public boolean approve(Tool.Invocation i) { return fail("legacy prompt"); }
     };
 
     private static Decision.Use edit(int i) {

@@ -1,4 +1,7 @@
-import online.putl.harness.Communication;
+import online.putl.harness.approval.ApprovalDecision;
+import online.putl.harness.approval.ReviewSpec;
+import online.putl.harness.approval.RiskLevel;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.Harness;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
@@ -15,15 +18,14 @@ public class Approval {
         String key() { return id + "#" + version; }
     }
 
-    static final class Editor implements Communication {
+    static final class Editor {
         final AtomicReference<Draft> active = new AtomicReference<>(new Draft("A", 1, "first"));
         int writes;
 
-        @Override public boolean approve(Tool.Invocation action) {
-            String target = action.target().orElseThrow();
+        ApprovalDecision approve(String target) {
             System.out.println("Approval requested for " + target);
             if (target.equals("A#1")) active.set(new Draft("B", 1, "second"));
-            return true;
+            return ApprovalDecision.ALLOW;
         }
 
         String save(Tool.Invocation action) {
@@ -38,19 +40,22 @@ public class Approval {
     }
 
     public static void main(String[] args) {
+        var editor = new Editor();
         Workspace workspace = context -> {
-            var editor = context.input(Editor.class);
-            context.communication(editor);
             context.contribute(view -> {
                 var draft = editor.active.get();
                 view.fact("activeDraft", draft.id());
                 view.target("edit", draft.key());
             });
             var edit = new Tool.Spec("edit", "Update the active draft", Map.of("text", "Replacement text"));
-            context.tool(Tool.of(edit, context.communication()::approve, editor::save));
+            context.tool(Tool.of(edit, i -> true, editor::save), ExecutionMode.SERIAL,
+                    ReviewSpec.of(RiskLevel.HIGH).callMaterial(i -> i.target().orElseThrow()));
         };
 
-        var harness = Harness.builder().workspace(workspace).decisions(request -> {
+        var harness = Harness.builder().workspace(workspace)
+                .approvalMode("review", "Review", "Confirm the target",
+                        request -> request.decide(item -> editor.approve(item.material(String.class).orElseThrow())))
+                .defaultApproval("review").decisions(request -> {
             if (request.turn() == 1) return new Decision.Use(new Tool.Call("save", "edit", Map.of("text", "updated")));
             var result = request.observations().get(0);
             if (result.status() == Observation.Status.DENIED) {
@@ -59,8 +64,7 @@ public class Approval {
             return new Decision.Finish(result.text());
         }).build();
 
-        var editor = new Editor();
-        try (var session = harness.conversation(editor)) {
+        try (var session = harness.conversation()) {
             var first = session.prompt("Edit draft A.").result();
             System.out.println(first.status() + " - " + first.message());
             if (first.status() != RunResult.Status.NEEDS_INPUT || editor.writes != 0) throw new AssertionError();

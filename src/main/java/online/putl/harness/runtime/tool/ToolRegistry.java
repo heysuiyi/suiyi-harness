@@ -111,7 +111,10 @@ public final class ToolRegistry {
 
         public Optional<Observation> rejection() { return Optional.ofNullable(rejection); }
         public Optional<Exception> failure() { return Optional.ofNullable(failure); }
-        public Optional<String> target() { return invocation == null ? Optional.empty() : invocation.target(); }
+        public Tool.Invocation invocation() {
+            if (rejection != null) throw new IllegalStateException("Rejected tool call");
+            return invocation;
+        }
 
         /** Refresh the dynamic grant without repeating an interactive or expensive authorization. */
         public boolean permitted() {

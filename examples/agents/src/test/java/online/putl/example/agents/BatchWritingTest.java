@@ -1,6 +1,8 @@
 package online.putl.example.agents;
 
 import online.putl.harness.approval.*;
+import online.putl.harness.Role;
+import online.putl.harness.runtime.tool.Tool;
 import online.putl.harness.client.*;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.tool.ExecutionMode;
@@ -204,7 +206,9 @@ class BatchWritingTest {
     @Test void cooperativeTimeoutDoesNotAcceptALatePass() {
         service.delegate(delegated, clock.instant().plusSeconds(30));
         var tool = new ApprovalTool("edit_draft", "Edit", RiskLevel.NORMAL, ExecutionMode.SERIAL);
-        var item = ReviewSpec.of(RiskLevel.NORMAL).material((Fix f) -> f).item(0, tool, delegated);
+        var call = new Tool.Invocation(new Role("writer", "", Set.of(tool.name())),
+                new Tool.Call("edit", tool.name(), Map.of()), () -> false, Optional.empty());
+        var item = ReviewSpec.of(RiskLevel.NORMAL).material((Fix f) -> f).item(0, tool, call, delegated);
         var request = new ApprovalRequest(List.of(item), () -> false);
         var expired = new AtomicBoolean();
         var policy = new AgentApproval(service, material -> {

@@ -1,6 +1,8 @@
 package online.putl.harness;
 
+import online.putl.harness.approval.*;
 import online.putl.harness.client.Decision;
+import online.putl.harness.runtime.tool.ExecutionMode;
 import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
@@ -21,12 +23,13 @@ class WorkspaceCoordinationTest {
         assertEquals(RUNTIME_FAILED, harness.run("edit").result().status());
     }
 
-    @Test void defaultApprovalIsAvailableDuringSetupAndDeniesTheWrite() {
-        var harness = Harness.builder().workspace(c ->
-                c.tool(Tool.of(EDIT, c.communication()::approve, i -> fail("Unexpected write"))))
+    @Test void manualApprovalWithoutAHandoffChannelDeniesTheWrite() {
+        var harness = Harness.builder().standardApprovals().workspace(c ->
+                c.tool(Tool.of(EDIT, i -> true, i -> fail("Unexpected write")),
+                        ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH)))
                 .decisions(r -> r.turn() == 1 ? USE_EDIT : new Decision.Finish(r.observations().get(0).status().name()))
                 .build();
-        assertEquals("DENIED", harness.run("edit").result().message());
+        assertEquals(DENIED, harness.run("edit").result().status());
     }
 
     private static final String SOURCE = "order/OrderService.java";
@@ -120,17 +123,16 @@ class WorkspaceCoordinationTest {
     @Test void approvalCannotOutliveAWritablePhaseAndReopeningKeepsTheHostPhase() {
         var review = new AtomicBoolean();
         var approvals = new AtomicInteger();
-        Communication terminal = new Communication() {
-            @Override public boolean approve(Tool.Invocation action) {
-                assertEquals(USE_EDIT.call(), action.call());
-                approvals.incrementAndGet();
-                review.set(true);
-                return true;
-            }
-        };
-        var harness = Harness.builder().workspace(c -> {
-            c.communication(terminal);
-            c.tool(Tool.of(EDIT, c.communication()::approve, i -> fail("Write after revocation")));
+        Approval policy = request -> request.decide(item -> {
+            assertEquals(USE_EDIT.call(), item.material(Tool.Call.class).orElseThrow());
+            approvals.incrementAndGet();
+            review.set(true);
+            return ApprovalDecision.ALLOW;
+        });
+        var harness = Harness.builder().approvalMode("review", "Review", "Check phase", policy)
+                .defaultApproval("review").workspace(c -> {
+            c.tool(Tool.of(EDIT, i -> true, i -> fail("Write after revocation")), ExecutionMode.SERIAL,
+                    ReviewSpec.of(RiskLevel.HIGH).callMaterial(Tool.Invocation::call));
             c.contribute(view -> {
                 boolean locked = review.get();
                 view.instruction("phase", locked ? "review" : "draft");
