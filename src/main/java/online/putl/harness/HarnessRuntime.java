@@ -4,7 +4,6 @@ import online.putl.harness.approval.Approval;
 import online.putl.harness.client.*;
 import online.putl.harness.core.*;
 import online.putl.harness.core.port.TurnRuntime;
-import online.putl.harness.model.message.Message;
 
 import java.util.*;
 import java.util.function.BiPredicate;
@@ -48,42 +47,46 @@ public final class HarnessRuntime {
 
     record Runner(Function<Supplier<? extends TurnRuntime>, AgentLoop> loops, Plan plan, int maxTurns,
                   ToolRun.Limits limits, int contextBudget, boolean singleRole) {
-        RunResult run(WorkspaceContext workspace, TaskRequest task, Approval approval,
-                      RunCall call, List<Message> history) {
-            try (var toolRun = new ToolRun(limits)) {
-                // Arbitrary workflow plans may change roles. Only explicit artifacts cross those boundaries.
-                return run(workspace, task, toolRun, approval, call, singleRole ? history : List.of());
+        RunResult run(WorkspaceContext workspace, TaskRequest task, Approval approval, RunCall call,
+                      ConversationJournal journal, Continuation resume, Optional<String> mode, SessionSkills skills) {
+            var stages = List.copyOf(plan.stages(task.text(), workspace.toolNames()));
+            int start = resume == null ? 0 : resume.stage();
+            if (start >= stages.size()) throw new IllegalStateException("Missing stage");
+            if (resume != null && (!resume.role().equals(stages.get(start).role().id())
+                    || !resume.stageTask().equals(stages.get(start).task()))) {
+                throw new IllegalStateException("Cannot resume a different stage");
             }
-        }
-
-        private RunResult run(WorkspaceContext workspace, TaskRequest task, ToolRun toolRun, Approval approval,
-                              RunCall call, List<Message> history) {
-            var stages = List.copyOf(plan.stages(task.text(), workspace.toolNames())).iterator();
-            var targets = task.targets();
-            if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
             var channel = workspace.communication();
-            var artifacts = new ArtifactStore(Map.of());
+            var artifacts = resume == null ? new ArtifactStore(Map.of()) : new ArtifactStore(resume.artifacts());
             var metadata = new ArrayList<>();
-            int remaining = maxTurns;
-            while (true) {
-                // Do not expose a previous stage's private result when the next stage cannot start.
-                if (remaining == 0) {
-                    return new RunResult(TURN_LIMIT, "Turn limit reached", OptionalLong.empty(), List.of(), List.of())
-                            .withEarlierMetadata(metadata);
+            int remaining = resume == null ? maxTurns : Math.min(maxTurns, resume.turn().maxTurns());
+            try (var toolRun = new ToolRun(limits)) {
+                for (int i = start; ; i++) {
+                    // Do not expose a previous stage's private result when the next stage cannot start.
+                    if (remaining == 0) {
+                        return new RunResult(TURN_LIMIT, "Turn limit reached", OptionalLong.empty(), List.of(), List.of())
+                                .withEarlierMetadata(metadata);
+                    }
+                    var stage = stages.get(i);
+                    var role = stage.role();
+                    var turns = workspace.stage(role, stage.task(), artifacts, i == 0 ? task.targets() : List.of(), approval);
+                    var exchange = journal.stage(singleRole, resume);
+                    var loop = loops.apply(turns)
+                            .authorizingRequests(workspace::canSend)
+                            .requiring(stage.acceptance());
+                    var result = loop.runStage(stage.task(), remaining, channel::cancelled,
+                            channel == Communication.NONE ? null : delta -> channel.progress(role, delta),
+                            toolRun, call, exchange, contextBudget);
+                    if (result.status() == NEEDS_INPUT && exchange.pending() != null) {
+                        journal.pause(new Continuation(result.pauseReference().orElseThrow(), task, mode,
+                                skills == null ? List.of() : skills.active(), i, role.id(), stage.task(),
+                                artifacts.snapshot(), exchange.pending()));
+                    }
+                    if (result.status() != COMPLETED || i + 1 == stages.size()) return result.withEarlierMetadata(metadata);
+                    metadata.addAll(result.metadata(Object.class));
+                    remaining -= result.trace().size() + (resume == null ? 0 : resume.turn().turn());
+                    resume = null;
                 }
-                var stage = stages.next();
-                var role = stage.role();
-                var turns = workspace.stage(role, stage.task(), artifacts, targets, approval);
-                targets = List.of();
-                var loop = loops.apply(turns)
-                        .authorizingRequests(workspace::canSend)
-                        .requiring(stage.acceptance());
-                var result = loop.runStage(stage.task(), remaining, channel::cancelled,
-                        channel == Communication.NONE ? null : delta -> channel.progress(role, delta),
-                        toolRun, call, history, contextBudget);
-                if (result.status() != COMPLETED || !stages.hasNext()) return result.withEarlierMetadata(metadata);
-                metadata.addAll(result.metadata(Object.class));
-                remaining -= result.trace().size();
             }
         }
     }

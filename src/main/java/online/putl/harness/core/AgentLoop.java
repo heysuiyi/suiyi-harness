@@ -7,7 +7,6 @@ import online.putl.harness.core.RunResult.Failure.Source;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.model.ModelClient;
 import online.putl.harness.model.message.AssistantMessage;
-import online.putl.harness.model.message.Message;
 import online.putl.harness.observability.InputTrace;
 import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.observability.RunEvent;
@@ -118,17 +117,18 @@ public final class AgentLoop {
         Objects.requireNonNull(cancelled);
         return new RunCall(call -> {
             try (var run = new ToolRun(new ToolRun.Limits(1, maxTurns, 1, 1))) {
-                return runStage(task, maxTurns, cancelled, null, run, call, List.of(), Integer.MAX_VALUE);
+                return runStage(task, maxTurns, cancelled, null, run, call,
+                        new StageJournal(List.of(), Set.of(), null, List.of(), messages -> {}), Integer.MAX_VALUE);
             }
         });
     }
 
     public RunResult runStage(String task, int maxTurns, BooleanSupplier cancelled,
                               Consumer<? super StreamDelta> receiver, ToolRun budgets,
-                              RunCall call, List<Message> history, int contextBudget) {
-        var run = new Execution(cancelled, receiver, budgets, call, history, contextBudget);
+                              RunCall call, StageJournal journal, int contextBudget) {
+        var run = new Execution(cancelled, receiver, budgets, call, journal, contextBudget, maxTurns);
         try (run.output) {
-            var result = run.checked(task, maxTurns);
+            var result = run.checked(task);
             run.finish(result.status());
             return result;
         }
@@ -150,12 +150,26 @@ public final class AgentLoop {
         private final UUID id;
         private final long started;
         private final ModelTurns model;
+        private final StageJournal journal;
+        private final int maxTurns;
 
         Execution(BooleanSupplier cancelled, Consumer<? super StreamDelta> receiver, ToolRun budgets,
-                  RunCall call, List<Message> previous, int contextBudget) {
+                  RunCall call, StageJournal journal, int contextBudget, int maxTurns) {
             this.call = call;
+            this.maxTurns = maxTurns;
+            this.journal = journal;
             this.budgets = Objects.requireNonNull(budgets);
-            model = driver.model == null ? null : new ModelTurns(driver.model, call, previous, contextBudget);
+            if (journal.resumed != null) {
+                var paused = journal.resumed;
+                if (paused.model() != (driver.model != null)) throw new IllegalStateException("Decision source changed");
+                budgets.restore(paused);
+                for (var observation : paused.history()) {
+                    if (observation.turn() < paused.turn()) history.add(observation);
+                }
+                history.addAll(journal.results);
+                history.forEach(item -> seen.add(item.call().id()));
+            }
+            model = driver.model == null ? null : new ModelTurns(driver.model, call, journal, history, contextBudget);
             id = UUID.randomUUID();
             output = new RunOutput(id, () -> call.cancelled() || cancelled.getAsBoolean(), delta -> {
                 call.progress(delta);
@@ -165,9 +179,9 @@ public final class AgentLoop {
             if (observer != null) emit(new RunEvent.Started(id));
         }
 
-        RunResult checked(String task, int maxTurns) {
+        RunResult checked(String task) {
             try {
-                return decide(task, maxTurns);
+                return decide(task);
             } catch (ContextAssembler.BudgetExceeded limit) {
                 return stop(CONTEXT_LIMIT, limit.getMessage());
             } catch (ConcurrentModificationException conflict) {
@@ -187,8 +201,14 @@ public final class AgentLoop {
             }
         }
 
-        private RunResult decide(String task, int maxTurns) {
-            for (int i = 0; i < maxTurns; i++) {
+        private RunResult decide(String task) {
+            int completed = journal.resumed == null ? 0 : journal.resumed.turn();
+            if (journal.results.stream().anyMatch(o -> o.status() == Observation.Status.CONFLICT)
+                    && !budgets.allowReplan()) return stop(CONFLICT, "Tool conflict limit reached");
+            if (tools.stopOnFailure() && journal.results.stream().anyMatch(o -> o.status() == Observation.Status.FAILED)) {
+                return stop(RUNTIME_FAILED, "Tool failed");
+            }
+            for (int i = completed; i < maxTurns; i++) {
                 output.check();
                 var turn = runtime.get();
                 var request = turn.prepare(task, i + 1, maxTurns, List.copyOf(history), output, budgets.hint());
@@ -206,16 +226,17 @@ public final class AgentLoop {
                 if (!fits) return stop(CONTEXT_LIMIT, "Model request exceeds the available window");
 
                 trace.add(InputTrace.from(request));
-                var result = model == null ? askHost(turn, request, budget) : askModel(turn, request, task);
+                if (model != null && i == 0) model.start(task);
+                var result = model == null ? askHost(turn, request, budget) : askModel(turn, request);
                 if (result != null) return result;
             }
             return stop(TURN_LIMIT, "Turn limit reached");
         }
 
-        private RunResult askModel(TurnRuntime turn, TurnRequest request, String task) {
+        private RunResult askModel(TurnRuntime turn, TurnRequest request) {
             AssistantMessage reply;
             try (var channel = output.openModel(request.turn())) {
-                reply = model.generate(request, task, channel);
+                reply = model.generate(request, channel);
             } catch (RuntimeException error) {
                 return modelFailure(error);
             }
@@ -248,6 +269,7 @@ public final class AgentLoop {
             recordMetadata(decision);
             output.check();
             turn.checkVersion(request.context().version());
+            journal.persist.accept(List.of());
             if (decision instanceof Decision.Ask ask) return stop(NEEDS_INPUT, ask.question());
             if (decision instanceof Decision.Finish finish) return complete(turn, request, finish);
             var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
@@ -281,7 +303,7 @@ public final class AgentLoop {
             var batch = new ToolBatch(turn, request, output, budgets, tools.stopOnFailure());
             var slots = batch.execute(calls, modes, Collections.unmodifiableMap(visible));
             if (batch.reference != null) reference = batch.reference;
-            var completion = merge(turn, request.turn(), slots);
+            var completion = merge(turn, request.turn(), slots, batch.reference != null);
             batch.checkTermination();
             turn.checkVersion(request.context().version());
             if (batch.terminal == REJECTED) return stop(REJECTED, "Submit operations separately");
@@ -290,6 +312,11 @@ public final class AgentLoop {
                 return stop(RUNTIME_FAILED, "Batch-capable tool returned a terminal result");
             }
             if (tools.stopOnFailure() && failure != null) return stop(RUNTIME_FAILED, "Tool failed");
+            if (batch.reference != null) {
+                journal.pending = new PausedTurn(request.turn(), maxTurns,
+                        budgets.remaining(), budgets.replans(), request.context().version(), model != null,
+                        history, calls.stream().map(Decision.Use::call).toList());
+            }
             if (reference != null) return stop(NEEDS_INPUT, "Waiting for host input");
             if (conflict && !budgets.allowReplan()) return stop(CONFLICT, "Tool conflict limit reached");
             if (completion == null) return null;
@@ -315,7 +342,7 @@ public final class AgentLoop {
             if (decision.data().metadata() != null) metadata.add(decision.data().metadata());
         }
 
-        private Decision.Finish merge(TurnRuntime current, int turn, List<ToolBatch.Slot> slots) {
+        private Decision.Finish merge(TurnRuntime current, int turn, List<ToolBatch.Slot> slots, boolean deferred) {
             Decision.Finish completion = null;
             conflict = false;
             int first = history.size();
@@ -339,7 +366,8 @@ public final class AgentLoop {
             }
             // A lower-index sibling may have stopped because another handler failed.
             if (failure == null && uncertain) failure = new Failure(Source.TOOL_EXECUTION, Optional.empty());
-            if (model != null) model.observed(history.subList(first, history.size()));
+            // Hold sparse preflight denials until the host settles the entire batch in request order.
+            if (model != null && !deferred) model.observed(history.subList(first, history.size()));
             try {
                 for (int i = first; i < history.size(); i++) current.observed(history.get(i));
             } catch (RuntimeException listenerFailure) {

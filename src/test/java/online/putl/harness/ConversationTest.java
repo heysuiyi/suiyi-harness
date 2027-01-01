@@ -185,7 +185,7 @@ class ConversationTest {
                 result.observations().stream().map(Observation::status).toList());
     }
 
-    @Test void approvalDefersExactlyOnceAndTheFollowingPromptCannotReplayTheOutstandingWrite() {
+    @Test void approvalDefersExactlyOnceAndBlocksNewPromptsUntilSettled() {
         var pending = new ArrayList<PendingBatch>();
         var receipt = new Communication() {
             @Override public Optional<String> deferTools(PendingBatch batch) {
@@ -195,7 +195,9 @@ class ConversationTest {
         };
         var model = ModelClient.of(request -> {
             if (pending.isEmpty()) return use(read("1", "a"));
-            assertEquals(List.of(UserMessage.text("check")), dialogue(request));
+            var first = read("1", "a");
+            assertEquals(List.of(UserMessage.text("review"), use(first), ToolResultMessage.error(first, "declined"),
+                    UserMessage.text("check")), dialogue(request));
             return AssistantMessage.text("waiting");
         });
         var harness = Harness.builder().standardApprovals().model(model).workspace(ctx -> ctx.communication(receipt))
@@ -207,7 +209,10 @@ class ConversationTest {
             assertEquals(1, pending.size());
             assertNotEquals("1", pending.get(0).items().get(0).command().orElseThrow().call().id());
             assertEquals(2, chat.messages().size());
+            assertThrows(IllegalStateException.class, () -> chat.prompt("check").result());
+            chat.recordToolResults("receipt", List.of(ToolOutcome.denied(0, "declined")));
             assertEquals("waiting", chat.prompt("check").result().message());
+            assertThrows(IllegalStateException.class, () -> chat.resume("receipt").result());
         }
     }
 
@@ -304,8 +309,10 @@ class ConversationTest {
         var store = ConversationStore.memory();
         var older = List.<Message>of(UserMessage.text("before"), use(read("id", "private")),
                 ToolResultMessage.success(read("id", "private"), "x".repeat(200)), AssistantMessage.text("done"));
-        store.append(older);
-        store.append(List.of(UserMessage.text("recent"), AssistantMessage.text("ok")));
+        try (var writer = store.acquire()) {
+            writer.commit(0, ConversationStore.Change.append(older));
+            writer.commit(1, ConversationStore.Change.append(List.of(UserMessage.text("recent"), AssistantMessage.text("ok"))));
+        }
         var model = ModelClient.of(request -> {
             assertEquals(List.of(UserMessage.text("recent"), AssistantMessage.text("ok"), UserMessage.text("now")),
                     dialogue(request));

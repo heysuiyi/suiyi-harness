@@ -140,6 +140,8 @@ class ApprovalBatchTest {
             assertTrue(saved.isEmpty());
             assertEquals(NEEDS_INPUT, s.prompt(TASK).result().status());
             assertEquals(1, saved.size());
+            assertThrows(IllegalStateException.class, () -> s.prompt(TASK).approvalMode("full-access").result());
+            s.recordToolResults("private-receipt", List.of(ToolOutcome.denied(0, "Declined")));
             assertEquals(COMPLETED, s.prompt(TASK).approvalMode("full-access").result().status());
         }
         assertEquals(3, authorized);

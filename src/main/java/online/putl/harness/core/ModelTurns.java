@@ -19,16 +19,42 @@ import java.util.function.Consumer;
 final class ModelTurns {
     private final ModelClient client;
     private final RunCall run;
+    private final Consumer<List<Message>> persist;
     private final List<Message> previous;
+    private final Set<Integer> settled;
     private final int budget;
     private final Map<Integer, AssistantMessage> responses = new HashMap<>();
     private final Map<String, ToolCallBlock> requests = new HashMap<>();
 
-    ModelTurns(ModelClient client, RunCall run, List<Message> previous, int budget) {
+    ModelTurns(ModelClient client, RunCall run, StageJournal journal, List<Observation> history, int budget) {
         this.client = client;
         this.run = run;
-        this.previous = previous;
+        this.persist = journal.persist;
+        this.settled = journal.settled;
+        this.previous = journal.resumed == null ? journal.previous : restore(journal.previous, history);
         this.budget = budget;
+    }
+
+    /** Rebuild protocol correlations from the active prompt only. No historical call goes to dispatch. */
+    private List<Message> restore(List<Message> transcript, List<Observation> history) {
+        int start = transcript.size() - 1;
+        while (start >= 0 && !(transcript.get(start) instanceof UserMessage)) start--;
+        if (start < 0) throw new IllegalStateException("Missing original prompt");
+        int index = 0;
+        for (var message : transcript.subList(start + 1, transcript.size())) {
+            if (!(message instanceof AssistantMessage reply) || reply.stopReason() != StopReason.TOOL_USE) continue;
+            int turn = history.get(index).turn();
+            responses.put(turn, reply);
+            for (var block : reply.toolCalls()) {
+                var observation = history.get(index++);
+                if (observation.turn() != turn || !observation.call().name().equals(block.name())) {
+                    throw new IllegalStateException("Tool history changed");
+                }
+                requests.put(observation.call().id(), block);
+            }
+        }
+        if (index != history.size()) throw new IllegalStateException("Incomplete tool history");
+        return transcript.subList(0, start);
     }
 
     TurnRequest prepare(TurnRequest turn, TurnBudget limits) {
@@ -64,7 +90,7 @@ final class ModelTurns {
             exchanges.add(result(observation));
         }
         if (remaining < 0) throw new ContextAssembler.BudgetExceeded("assistant content");
-        input.messages(ModelHistory.select(previous, remaining));
+        input.messages(ModelHistory.select(previous, settled, remaining));
         if (task != null) data.add(task);
         input.message(new UserMessage(data)).messages(exchanges);
         return turn.withModelInput(input.build());
@@ -78,11 +104,17 @@ final class ModelTurns {
                 "properties", properties, "required", List.copyOf(properties.keySet()), "additionalProperties", false));
     }
 
-    AssistantMessage generate(TurnRequest turn, String task, Consumer<String> text) {
-        if (turn.turn() == 1) run.append(UserMessage.text(task));
+    void start(String task) { append(List.of(UserMessage.text(task))); }
+
+    private void append(List<Message> messages) {
+        persist.accept(messages);
+        run.appendAll(messages);
+    }
+
+    AssistantMessage generate(TurnRequest turn, Consumer<String> text) {
         var response = run.generate(client.generate(turn.modelInput().orElseThrow()).onText(text));
         responses.put(turn.turn(), response);
-        run.append(response);
+        append(List.of(response));
         return response;
     }
 
@@ -106,10 +138,15 @@ final class ModelTurns {
         return List.copyOf(uses);
     }
 
-    void observed(List<Observation> batch) { run.appendAll(batch.stream().map(this::result).toList()); }
+    void observed(List<Observation> batch) {
+        if (!batch.isEmpty()) append(batch.stream().<Message>map(this::result).toList());
+    }
 
     private ToolResultMessage result(Observation observation) {
-        var request = requests.get(observation.call().id());
+        return result(requests.get(observation.call().id()), observation);
+    }
+
+    static ToolResultMessage result(ToolCallBlock request, Observation observation) {
         return observation.status() == Observation.Status.SUCCESS
                 ? ToolResultMessage.success(request, observation.text())
                 : ToolResultMessage.error(request, observation.text());

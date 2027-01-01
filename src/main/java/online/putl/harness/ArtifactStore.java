@@ -19,6 +19,8 @@ public final class ArtifactStore {
         state = new Snapshot(0, initial);
     }
 
+    ArtifactStore(Snapshot saved) { state = saved; }
+
     /** Full snapshot for the trusted host, including private artifacts. */
     public synchronized Snapshot snapshot() {
         return state;

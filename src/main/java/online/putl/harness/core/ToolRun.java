@@ -26,6 +26,14 @@ public final class ToolRun implements AutoCloseable {
         replans = limits.conflictReplans();
     }
 
+    void restore(PausedTurn paused) {
+        remaining = Math.min(remaining, paused.remainingCalls());
+        replans = Math.min(replans, paused.remainingReplans());
+    }
+
+    int remaining() { return remaining; }
+    int replans() { return replans; }
+
     int available() { return Math.min(limits.perTurn(), remaining); }
     TurnBudget snapshot(int turns) { return new TurnBudget(turns, remaining, available()); }
     int concurrency() { return limits.concurrency(); }

@@ -38,6 +38,7 @@ final class ApprovalRegistry {
         defaultId = defaults.stream().findFirst();
     }
 
+    Optional<String> defaultId() { return defaultId; }
     boolean enabled() { return !modes.isEmpty(); }
 
     Approval resolve(String explicit) {

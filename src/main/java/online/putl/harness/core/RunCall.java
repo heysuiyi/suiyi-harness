@@ -66,8 +66,6 @@ public final class RunCall extends AbstractCall<RunCall.Event, RunResult> {
         synchronized (messages) { return List.copyOf(messages); }
     }
 
-    void append(Message message) { appendAll(List.of(message)); }
-
     // All handlers have already returned. A broken observer must not erase a sibling's receipt.
     void appendAll(List<? extends Message> batch) {
         synchronized (messages) { messages.addAll(batch); }

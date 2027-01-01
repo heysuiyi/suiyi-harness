@@ -9,14 +9,17 @@ import java.util.*;
 final class ModelHistory {
     private ModelHistory() {}
 
-    static List<Message> select(List<Message> messages, long remaining) {
+    static List<Message> select(List<Message> messages, Set<Integer> settled, long remaining) {
         var selected = new ArrayDeque<List<Message>>();
         int end = messages.size();
         for (int i = end - 1; i >= 0; i--) {
             if (!(messages.get(i) instanceof UserMessage)) continue;
-            var prompt = messages.subList(i, end);
+            // Keep failed attempts in the transcript, not in a successful retry's provider input.
+            var prompt = messages.subList(i, end).stream().filter(m -> !failed(m)).toList();
+            int last = end;
+            while (last > i && failed(messages.get(last - 1))) last--;
             end = i;
-            if (!complete(prompt)) continue;
+            if (!complete(prompt, settled.contains(last))) continue;
             for (var message : prompt) remaining -= units(message);
             if (remaining < 0) break;
             selected.addFirst(prompt);
@@ -25,7 +28,12 @@ final class ModelHistory {
     }
 
     // Stop at the prompt boundary. Never fabricate a result for a paused or uncertain write.
-    private static boolean complete(List<Message> prompt) {
+    private static boolean failed(Message message) {
+        return message instanceof AssistantMessage reply
+                && (reply.stopReason() == StopReason.ERROR || reply.stopReason() == StopReason.ABORTED);
+    }
+
+    private static boolean complete(List<Message> prompt, boolean settled) {
         if (prompt.size() < 2) return false;
         int pending = 0;
         for (int i = 1; i < prompt.size(); i++) {
@@ -42,7 +50,7 @@ final class ModelHistory {
             } else return false;
         }
         // Results that never reached a final reply may have been withheld at the send boundary.
-        return false;
+        return settled && pending == 0 && prompt.get(prompt.size() - 1) instanceof ToolResultMessage;
     }
 
     // The current workspace already counts the tool arguments and rendered result in its selection.

@@ -55,5 +55,6 @@ final class SessionSkills {
         }
     }
 
+    List<String> active() { return active.stream().sorted().toList(); }
     void clear() { active.clear(); }
 }
