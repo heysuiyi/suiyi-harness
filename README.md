@@ -416,3 +416,7 @@ java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate
 - [0.4.0 强类型配置与可组合模块](docs/design-0.4.0.md) · [迁移已有工作区](docs/design-0.4.0.md#83-迁移已有工作区) · [实现与验收](docs/progress-0.4.0.md)
 - [共享工作区设计](docs/design-0.3.0.md) · [多工具调度与乐观并发](docs/design-0.3.1.md) · [0.3.1 实现与验收](docs/progress-0.3.1.md)
 - [0.3.1 版本说明与升级指南](docs/release-0.3.1.md) · [0.2.1 补丁说明](docs/release-0.2.1.md)
+
+## 许可证
+
+本项目采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。第 2 条将 Anthropic 及其关联方等排除在授权范围外。分发源码或 JAR 时，请保留版权声明、许可声明和第 2 条。核心 JAR 中的协议全文位于 `META-INF/LICENSE`。
