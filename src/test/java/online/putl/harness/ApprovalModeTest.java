@@ -22,9 +22,9 @@ class ApprovalModeTest {
     private static final TaskRequest TASK = new TaskRequest("choose full-access");
     private static final Tool<Void> EDIT = Tool.of(spec("edit", "Edit"), i -> true, i -> "changed");
     private static final Tool<Void> READ = Tool.of(spec("read", "Read"), i -> true, i -> "read");
-    private static final ModelClient FINISH = r -> new Decision.Finish("ok");
+    private static final DecisionSource FINISH = r -> new Decision.Finish("ok");
 
-    private static String hint(ModelRequest request) {
+    private static String hint(TurnRequest request) {
         var hints = request.messages().stream().filter(b -> b.source().equals("@approval")).toList();
         assertEquals(1, hints.size());
         assertEquals(hints, request.context().blocks().stream().filter(b -> b.source().equals("@approval")).toList());
@@ -34,11 +34,11 @@ class ApprovalModeTest {
     }
 
     @Test void catalogIsOrderedImmutableAndDoesNotPublishImplementations() {
-        var plain = Harness.builder().model(FINISH).build();
+        var plain = Harness.builder().decisions(FINISH).build();
         assertTrue(plain.approvalModes().isEmpty());
         assertTrue(plain.defaultApprovalId().isEmpty());
         Approval shared = request -> request.decide(i -> ALLOW);
-        var builder = Harness.builder().model(FINISH).standardApprovals()
+        var builder = Harness.builder().decisions(FINISH).standardApprovals()
                 .approvalMode("a", "Reviewer", "one", shared).approvalMode("A", "Reviewer", "two", shared);
         var harness = builder.build();
         builder.approvalMode("later", "Other", "other", shared);
@@ -62,52 +62,52 @@ class ApprovalModeTest {
                 Harness.builder().standardApprovals().approvalMode("id", "n", "test", null),
                 Harness.builder().standardApprovals().tool(EDIT),
                 Harness.builder().standardApprovals().workspace(Workspace.builder().tool(READ).build()))) {
-            assertThrows(RuntimeException.class, () -> builder.model(r -> fail()).build());
+            assertThrows(RuntimeException.class, () -> builder.decisions(r -> fail()).build());
         }
         var closed = new AtomicBoolean();
-        var dynamic = Harness.builder().model(r -> fail()).standardApprovals().workspace(ctx -> {
+        var dynamic = Harness.builder().decisions(r -> fail()).standardApprovals().workspace(ctx -> {
             ctx.own(() -> closed.set(true));
             ctx.resource("late", c -> c.tool(EDIT));
         }).build();
-        assertThrows(IllegalStateException.class, dynamic::open);
+        assertThrows(IllegalStateException.class, dynamic::conversation);
         assertTrue(closed.get());
     }
 
     @Test void explicitInvalidSelectionNeverFallsBackEvenWhenNoModesAreInstalled() {
         for (var builder : List.of(Harness.builder(), Harness.builder().standardApprovals())) {
-            var h = builder.model(r -> fail()).build();
-            try (var s = h.open()) {
+            var h = builder.decisions(r -> fail()).build();
+            try (var s = h.conversation()) {
                 for (var mode : Arrays.asList("", " ", null, "stale", " full-access", "FULL-ACCESS")) {
-                    var execution = s.newRun(TASK).approvalMode(mode);
-                    var result = execution.run();
+                    var execution = s.prompt(TASK).approvalMode(mode);
+                    var result = execution.result();
                     assertEquals(DENIED, result.status());
                     assertTrue(result.trace().isEmpty());
                     assertTrue(result.metadata(Object.class).isEmpty());
-                    assertThrows(IllegalStateException.class, execution::run);
+                    assertSame(result, execution.result());
                 }
             }
         }
     }
 
     @Test void onlyThisTaskReceivesTheSelectionAndTheActivatedSkills() {
-        var requests = new ArrayList<ModelRequest>();
+        var requests = new ArrayList<TurnRequest>();
         var workspace = Workspace.builder().install(Workspace.skillLoader())
                 .skill(new Skill("proofread", "Check", "Review carefully", Set.of("read")))
                 .tool(READ, PARALLEL, ReviewSpec.of(LOW))
                 .resource("edit", c -> c.tool(EDIT, SERIAL, ReviewSpec.of(HIGH))).build();
-        var h = Harness.builder().model(r -> { requests.add(r); return FINISH.decide(r); })
+        var h = Harness.builder().decisions(r -> { requests.add(r); return FINISH.decide(r); })
                 .agent(new AgentDefinition("writer", "Write")).standardApprovals().workspace(workspace).build();
-        try (var s = h.open()) {
-            var both = s.newRun(TASK).skills("proofread").approvalMode("full-access");
+        try (var s = h.conversation()) {
+            var both = s.prompt(TASK).skills("proofread").approvalMode("full-access");
             assertTrue(requests.isEmpty());
-            assertEquals(COMPLETED, s.run(TASK).status());
-            assertEquals(COMPLETED, both.run().status());
-            assertThrows(IllegalStateException.class, both::run);
+            assertEquals(COMPLETED, s.prompt(TASK).result().status());
+            assertEquals(COMPLETED, both.result().status());
+            assertSame(both.result(), both.result());
             assertThrows(IllegalStateException.class, () -> both.skills("other"));
-            assertEquals(COMPLETED, s.newRun(TASK).approvalMode("full-access").run().status());
-            assertEquals(COMPLETED, s.newRun(TASK).skills("proofread").run().status());
-            assertEquals(DENIED, s.newRun(TASK).skills("missing").run().status());
-            assertEquals(COMPLETED, s.run(TASK).status());
+            assertEquals(COMPLETED, s.prompt(TASK).approvalMode("full-access").result().status());
+            assertEquals(COMPLETED, s.prompt(TASK).skills("proofread").result().status());
+            assertEquals(DENIED, s.prompt(TASK).skills("missing").result().status());
+            assertEquals(COMPLETED, s.prompt(TASK).result().status());
         }
         assertEquals(5, requests.size());
         for (int i = 0; i < requests.size(); i++) {
@@ -126,7 +126,7 @@ class ApprovalModeTest {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var count = new AtomicInteger();
-        var h = Harness.builder().standardApprovals().tool(EDIT, SERIAL, ReviewSpec.of(HIGH)).model(r -> {
+        var h = Harness.builder().standardApprovals().tool(EDIT, SERIAL, ReviewSpec.of(HIGH)).decisions(r -> {
             if (count.getAndIncrement() == 0) {
                 assertTrue(hint(r).contains("均无需"));
                 entered.countDown();
@@ -135,20 +135,20 @@ class ApprovalModeTest {
             } else assertTrue(hint(r).contains("由用户确认"));
             return FINISH.decide(r);
         }).build();
-        try (var s = h.open()) {
-            var job = s.newRun(TASK).approvalMode("full-access");
-            var future = CompletableFuture.supplyAsync(job::run);
-            var busy = s.newRun(TASK);
+        try (var s = h.conversation()) {
+            var job = s.prompt(TASK).approvalMode("full-access");
+            var future = CompletableFuture.supplyAsync(job::result);
+            var busy = s.prompt(TASK);
             try {
                 assertTrue(entered.await(5, SECONDS));
-                assertThrows(IllegalStateException.class, job::run);
-                assertThrows(IllegalStateException.class, busy::run);
+                assertThrows(IllegalStateException.class, () -> job.approvalMode("manual"));
+                assertThrows(IllegalStateException.class, busy::result);
                 assertThrows(IllegalStateException.class, s::close);
             } finally { release.countDown(); }
             assertEquals(COMPLETED, future.get(5, SECONDS).status());
-            assertThrows(IllegalStateException.class, busy::run);
-            assertEquals(COMPLETED, s.newRun(TASK).run().status());
-            assertThrows(IllegalStateException.class, job::run);
+            assertThrows(IllegalStateException.class, busy::result);
+            assertEquals(COMPLETED, s.prompt(TASK).result().status());
+            assertSame(future.join(), job.result());
             assertEquals(2, count.get());
         }
     }
@@ -170,15 +170,15 @@ class ApprovalModeTest {
                 writes.incrementAndGet();
                 return "saved";
             }), SERIAL, ReviewSpec.of(HIGH));
-        }).model(r -> {
+        }).decisions(r -> {
             if (r.turn() == 2) return FINISH.decide(r);
             try { both.await(5, SECONDS); }
             catch (Exception e) { throw new AssertionError(e); }
             return useTool("one", "edit");
         }).build();
-        try (var a = h.open("manual-user"); var b = h.open("direct-user")) {
-            var direct = CompletableFuture.supplyAsync(() -> b.newRun(TASK).approvalMode("full-access").run());
-            assertEquals(NEEDS_INPUT, a.run(TASK).status());
+        try (var a = h.conversation("manual-user"); var b = h.conversation("direct-user")) {
+            var direct = CompletableFuture.supplyAsync(() -> b.prompt(TASK).approvalMode("full-access").result());
+            assertEquals(NEEDS_INPUT, a.prompt(TASK).result().status());
             assertEquals(COMPLETED, direct.get(5, SECONDS).status());
             assertEquals(1, writes.get());
             assertEquals(1, receipts.get());
@@ -189,23 +189,23 @@ class ApprovalModeTest {
         var cancel = new AtomicBoolean(true);
         var h = Harness.builder().standardApprovals().workspace(c -> c.communication(new Communication() {
             @Override public boolean cancelled() { return cancel.get(); }
-        })).model(r -> { throw new IllegalArgumentException("model"); }).build();
-        try (var s = h.open()) {
-            var cancelled = s.newRun(TASK);
-            assertEquals(CANCELLED, cancelled.run().status());
+        })).decisions(r -> { throw new IllegalArgumentException("model"); }).build();
+        try (var s = h.conversation()) {
+            var cancelled = s.prompt(TASK);
+            assertEquals(CANCELLED, cancelled.result().status());
             cancel.set(false);
-            assertThrows(IllegalStateException.class, cancelled::run);
-            var failed = s.newRun(TASK);
-            assertEquals(MODEL_FAILED, failed.run().status());
-            assertThrows(IllegalStateException.class, failed::run);
-            var invalid = s.newRun(TASK).skills("unavailable");
-            assertThrows(IllegalStateException.class, invalid::run);
-            assertThrows(IllegalStateException.class, invalid::run);
+            assertEquals(CANCELLED, cancelled.result().status());
+            var failed = s.prompt(TASK);
+            assertEquals(MODEL_FAILED, failed.result().status());
+            assertEquals(MODEL_FAILED, failed.result().status());
+            var invalid = s.prompt(TASK).skills("unavailable");
+            assertThrows(IllegalStateException.class, invalid::result);
+            assertThrows(IllegalStateException.class, invalid::result);
         }
     }
 
     @Test void visibleHintsAreBudgetedOnceBeforeTheRoleAndRecomputedForEachStage() {
-        var seen = new ArrayList<ModelRequest>();
+        var seen = new ArrayList<TurnRequest>();
         var hidden = Tool.of(spec("hidden", "hidden"), i -> fail(), i -> fail());
         var plan = HarnessRuntime.sequence(new Role("read", "reader", Set.of("hidden", "read")),
                 new Role("write", "writer", Set.of("edit")));
@@ -213,10 +213,10 @@ class ApprovalModeTest {
                 .tool(EDIT, SERIAL, ReviewSpec.of(NORMAL)).tool(READ, SERIAL, ReviewSpec.of(LOW))
                 .resource("filter", c -> c.contribute(v -> { v.disable("hidden"); v.instruction("first", "rule"); }))
                 .build();
-        var estimated = new AtomicReference<ModelRequest>();
+        var estimated = new AtomicReference<TurnRequest>();
         var h = Harness.builder().standardApprovals().workspace(workspace).runtime(plan)
                 .requestBudget(9999, 0, r -> { estimated.set(r); return 1; })
-                .model((StreamingModelClient) (r, stream) -> {
+                .decisions((StreamingDecisionSource) (r, stream) -> {
                     assertSame(estimated.get(), r);
                     assertEquals(List.of("@rule/first", "@approval", "role", "task"),
                             r.messages().stream().limit(4).map(ContextAssembler.Block::source).toList());
@@ -224,9 +224,9 @@ class ApprovalModeTest {
                     seen.add(r);
                     return FINISH.decide(r);
                 }).build();
-        try (var s = h.open()) {
-            assertEquals(COMPLETED, s.newRun(TASK).approvalMode("full-access").run().status());
-            assertEquals(COMPLETED, s.run(TASK).status());
+        try (var s = h.conversation()) {
+            assertEquals(COMPLETED, s.prompt(TASK).approvalMode("full-access").result().status());
+            assertEquals(COMPLETED, s.prompt(TASK).result().status());
         }
         assertEquals(List.of(true, true, true, false), seen.stream().map(r -> hint(r).contains("均无需")).toList());
         assertTrue(hint(seen.get(3)).contains("由用户确认：edit"));
@@ -234,7 +234,7 @@ class ApprovalModeTest {
 
     @Test void hintsAreMandatoryAndUntrustedDisplayTextNeverBecomesInstructions() {
         var estimate = new AtomicInteger();
-        var builder = Harness.builder().tool(EDIT, SERIAL, ReviewSpec.of(HIGH)).model(r -> fail())
+        var builder = Harness.builder().tool(EDIT, SERIAL, ReviewSpec.of(HIGH)).decisions(r -> fail())
                 .approvalMode("policy", "unsafe", "unsafe", req -> fail()).defaultApproval("policy")
                 .requestBudget(10, 1, r -> {
                     estimate.incrementAndGet();
@@ -242,28 +242,28 @@ class ApprovalModeTest {
                     assertFalse(r.toString().contains("unsafe"));
                     return 10;
                 });
-        assertEquals(CONTEXT_LIMIT, builder.build().run("edit").status());
-        assertEquals(CONTEXT_LIMIT, builder.contextBudget(32).build().run("edit").status());
+        assertEquals(CONTEXT_LIMIT, builder.build().run("edit").result().status());
+        assertEquals(CONTEXT_LIMIT, builder.contextBudget(32).build().run("edit").result().status());
         assertEquals(1, estimate.get());
         var broken = new Approval() {
             @Override public ApprovalHint describe(ApprovalTool tool) { throw new SecurityException("private"); }
             @Override public ApprovalResult review(ApprovalRequest request) { return fail(); }
         };
-        assertEquals(RUNTIME_FAILED, Harness.builder().model(r -> fail()).tool(EDIT, SINGLE, ReviewSpec.of(HIGH))
-                .approvalMode("policy", "p", "p", broken).defaultApproval("policy").build().run("edit").status());
+        assertEquals(RUNTIME_FAILED, Harness.builder().decisions(r -> fail()).tool(EDIT, SINGLE, ReviewSpec.of(HIGH))
+                .approvalMode("policy", "p", "p", broken).defaultApproval("policy").build().run("edit").result().status());
     }
 
     @Test void builtInLoaderCanActivateARealSkillWithoutApprovingTheEditItDescribes() {
         var h = Harness.builder().standardApprovals().agent(new AgentDefinition("writer", "Write"))
                 .workspace(Workspace.builder().install(Workspace.skillLoader())
                         .skill(new Skill("proofread", "Check", "Check the text", Set.of("edit")))
-                        .tool(EDIT, SERIAL, ReviewSpec.of(HIGH)).build()).model(r -> {
+                        .tool(EDIT, SERIAL, ReviewSpec.of(HIGH)).build()).decisions(r -> {
                     assertTrue(hint(r).contains("由用户确认：edit"));
                     if (r.turn() == 1) return useTool("skill", "load_skill", Map.of("name", "proofread"));
                     assertTrue(r.messages().stream().anyMatch(b -> b.text().equals("Check the text")));
                     return useTool("save", "edit");
                 }).build();
-        var result = h.run("edit");
+        var result = h.run("edit").result();
         assertEquals(DENIED, result.status());
         assertEquals(List.of("load_skill"), result.observations().stream().map(o -> o.call().name()).toList());
     }

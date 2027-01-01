@@ -4,7 +4,7 @@ import online.putl.harness.Harness;
 import online.putl.harness.HarnessRuntime;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
@@ -47,14 +47,14 @@ class AgentDefinitionTest {
                     if (c.input(Boolean.class)) c.tool(tool("session_read"));
                     c.contribute(v -> v.disable("disabled"));
                 }).build();
-        var requests = new ArrayList<ModelRequest>();
+        var requests = new ArrayList<TurnRequest>();
         var builder = Harness.builder().tool(tool("disabled")).workspace(workspace)
-                .model(r -> { requests.add(r); return new Decision.Finish("ok"); });
+                .decisions(r -> { requests.add(r); return new Decision.Finish("ok"); });
         var harness = builder.agent(AgentDefinition.from(ArticleReviewAgent.class)).build();
         builder.agent(new AgentDefinition("later", "changed"));
         for (boolean hasReader : List.of(true, false)) {
-            try (var session = harness.open(hasReader)) {
-                assertEquals(COMPLETED, session.run("review").status());
+            try (var session = harness.conversation(hasReader)) {
+                assertEquals(COMPLETED, session.prompt("review").result().status());
             }
         }
         assertEquals(List.of("session_read", "static_read"),
@@ -68,19 +68,19 @@ class AgentDefinitionTest {
     }
 
     @Test void agentUsesStageAcceptanceAndDoesNotExposeRejectedValues() {
-        var harness = Harness.builder().model(r -> new Decision.Finish("ok").withValue("invalid"))
+        var harness = Harness.builder().decisions(r -> new Decision.Finish("ok").withValue("invalid"))
                 .agent(REVIEW, (request, finish) -> finish.value(Boolean.class).isPresent()).build();
-        var result = harness.run("review");
+        var result = harness.run("review").result();
         assertEquals(REJECTED, result.status());
         assertTrue(result.value(String.class).isEmpty());
     }
 
     @Test void customPlansAndAgentsAreExclusiveInEitherOrder() {
         var plan = HarnessRuntime.single();
-        var builder = Harness.builder().model(r -> new Decision.Finish(r.context().roleId()));
-        assertEquals("assistant", builder.runtime(plan).build().run("test").message());
+        var builder = Harness.builder().decisions(r -> new Decision.Finish(r.context().roleId()));
+        assertEquals("assistant", builder.runtime(plan).build().run("test").result().message());
         assertThrows(IllegalStateException.class, () -> builder.agent(REVIEW).build());
-        assertThrows(IllegalStateException.class, () -> Harness.builder().model(r -> new Decision.Finish("ok"))
+        assertThrows(IllegalStateException.class, () -> Harness.builder().decisions(r -> new Decision.Finish("ok"))
                 .agent(REVIEW).runtime(plan).build());
     }
 }

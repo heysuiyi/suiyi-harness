@@ -4,7 +4,7 @@ import online.putl.harness.ContextAssembler.Block;
 import online.putl.harness.*;
 import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.agent.Skill;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.module.WorkspaceModule;
@@ -14,12 +14,12 @@ import java.util.*;
 
 /** Plain Java factories. An application can expose the same methods as beans. */
 final class AgentConfiguration {
-    private final Map<String, ModelClient> models;
+    private final Map<String, DecisionSource> models;
     private final Properties config = new Properties();
     private final Skill check = Skill.from(AgentConfiguration.class, "fact-check");
     private final WorkspaceModule factCheck = ArticleModules.factCheck(check);
 
-    AgentConfiguration(Map<String, ModelClient> models) throws IOException {
+    AgentConfiguration(Map<String, DecisionSource> models) throws IOException {
         this.models = Map.copyOf(models);
         try (var in = AgentConfiguration.class.getResourceAsStream("/agents.properties")) {
             config.load(in);
@@ -32,13 +32,11 @@ final class AgentConfiguration {
                 .maxTurns(Integer.parseInt(config.getProperty(prefix + "max-turns")))
                 .maxConflictReplans(0)).build();
         return Harness.builder().options(options)
-                .model(models.get(config.getProperty(prefix + "model"))).stopOnToolFailure();
+                .decisions(models.get(config.getProperty(prefix + "model"))).stopOnToolFailure();
     }
 
     private static RunResult run(Harness agent, Object input, String task, String... skills) {
-        try (var session = agent.open(input)) {
-            return session.run(new TaskRequest(task), List.of(skills));
-        }
+        return agent.run(task, input).skills(skills).result();
     }
 
     WritingAgent writingAgent(ProposalService proposals) {
@@ -54,7 +52,7 @@ final class AgentConfiguration {
         for (var name : config.getProperty("writing.alternatives", "").split(",")) {
             var channel = name.strip();
             if (!channel.isEmpty() && models.containsKey(channel)) {
-                channels.put(channel, writer.model(models.get(channel)).build());
+                channels.put(channel, writer.decisions(models.get(channel)).build());
             }
         }
         var polish = Skill.from(AgentConfiguration.class, "polish");

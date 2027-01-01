@@ -1,6 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.observability.InputTrace;
+import online.putl.harness.model.message.Message;
 import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
 
@@ -8,16 +9,30 @@ import java.util.*;
 
 /** Host-only result. Observations may contain private data and must not be shared implicitly. */
 public record RunResult(Status status, String message, OptionalLong committedVersion,
-                        List<InputTrace> trace, List<Observation> observations, Details details) {
+                        List<InputTrace> trace, List<Observation> observations, Details details, List<Message> messages) {
     public enum Status {
         COMPLETED, NEEDS_INPUT, TURN_LIMIT, CANCELLED, CONFLICT, CONTEXT_LIMIT, DENIED, DUPLICATE_CALL, REJECTED,
-        MODEL_FAILED, RUNTIME_FAILED, NO_PROGRESS, TOOL_LIMIT
+        MODEL_FAILED, RUNTIME_FAILED, NO_PROGRESS, TOOL_LIMIT, TRUNCATED
     }
 
     public RunResult {
         trace = List.copyOf(trace);
         observations = List.copyOf(observations);
+        messages = List.copyOf(messages);
         Objects.requireNonNull(details);
+    }
+
+    @Override public String toString() {
+        return "RunResult[status=" + status + ", turns=" + trace.size() + ", observations=" + observations.size() + "]";
+    }
+
+    RunResult(Status status, String message, OptionalLong committedVersion,
+              List<InputTrace> trace, List<Observation> observations, Details details) {
+        this(status, message, committedVersion, trace, observations, details, List.of());
+    }
+
+    RunResult withMessages(List<Message> messages) {
+        return new RunResult(status, message, committedVersion, trace, observations, details, messages);
     }
 
     public RunResult(Status status, String message, OptionalLong committedVersion,
@@ -76,6 +91,6 @@ public record RunResult(Status status, String message, OptionalLong committedVer
         var all = new ArrayList<Object>(earlier);
         all.addAll(details.metadata);
         return new RunResult(status, message, committedVersion, trace, observations,
-                new Details(details.value, details.reference, all, details.failure, details.citations));
+                new Details(details.value, details.reference, all, details.failure, details.citations), messages);
     }
 }

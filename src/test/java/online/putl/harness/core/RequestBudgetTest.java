@@ -1,7 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.*;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
@@ -19,7 +19,7 @@ class RequestBudgetTest {
     private final ArtifactStore space = new ArtifactStore(Map.of());
     private final Role role = new Role("processor", "inspect", Set.of("read"), Set.of("result"), Set.of("result"));
 
-    private AgentLoop loop(int limit, ModelClient client) {
+    private AgentLoop loop(int limit, DecisionSource client) {
         var read = Tool.of(spec("read", "read"), i -> true, i -> "private output");
         return new LoopFixture(space, blocks(limit)).loop(role, read, client);
     }
@@ -34,7 +34,7 @@ class RequestBudgetTest {
             estimates.incrementAndGet();
             // One unit for the envelope. Use the native projections exactly once.
             return 1L + request.messages().size() + request.tools().size() + request.observations().size();
-        }).observing(events::add).requiring((r, f) -> true).stoppingOnRepetition(2, Set.of("read")).run("check", 3);
+        }).observing(events::add).requiring((r, f) -> true).stoppingOnRepetition(2, Set.of("read")).run("check", 3).result();
         assertEquals(CONTEXT_LIMIT, result.status());
         assertEquals(2, estimates.get());
         assertEquals("private output", result.observations().get(0).text());
@@ -47,11 +47,11 @@ class RequestBudgetTest {
         var events = new ArrayList<RunEvent>();
         var agent = loop(20, r -> fail()).observing(events::add);
         var result = agent.withRequestBudget(Long.MAX_VALUE, 1, r -> Long.MAX_VALUE)
-                .withRequestBudget(10, 0, r -> fail()).run("inspect", 1);
+                .withRequestBudget(10, 0, r -> fail()).run("inspect", 1).result();
         assertEquals(CONTEXT_LIMIT, result.status());
         assertTrue(result.trace().isEmpty());
         assertEquals(0, assertInstanceOf(RunEvent.Finished.class, events.get(1)).modelCalls());
-        assertEquals(RUNTIME_FAILED, agent.withRequestBudget(10, 0, r -> -1).run("inspect", 1).status());
+        assertEquals(RUNTIME_FAILED, agent.withRequestBudget(10, 0, r -> -1).run("inspect", 1).result().status());
         assertThrows(IllegalArgumentException.class, () -> agent.withRequestBudget(0, 0, r -> 0));
         assertThrows(IllegalArgumentException.class, () -> agent.withRequestBudget(10, -1, r -> 0));
         assertThrows(IllegalArgumentException.class, () -> agent.withRequestBudget(10, 11, r -> 0));
@@ -59,9 +59,9 @@ class RequestBudgetTest {
 
     @Test void fixedBlockOverflowAndDeniedRequestsBypassEstimation() {
         assertEquals(CONTEXT_LIMIT, loop(3, r -> fail()).withRequestBudget(10, 0, r -> fail())
-                .run("inspect", 1).status());
+                .run("inspect", 1).result().status());
         assertEquals(DENIED, loop(20, r -> fail()).withRequestBudget(10, 0, r -> fail())
-                .authorizingRequests(r -> false).run("inspect", 1).status());
+                .authorizingRequests(r -> false).run("inspect", 1).result().status());
     }
 
     @Test void rechecksCancellationAndVersionAfterEstimation() {
@@ -70,13 +70,13 @@ class RequestBudgetTest {
         var cancelled = agent.withRequestBudget(10, 0, r -> {
             stop.set(true);
             return 1;
-        }).run("inspect", 1, stop::get);
+        }).run("inspect", 1, stop::get).result();
         assertEquals(CANCELLED, cancelled.status());
         assertTrue(cancelled.trace().isEmpty());
         var conflict = agent.withRequestBudget(10, 0, r -> {
             space.commit(0, role, Map.of("result", "v2"));
             return 1;
-        }).run("inspect", 1);
+        }).run("inspect", 1).result();
         assertEquals(CONFLICT, conflict.status());
         assertTrue(conflict.trace().isEmpty());
     }

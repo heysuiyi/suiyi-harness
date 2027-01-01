@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
 import online.putl.harness.runtime.tool.Tool;
@@ -17,16 +17,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class WorkspaceCoordinationTest {
     @Test void unknownSwitchStopsTheDecisionBeforeTheModelOrTheHandlerRuns() {
         var harness = Harness.builder().tool(Tool.of(EDIT, i -> true, i -> fail("Unexpected write")))
-                .workspace(c -> c.contribute(view -> view.disable("edti"))).model(r -> fail()).build();
-        assertEquals(RUNTIME_FAILED, harness.run("edit").status());
+                .workspace(c -> c.contribute(view -> view.disable("edti"))).decisions(r -> fail()).build();
+        assertEquals(RUNTIME_FAILED, harness.run("edit").result().status());
     }
 
     @Test void defaultApprovalIsAvailableDuringSetupAndDeniesTheWrite() {
         var harness = Harness.builder().workspace(c ->
                 c.tool(Tool.of(EDIT, c.communication()::approve, i -> fail("Unexpected write"))))
-                .model(r -> r.turn() == 1 ? USE_EDIT : new Decision.Finish(r.observations().get(0).status().name()))
+                .decisions(r -> r.turn() == 1 ? USE_EDIT : new Decision.Finish(r.observations().get(0).status().name()))
                 .build();
-        assertEquals("DENIED", harness.run("edit").message());
+        assertEquals("DENIED", harness.run("edit").result().message());
     }
 
     private static final String SOURCE = "order/OrderService.java";
@@ -41,7 +41,7 @@ class WorkspaceCoordinationTest {
         return Tool.of(READ, i -> true, read);
     }
 
-    private static boolean sees(ModelRequest request, String source, String text) {
+    private static boolean sees(TurnRequest request, String source, String text) {
         return request.messages().stream().anyMatch(b -> b.source().equals(source) && b.text().equals(text));
     }
 
@@ -71,7 +71,7 @@ class WorkspaceCoordinationTest {
             c.data((view, actor, task) -> skills.get()
                     ? List.of(ContextAssembler.Block.data("skill/round", "rounding summary", 1, false)) : List.of());
         };
-        var harness = Harness.builder().workspace(workspace).model(r -> {
+        var harness = Harness.builder().workspace(workspace).decisions(r -> {
             assertTrue(sees(r, "@rule/AGENTS.md", "project rules"));
             boolean local = r.turn() > 1 || sees(r, "task", "repeat");
             assertEquals(local, sees(r, "@rule/order/AGENTS.md", "local rules"));
@@ -84,15 +84,15 @@ class WorkspaceCoordinationTest {
             }
             return new Decision.Finish("done");
         }).build();
-        try (var a = harness.open(); var b = harness.open()) {
-            assertEquals(COMPLETED, a.run("first").status());
-            assertEquals(COMPLETED, a.run("repeat").status());
+        try (var a = harness.conversation(); var b = harness.conversation()) {
+            assertEquals(COMPLETED, a.prompt("first").result().status());
+            assertEquals(COMPLETED, a.prompt("repeat").result().status());
             var history = contexts.get(0).reads(role.get());
             a.close();
             assertTrue(history.latest().isEmpty());
             assertFalse(history.covers(SOURCE, "v1", "text", 0, 4));
             assertThrows(IllegalStateException.class, () -> contexts.get(0).publish(role.get(), SPAN));
-            assertEquals(COMPLETED, b.run("independent").status());
+            assertEquals(COMPLETED, b.prompt("independent").result().status());
             assertEquals(3, notices.get());
         }
     }
@@ -108,12 +108,12 @@ class WorkspaceCoordinationTest {
                     assertTrue(c.reads(view.role()).latest().isEmpty());
                     assertFalse(c.reads(view.role()).covers(SOURCE, "v1", "text", 0, 4));
                 });
-            }).model(r -> {
+            }).decisions(r -> {
                 if (r.turn() == 1) return USE_READ;
                 assertNotEquals(Observation.Status.SUCCESS, r.observations().get(0).status());
                 return new Decision.Finish("not read");
             }).build();
-            assertEquals(COMPLETED, harness.run("read").status());
+            assertEquals(COMPLETED, harness.run("read").result().status());
         }
     }
 
@@ -136,7 +136,7 @@ class WorkspaceCoordinationTest {
                 view.instruction("phase", locked ? "review" : "draft");
                 if (locked) view.disable("edit");
             });
-        }).model(r -> {
+        }).decisions(r -> {
             if (sees(r, "@rule/phase", "draft")) {
                 assertEquals(List.of(EDIT), r.tools());
                 return USE_EDIT;
@@ -146,8 +146,8 @@ class WorkspaceCoordinationTest {
             if (r.turn() > 1) assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Finish("review");
         }).build();
-        assertEquals("review", harness.run("edit").message());
-        assertEquals("review", harness.run("reopen").message());
+        assertEquals("review", harness.run("edit").result().message());
+        assertEquals("review", harness.run("reopen").result().message());
         assertEquals(1, approvals.get());
     }
 
@@ -169,12 +169,12 @@ class WorkspaceCoordinationTest {
                     writes.incrementAndGet();
                     return "edited";
                 }));
-            }).model(r -> switch (r.turn()) {
+            }).decisions(r -> switch (r.turn()) {
                 case 1 -> USE_READ;
                 case 2 -> USE_EDIT;
                 default -> new Decision.Finish("done");
             }).build();
-            var result = harness.run("edit");
+            var result = harness.run("edit").result();
             assertEquals(COMPLETED, result.status());
             assertEquals(1, approvals.get());
             assertEquals(changed ? 0 : 1, writes.get());
@@ -188,11 +188,11 @@ class WorkspaceCoordinationTest {
         var harness = Harness.builder().tool(reader()).workspace(c -> {
             c.on(TextEvidence.class, (role, span) -> permitted.set(false));
             c.authorizingRequests(r -> permitted.get() || r.observations().isEmpty());
-        }).model(r -> {
+        }).decisions(r -> {
             assertEquals(1, r.turn());
             return USE_READ;
         }).build();
-        var result = harness.run("read");
+        var result = harness.run("read").result();
         assertEquals(DENIED, result.status());
         assertEquals(1, result.trace().size());
         assertEquals("code", result.observations().get(0).text());
@@ -202,13 +202,13 @@ class WorkspaceCoordinationTest {
         var calls = new AtomicInteger();
         var harness = Harness.builder().tool(reader()).workspace(c ->
                 c.on(TextEvidence.class, (role, span) -> { throw new IllegalStateException("private path"); }))
-                .model(r -> { calls.incrementAndGet(); return USE_READ; }).build();
-        try (var session = harness.open()) {
-            var result = session.run("inspect");
+                .decisions(r -> { calls.incrementAndGet(); return USE_READ; }).build();
+        try (var session = harness.conversation()) {
+            var result = session.prompt("inspect").result();
             assertEquals(RUNTIME_FAILED, result.status());
             assertEquals(Observation.Status.SUCCESS, result.observations().get(0).status());
             assertFalse(result.message().contains("private path"));
-            assertEquals(RUNTIME_FAILED, session.run("retry").status());
+            assertEquals(RUNTIME_FAILED, session.prompt("retry").result().status());
             assertEquals(1, calls.get());
         }
     }

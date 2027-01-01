@@ -95,7 +95,7 @@ public final class ConfirmedUpdate {
                 }).build();
         var operator = new Role("operator", "Request approval before changes", Set.of("propose"));
         return Harness.builder().workspace(workspace).runtime(HarnessRuntime.sequence(operator))
-                .model(r -> new Decision.Use(new Tool.Call("p", "propose", Map.of(
+                .decisions(r -> new Decision.Use(new Tool.Call("p", "propose", Map.of(
                         "ref", r.resources().targets().get(0).token(), "limit", "35")))).build();
     }
 
@@ -103,14 +103,14 @@ public final class ConfirmedUpdate {
         var store = new Store();
         var task = new TaskRequest("Set limit to 35", List.of(TARGET), WorkspaceFocus.EMPTY);
         try (var h = configure(store).openWorkspace("lab", "owner")) {
-            try (var s = h.openSession(new Channel(), true)) {
-                var cancelled = s.run(task);
+            try (var s = h.conversation(new Channel(), true)) {
+                var cancelled = s.prompt(task).result();
                 if (cancelled.status() != RunResult.Status.CANCELLED) throw new AssertionError(cancelled.status());
                 var key = cancelled.pauseReference().orElseThrow();
                 if (store.pending.remove(key) == null || !store.receipts.isEmpty()) throw new AssertionError();
             }
-            try (var s = h.openSession(new Channel(), false)) {
-                var result = s.run(task);
+            try (var s = h.conversation(new Channel(), false)) {
+                var result = s.prompt(task).result();
                 if (result.status() != RunResult.Status.NEEDS_INPUT) throw new AssertionError(result.status());
                 var key = result.pauseReference().orElseThrow();
                 var proposal = store.pending.get(key);

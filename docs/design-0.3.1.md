@@ -73,7 +73,7 @@ Session B  读取 A@7 ── 条件写入成功，A 变为 v8 ─────→
 | `WorkspaceTurn` | 同一模型决策的所有调用共用只读输入 | 固定可见名称、代号、角色、目标与成果版本。动态权限仍须复核 |
 | 一次派发 | 一个 `Tool.Attempt` 与一份调用私有状态 | 参数、读取证据、进度通道、异常和处理结果不得写入共享工具字段 |
 
-[OpenWorkspace](../src/main/java/online/putl/harness/OpenWorkspace.java) 已把生命周期锁与提供者调用分开。[Session](../src/main/java/online/putl/harness/Session.java) 只限制本会话重入。[HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java) 每次运行新建成果存储。保留这三个边界。
+[OpenWorkspace](../src/main/java/online/putl/harness/OpenWorkspace.java) 已把生命周期锁与提供者调用分开。[Session](https://github.com/heysuiyi/suiyi-harness/blob/v0.3.1/src/main/java/online/putl/harness/Session.java) 只限制本会话重入。[HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java) 每次运行新建成果存储。保留这三个边界。
 
 **同一轮共享的是模型做决定时看到的输入。** 这份输入无法保证多个外部数据源在同一时刻被读取。业务若需要同一时点的完整视图，必须由提供者交付一致的快照或由一个业务工具完成联合读取。
 

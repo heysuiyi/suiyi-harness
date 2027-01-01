@@ -1,7 +1,7 @@
 package online.putl.example.agents;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.core.RunResult;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +16,7 @@ class ProposalTest {
     private final Article article = new Article("42", "alice", "以经放晴。");
     private final ProposalService proposals = new ProposalService();
 
-    private ChatService chat(ModelClient model) throws Exception {
+    private ChatService chat(DecisionSource model) throws Exception {
         var writer = new AgentConfiguration(Map.of("primary", model)).writingAgent(proposals);
         return new ChatService(writer, proposals);
     }

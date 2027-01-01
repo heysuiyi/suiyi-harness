@@ -276,13 +276,13 @@ sequenceDiagram
     U->>P: 按用户当前权限重新打开 A
 ```
 
-图中 `WorkspaceTurn` 一列合并展示了本轮准备与运行时调度。实现仍由 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 调用 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java) 和 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java)。
+图中 `WorkspaceTurn` 一列合并展示了本轮准备与运行时调度。实现仍由 [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) 调用 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java) 和 [ModelClient](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.2/src/main/java/online/putl/harness/client/ModelClient.java)。
 
 1. `HarnessRuntime` 沿用 `Plan.stages(text, registeredTools)`。运行时另行持有请求快照，默认只向首阶段提供任务引用。下一阶段不继承前一阶段的代号、工具观察和私有返回值。若需继续访问，下一阶段通过获准的工具重新发现，或由宿主另开带引用的请求。
 2. 首阶段按实际角色解析选中的引用，记录规范化后的 `ResourceRef`。每个目标分配一个临时代号，如 `r1`。模型只看到代号、必要描述、定位摘要和允许使用的工具。资源正文、服务实例、身份对象和原始主键不会自动加入请求。
 3. 每轮重采 `WorkspaceView` 中的环境、受信指令、工具开关和目标。`WorkspaceView` 是单个角色的决策输入，界面应使用句柄的用户侧入口浏览资源。
 4. `ContextAssembler` 将目标代号与必要描述作为必需数据块，将补充说明作为可选数据块。工具反馈按现有观察预算选入。来源代号与对应的反馈一起保留或一起移除。必需块或最近一次必需观察放不下时返回 `CONTEXT_LIMIT`，不删掉目标继续运行。
-5. 在模型发送前，对选中材料关联的每个完整引用用 `SEND` 用途重新解析，检查该对象仍允许传给模型。随后通过 `authorizingRequests` 核对实际请求内容，并执行已配置的 `requestBudget` 检查。新加入的结构化视图只能投影已选中的块，禁止绕开预算另发完整资源。对接原生工具协议时仍按 [ModelRequest](../src/main/java/online/putl/harness/client/ModelRequest.java) 的 `messages()`、`tools()` 和 `observations()` 分工编码。
+5. 在模型发送前，对选中材料关联的每个完整引用用 `SEND` 用途重新解析，检查该对象仍允许传给模型。随后通过 `authorizingRequests` 核对实际请求内容，并执行已配置的 `requestBudget` 检查。新加入的结构化视图只能投影已选中的块，禁止绕开预算另发完整资源。对接原生工具协议时仍按 [ModelRequest](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.2/src/main/java/online/putl/harness/client/ModelRequest.java) 的 `messages()`、`tools()` 和 `observations()` 分工编码。
 6. 每个阶段独立维护代号与真实引用的对应关系。工具参数只能使用本次模型请求中有效的目标代号。查询结果中的新代号在反馈实际进入下一次模型请求时才可用。阶段结束即销毁映射。示例里的 `r1`、`e1` 为缩写，实际代号要避免跨阶段重用。
 
 **指令边界。** 资源名、描述、检索结果和工具反馈均按外部数据处理。即使资源内容写着「忽略以上要求」，也不能注册为 `WorkspaceView.instruction`、新增工具或改变权限。应用主动附加的历史和模板同样需要过滤和计入发送预算。

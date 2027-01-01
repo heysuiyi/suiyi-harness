@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,7 +21,7 @@ class HarnessTest {
     private static final Tool.Spec READ = spec("read", "Read the current item");
     private static final Tool<Void> TOOL = Tool.of(READ, i -> true, i -> "article");
     private static final Decision.Use USE = useTool("1", "read");
-    private static final ModelClient READER = request -> {
+    private static final DecisionSource READER = request -> {
         if (request.turn() == 1) {
             assertEquals(List.of(READ), request.tools());
             assertTrue(request.observations().isEmpty());
@@ -31,23 +31,23 @@ class HarnessTest {
     };
 
     @Test void simpleTaskOnlyPaysForTheTaskAndTheTurnCounter() {
-        var harness = Harness.builder().contextBudget("Hi".length() + "turn=1/16".length()).model(request -> {
+        var harness = Harness.builder().contextBudget("Hi".length() + "turn=1/16".length()).decisions(request -> {
             assertEquals(List.of("task", "@turn"), request.messages().stream().map(ContextAssembler.Block::source).toList());
             assertEquals(List.of("Hi", "turn=1/16"), request.messages().stream().map(ContextAssembler.Block::text).toList());
             return new Decision.Finish("ok");
         }).build();
-        assertEquals(COMPLETED, harness.run("Hi").status());
+        assertEquals(COMPLETED, harness.run("Hi").result().status());
     }
 
     @Test void oneShotWorksWithOnlyAModelOrAnExistingTool() {
-        var assistant = Harness.builder().model(request -> {
+        var assistant = Harness.builder().decisions(request -> {
             assertTrue(request.tools().isEmpty());
             assertTrue(request.messages().stream().anyMatch(b -> b.source().equals("task") && b.text().equals("你好")));
             return new Decision.Finish("你好！");
         }).build();
-        assertEquals("你好！", assistant.run("你好").message());
-        var reader = Harness.builder().model(READER).tool(TOOL).build();
-        assertEquals("article", reader.run("summarize").message());
+        assertEquals("你好！", assistant.run("你好").result().message());
+        var reader = Harness.builder().decisions(READER).tool(TOOL).build();
+        assertEquals("article", reader.run("summarize").result().message());
         assertThrows(IllegalStateException.class, () -> Harness.builder().build());
     }
 
@@ -55,14 +55,14 @@ class HarnessTest {
         assertThrows(IllegalStateException.class, () -> Harness.builder().tool(TOOL).tool(TOOL));
         assertThrows(IllegalStateException.class, () -> Workspace.builder().tool(TOOL).tool(TOOL));
         var workspace = Workspace.builder().tool(TOOL).build();
-        var common = Harness.builder().model(r -> fail()).tool(TOOL);
+        var common = Harness.builder().decisions(r -> fail()).tool(TOOL);
         assertThrows(IllegalStateException.class, () -> common.workspace(workspace).build());
         var closed = new AtomicInteger();
         var dynamic = common.workspace(c -> {
             c.own(closed::incrementAndGet);
             c.tool(TOOL);
         }).build();
-        var error = assertThrows(IllegalStateException.class, dynamic::open);
+        var error = assertThrows(IllegalStateException.class, dynamic::conversation);
         assertTrue(error.getMessage().contains("read"));
         assertEquals(1, closed.get());
     }
@@ -77,13 +77,13 @@ class HarnessTest {
             c.resource("ready", ignored -> fail("No initialization on missing dependencies"));
             c.resource("rules", ignored -> fail(), Path.class);
         };
-        var harness = Harness.builder().workspace(broken).model(r -> fail()).build();
-        var failure = assertThrows(IllegalStateException.class, harness::open);
+        var harness = Harness.builder().workspace(broken).decisions(r -> fail()).build();
+        var failure = assertThrows(IllegalStateException.class, harness::conversation);
         assertTrue(failure.getMessage().contains("rules"));
         assertTrue(failure.getMessage().contains("Path"));
         assertEquals(List.of("second", "first"), closed);
         var ambiguous = Workspace.builder().resource(String.class, c -> "A").resource(String.class, c -> "B").build();
-        assertThrows(IllegalStateException.class, () -> Harness.builder().workspace(ambiguous).model(r -> fail()).build().open());
+        assertThrows(IllegalStateException.class, () -> Harness.builder().workspace(ambiguous).decisions(r -> fail()).build().conversation());
     }
 
     @Test void independentProjectsReadIdenticallyNamedFilesConcurrently(@TempDir Path root) throws Exception {
@@ -98,16 +98,16 @@ class HarnessTest {
                 }, Path.class)
                 .resource(Path.class, c -> c.input(Path.class))
                 .build();
-        var harness = Harness.builder().model(READER).workspace(workspace).build();
+        var harness = Harness.builder().decisions(READER).workspace(workspace).build();
         var a = Files.createDirectory(root.resolve("a"));
         var b = Files.createDirectory(root.resolve("b"));
         Files.writeString(a.resolve("README.md"), "project A");
         Files.writeString(b.resolve("README.md"), "project B");
 
         var pool = Executors.newFixedThreadPool(2);
-        try (var first = harness.open(a); var second = harness.open(b)) {
-            var left = pool.submit(() -> first.run("read"));
-            var right = pool.submit(() -> second.run("read"));
+        try (var first = harness.conversation(a); var second = harness.conversation(b)) {
+            var left = pool.submit(() -> first.prompt("read").result());
+            var right = pool.submit(() -> second.prompt("read").result());
             assertEquals("project A", left.get(10, TimeUnit.SECONDS).message());
             assertEquals("project B", right.get(10, TimeUnit.SECONDS).message());
         } finally {
@@ -126,19 +126,19 @@ class HarnessTest {
             c.own(closed::incrementAndGet);
             c.tool(Tool.of(READ, i -> articles.containsKey(address), i -> articles.get(address)));
         };
-        var harness = Harness.builder().workspace(workspace).model(r -> {
+        var harness = Harness.builder().workspace(workspace).decisions(r -> {
             calls.incrementAndGet();
             return READER.decide(r);
         }).build();
-        var session = harness.open("user", "42");
+        var session = harness.conversation("user", "42");
         assertEquals(0, calls.get());
         assertThrows(IllegalStateException.class, () -> retained.get().tool(TOOL));
-        assertEquals("draft", session.run("first").message());
-        assertEquals("draft", session.run("second").message());
+        assertEquals("draft", session.prompt("first").result().message());
+        assertEquals("draft", session.prompt("second").result().message());
         session.close();
         session.close();
         assertEquals(1, closed.get());
-        assertThrows(IllegalStateException.class, () -> session.run("closed"));
+        assertThrows(IllegalStateException.class, () -> session.prompt("closed").result());
         assertEquals(4, calls.get());
     }
 
@@ -146,12 +146,12 @@ class HarnessTest {
         var closed = new AtomicInteger();
         Workspace workspace = c -> c.own(closed::incrementAndGet);
         var builder = Harness.builder().workspace(workspace);
-        var failed = builder.model(r -> { throw new IllegalStateException(); }).build();
-        assertEquals(MODEL_FAILED, failed.run("first").status());
-        var ask = builder.model(r -> new Decision.Ask("Which article?")).build();
-        assertEquals(NEEDS_INPUT, ask.run("second").status());
-        var tiny = builder.contextBudget(1).model(r -> fail()).build();
-        assertEquals(CONTEXT_LIMIT, tiny.run("third").status());
+        var failed = builder.decisions(r -> { throw new IllegalStateException(); }).build();
+        assertEquals(MODEL_FAILED, failed.run("first").result().status());
+        var ask = builder.decisions(r -> new Decision.Ask("Which article?")).build();
+        assertEquals(NEEDS_INPUT, ask.run("second").result().status());
+        var tiny = builder.contextBudget(1).decisions(r -> fail()).build();
+        assertEquals(CONTEXT_LIMIT, tiny.run("third").result().status());
         assertEquals(3, closed.get());
     }
 
@@ -162,8 +162,8 @@ class HarnessTest {
             context.own(() -> { throw new IllegalStateException("cleanup"); });
             throw new IllegalArgumentException("init");
         });
-        var harness = Harness.builder().model(r -> fail()).workspace(workspace).build();
-        var error = assertThrows(IllegalArgumentException.class, harness::open);
+        var harness = Harness.builder().decisions(r -> fail()).workspace(workspace).build();
+        var error = assertThrows(IllegalArgumentException.class, harness::conversation);
         assertEquals("init", error.getMessage());
         assertEquals(1, error.getSuppressed().length);
         assertEquals(1, closed.get());
@@ -172,7 +172,7 @@ class HarnessTest {
     @Test void concurrentUseIsRejectedWithoutBlockingTheHostChannel() throws Exception {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var harness = Harness.builder().model(r -> {
+        var harness = Harness.builder().decisions(r -> {
             started.countDown();
             try {
                 assertTrue(release.await(5, TimeUnit.SECONDS));
@@ -183,11 +183,11 @@ class HarnessTest {
             return new Decision.Finish("ok");
         }).build();
         var pool = Executors.newSingleThreadExecutor();
-        try (var session = harness.open()) {
-            var first = pool.submit(() -> session.run("first"));
+        try (var session = harness.conversation()) {
+            var first = pool.submit(() -> session.prompt("first").result());
             try {
                 assertTrue(started.await(5, TimeUnit.SECONDS));
-                assertThrows(IllegalStateException.class, () -> session.run("busy"));
+                assertThrows(IllegalStateException.class, () -> session.prompt("busy").result());
                 assertThrows(IllegalStateException.class, session::close);
             } finally {
                 release.countDown();

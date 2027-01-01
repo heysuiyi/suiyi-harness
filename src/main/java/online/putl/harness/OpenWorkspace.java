@@ -80,10 +80,9 @@ final class OpenWorkspace implements WorkspaceHandle, UserResources {
 
     private synchronized void release() { active--; }
 
-    @Override public Session openSession(Object... inputs) {
+    @Override public Conversation conversation(ConversationStore store, Object... inputs) {
         var current = acquire();
-        // A successful session owns the lease until it closes.
-        return OwnedResources.open(() -> harness.openSession(current, this::release, inputs), this::release);
+        return OwnedResources.open(() -> harness.bind(current, this::release, store, inputs), this::release);
     }
 
     private <T> T use(Function<ResourceDirectory, T> operation) {

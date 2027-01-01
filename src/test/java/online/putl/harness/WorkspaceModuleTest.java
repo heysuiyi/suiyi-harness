@@ -28,7 +28,7 @@ class WorkspaceModuleTest {
     private static final WorkspaceModule BINDING = w -> w.resource(String.class, c -> c.input(String.class));
 
     private static Harness harness(Workspace.Builder workspace) {
-        return Harness.builder().workspace(workspace.build()).model(r -> fail("Unexpected model request")).build();
+        return Harness.builder().workspace(workspace.build()).decisions(r -> fail("Unexpected model request")).build();
     }
 
     @Test void nestedInstallationIsImmediateButBindingAndInitializationArePerSession() {
@@ -48,16 +48,16 @@ class WorkspaceModuleTest {
             var w = Workspace.builder();
             if (nested) assertSame(w, w.install(both).install(BINDING));
             else w.install(BINDING).install(a).install(b);
-            var built = Harness.builder().workspace(w.build()).model(r -> {
+            var built = Harness.builder().workspace(w.build()).decisions(r -> {
                 assertEquals(List.of(READ), r.tools());
                 return r.turn() == 1 ? USE : new Decision.Finish(r.observations().get(0).text());
             }).build();
             w.install(a);
             assertEquals(List.of("declare", "declare"), log);
-            try (var one = built.open("one"); var two = built.open("two")) {
+            try (var one = built.conversation("one"); var two = built.conversation("two")) {
                 assertEquals(List.of("declare", "declare", "one", "ready", "two", "ready"), log);
-                assertEquals("one", one.run("read").message());
-                assertEquals("two", two.run("read").message());
+                assertEquals("one", one.prompt("read").result().message());
+                assertEquals("two", two.prompt("read").result().message());
             }
         }
     }
@@ -87,7 +87,7 @@ class WorkspaceModuleTest {
                     c.publish(i.role(), "event");
                     return "read";
                 }))).build();
-        var result = Harness.builder().workspace(workspace).model(thenFinish(USE, "ok")).build().run("read");
+        var result = Harness.builder().workspace(workspace).decisions(thenFinish(USE, "ok")).build().run("read").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(3, notifications.get());
     }
@@ -99,11 +99,11 @@ class WorkspaceModuleTest {
         assertThrows(IllegalStateException.class, () -> Workspace.builder().install(fixed).install(fixed));
         assertThrows(IllegalStateException.class, () -> Workspace.builder().install(provider).install(provider));
         var declared = Workspace.builder().install(fixed).build();
-        assertThrows(IllegalStateException.class, () -> Harness.builder().model(r -> fail()).workspace(declared)
+        assertThrows(IllegalStateException.class, () -> Harness.builder().decisions(r -> fail()).workspace(declared)
                 .tool(TOOL).build());
         for (var first : List.of(fixed, dynamic)) {
             var configured = harness(Workspace.builder().install(first).install(dynamic));
-            assertThrows(IllegalStateException.class, configured::open);
+            assertThrows(IllegalStateException.class, configured::conversation);
         }
     }
 
@@ -118,7 +118,7 @@ class WorkspaceModuleTest {
         WorkspaceModule missing = w -> w.resource("needs-text", c -> fail(), String.class);
         for (var error : List.of(missing, owned)) {
             var configured = harness(Workspace.builder().install(owned).install(ready).install(error));
-            var failure = assertThrows(IllegalStateException.class, configured::open);
+            var failure = assertThrows(IllegalStateException.class, configured::conversation);
             if (error == missing) {
                 assertTrue(failure.getMessage().contains("needs-text"));
                 assertTrue(failure.getMessage().contains(String.class.getName()));
@@ -133,7 +133,7 @@ class WorkspaceModuleTest {
                     c.own(() -> { throw new IllegalStateException("close"); });
                     throw new IllegalArgumentException("init");
                 })));
-        var failure = assertThrows(IllegalArgumentException.class, broken::open);
+        var failure = assertThrows(IllegalArgumentException.class, broken::conversation);
         assertEquals("init", failure.getMessage());
         assertEquals("close", failure.getSuppressed()[0].getCause().getMessage());
         assertEquals(List.of("ready", "second", "first"), log);
@@ -155,7 +155,7 @@ class WorkspaceModuleTest {
         for (var workspace : List.of(Workspace.builder().install(factory).install(action),
                 Workspace.builder().install(action).install(factory), delayed)) {
             var result = Harness.builder().workspace(workspace.build())
-                    .model(thenFinish(USE, "done")).build().run("test");
+                    .decisions(thenFinish(USE, "done")).build().run("test").result();
             assertEquals(workspace == delayed ? Observation.Status.DENIED : Observation.Status.SUCCESS,
                     result.observations().get(0).status());
             assertEquals(workspace == delayed ? 0 : 1, approvals.getAndSet(0));
@@ -163,7 +163,7 @@ class WorkspaceModuleTest {
         }
         var conflict = harness(Workspace.builder().resource("should-not-run", c -> fail())
                 .install(factory).install(factory));
-        assertThrows(IllegalStateException.class, conflict::open);
+        assertThrows(IllegalStateException.class, conflict::conversation);
     }
 
     @Test void anAllowingModuleCannotUndoAnotherModulesDenial() {
@@ -178,10 +178,10 @@ class WorkspaceModuleTest {
                 var workspace = Workspace.builder().install(first ? deny : allow).install(first ? allow : deny)
                         .tool(Tool.of(READ, i -> true, i -> fail("Denied handler"))).build();
                 var decisions = new AtomicInteger();
-                var result = Harness.builder().workspace(workspace).model(r -> {
+                var result = Harness.builder().workspace(workspace).decisions(r -> {
                     decisions.incrementAndGet();
                     return r.turn() == 1 ? USE : new Decision.Finish("done");
-                }).build().run("read");
+                }).build().run("read").result();
                 if (deny == guard) {
                     assertEquals(COMPLETED, result.status());
                     assertEquals(2, decisions.get());
@@ -203,20 +203,20 @@ class WorkspaceModuleTest {
         }));
         WorkspaceModule b = w -> w.resource("b", c -> c.contribute(v -> v.location("b")));
         var workspace = Workspace.builder().tool(TOOL).install(a).install(a).install(b).build();
-        var result = Harness.builder().workspace(workspace).model(r -> new Decision.Finish(r.messages().stream()
+        var result = Harness.builder().workspace(workspace).decisions(r -> new Decision.Finish(r.messages().stream()
                 .filter(block -> block.source().equals("@location")).findFirst().orElseThrow().text()))
-                .build().run("test");
+                .build().run("test").result();
         assertEquals("b", result.message());
         for (var conflict : List.<Consumer<WorkspaceView>>of(
                 v -> v.instruction("rule", "b"), v -> v.fact("state", "b"), v -> v.target("read", "b"),
                 v -> v.disable("missing"), v -> v.target("missing", "b"))) {
             var broken = harness(Workspace.builder().tool(TOOL).install(a)
                     .install(w -> w.resource("conflict", c -> c.contribute(conflict))));
-            assertEquals(RUNTIME_FAILED, broken.run("test").status());
+            assertEquals(RUNTIME_FAILED, broken.run("test").result().status());
         }
         WorkspaceModule data = w -> w.resource("data", c -> c.data((view, role, task) ->
                 List.of(ContextAssembler.Block.data("same", "body", 0, false))));
-        assertEquals(RUNTIME_FAILED, harness(Workspace.builder().install(data).install(data)).run("test").status());
+        assertEquals(RUNTIME_FAILED, harness(Workspace.builder().install(data).install(data)).run("test").result().status());
     }
 
     @Test void automaticEvidenceNotificationHappensAfterTheBatchEvenForSerialHandlers() {
@@ -235,19 +235,19 @@ class WorkspaceModuleTest {
             return "other";
         });
         var builder = Harness.builder().options(HarnessOptions.builder().tools(t -> t.maxCallsPerTurn(2)).build())
-                .tool(second, ExecutionMode.SERIAL).model(thenFinish(Decision.batch(CALL, other), "ok"));
+                .tool(second, ExecutionMode.SERIAL).decisions(thenFinish(Decision.batch(CALL, other), "ok"));
         var serial = Workspace.builder().install(rules).tool(reader, ExecutionMode.SERIAL).build();
         var single = Workspace.builder().install(rules).tool(reader).build();
-        assertEquals(COMPLETED, builder.workspace(serial).build().run("read").status());
+        assertEquals(COMPLETED, builder.workspace(serial).build().run("read").result().status());
         assertEquals(List.of("read", "other", "event"), log);
         log.clear();
-        assertEquals(REJECTED, builder.workspace(single).build().run("read").status());
+        assertEquals(REJECTED, builder.workspace(single).build().run("read").result().status());
         assertTrue(log.isEmpty());
-        var split = builder.model(r -> switch (r.turn()) {
+        var split = builder.decisions(r -> switch (r.turn()) {
             case 1 -> new Decision.Use(CALL);
             case 2 -> new Decision.Use(other);
             default -> new Decision.Finish("ok");
-        }).build().run("read");
+        }).build().run("read").result();
         assertEquals(Observation.Status.DENIED, split.observations().get(1).status());
         assertEquals(List.of("read", "event"), log);
     }
@@ -278,16 +278,16 @@ class WorkspaceModuleTest {
         WorkspaceModule extracted = w -> w.provider("docs", factory).tool(TOOL).install(BINDING)
                 .resource("session", session, String.class);
         for (var workspace : List.of(legacy, Workspace.builder().install(extracted).build())) {
-            var h = Harness.builder().workspace(workspace).model(r -> {
+            var h = Harness.builder().workspace(workspace).decisions(r -> {
                 assertEquals(List.of(READ), r.tools());
                 return new Decision.Finish(r.messages().stream().filter(b -> b.source().equals("@fact/text"))
                         .findFirst().orElseThrow().text());
             }).build();
-            assertThrows(IllegalStateException.class, h::open);
+            assertThrows(IllegalStateException.class, h::conversation);
             try (var space = h.openWorkspace("docs", "scope");
-                 var a = space.openSession("A"); var b = space.openSession("B")) {
-                assertEquals("A", a.run("test").message());
-                assertEquals("B", b.run("test").message());
+                 var a = space.conversation("A"); var b = space.conversation("B")) {
+                assertEquals("A", a.prompt("test").result().message());
+                assertEquals("B", b.prompt("test").result().message());
                 assertEquals(1, providers.getAndSet(0));
                 assertTrue(closed.isEmpty());
             }

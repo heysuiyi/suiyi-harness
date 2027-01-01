@@ -1,7 +1,7 @@
 package online.putl.harness.observability;
 
 import online.putl.harness.ContextAssembler;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 
 import java.util.List;
 
@@ -12,7 +12,7 @@ public record InputTrace(int turn, long version, int cost, List<String> selected
         omitted = List.copyOf(omitted);
     }
 
-    public static InputTrace from(ModelRequest request) {
+    public static InputTrace from(TurnRequest request) {
         var context = request.context();
         return new InputTrace(request.turn(), context.version(), context.cost(),
                 context.blocks().stream().map(ContextAssembler.Block::source).toList(), context.omitted());

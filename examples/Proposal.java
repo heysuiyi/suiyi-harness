@@ -30,7 +30,7 @@ public class Proposal {
 
         var agent = Harness.builder().tool(read).tool(propose).maxTurns(2).contextBudget(16_384)
                 .workspace(c -> c.contribute(view -> view.target("propose", "draft-42#7")))
-                .model(request -> {
+                .decisions(request -> {
                     if (request.toString().contains("私有计划")) throw new AssertionError();
                     if (request.turn() == 1) {
                         return new Decision.Use(new Tool.Call("1", "read", Map.of())).withMetadata(new Usage(40));
@@ -41,7 +41,7 @@ public class Proposal {
                             .withInput(plan).withMetadata(new Usage(60));
                 }).build();
 
-        var result = agent.run("读稿后提交修改计划");
+        var result = agent.run("读稿后提交修改计划").result();
         if (result.status() != RunResult.Status.NEEDS_INPUT) throw new AssertionError(result.status());
         var reference = result.pauseReference().orElseThrow();
         if (pending.size() != 1 || !plan.equals(pending.get(reference)) || result.trace().size() != 2

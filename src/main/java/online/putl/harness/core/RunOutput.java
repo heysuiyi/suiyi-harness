@@ -26,7 +26,7 @@ final class RunOutput implements BooleanSupplier, AutoCloseable {
     }
 
     @Override public synchronized void close() {
-        // A retained ModelRequest still holds this cancellation signal.
+        // A retained TurnRequest still holds this cancellation signal.
         receiver = null;
         owner = null;
         cancelled = () -> true;

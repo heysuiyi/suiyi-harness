@@ -34,6 +34,8 @@ public final class ModelClient {
         return generate(ModelRequest.text(prompt));
     }
 
+    public Optional<ModelRef> defaultModel() { return defaultModel; }
+
     public ModelCall generate(ModelRequest request) {
         Objects.requireNonNull(request);
         if (request.model().isEmpty() && defaultModel.isPresent()) {

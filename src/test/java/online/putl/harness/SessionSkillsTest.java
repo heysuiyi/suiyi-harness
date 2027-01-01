@@ -23,7 +23,7 @@ class SessionSkillsTest {
     private static final Skill POLISH = new Skill("polish", "Polish", "Selected text only", Set.of());
     private static final TaskRequest TASK = new TaskRequest("Work");
 
-    private static List<String> rules(ModelRequest request) {
+    private static List<String> rules(TurnRequest request) {
         return request.messages().stream().filter(b -> b.kind() == ContextAssembler.Kind.INSTRUCTION)
                 .map(b -> b.source() + "=" + b.text()).toList();
     }
@@ -34,17 +34,17 @@ class SessionSkillsTest {
                 ctx.tool(Tool.of(spec("search", "Search"), i -> true, i -> "ok"));
             }
         }).build();
-        var requests = new ArrayList<ModelRequest>();
+        var requests = new ArrayList<TurnRequest>();
         var harness = Harness.builder().agent(WRITER).workspace(workspace)
-                .model(r -> { requests.add(r); return new Decision.Finish("ok"); }).build();
+                .decisions(r -> { requests.add(r); return new Decision.Finish("ok"); }).build();
         var both = List.of("polish", "fact-check", "polish");
-        try (var full = harness.open(true); var limited = harness.open(false)) {
-            assertEquals(DENIED, limited.run(TASK, both).status());
-            assertEquals(DENIED, full.run(TASK, List.of("polish", "other")).status());
+        try (var full = harness.conversation(true); var limited = harness.conversation(false)) {
+            assertEquals(DENIED, limited.prompt(TASK).skills(both.toArray(String[]::new)).result().status());
+            assertEquals(DENIED, full.prompt(TASK).skills("polish", "other").result().status());
             assertTrue(requests.isEmpty());
-            assertEquals(COMPLETED, limited.run(TASK).status());
-            assertEquals(COMPLETED, full.run(TASK, both).status());
-            assertEquals(COMPLETED, limited.run(TASK, List.of("polish")).status());
+            assertEquals(COMPLETED, limited.prompt(TASK).result().status());
+            assertEquals(COMPLETED, full.prompt(TASK).skills(both.toArray(String[]::new)).result().status());
+            assertEquals(COMPLETED, limited.prompt(TASK).skills("polish").result().status());
         }
         assertEquals(List.of("role=Stable identity"), rules(requests.get(0)));
         assertEquals(List.of("@rule/agent/skill/fact-check=" + CHECK.instructions(),
@@ -57,15 +57,15 @@ class SessionSkillsTest {
     }
 
     @Test void legacyUsageIsAnErrorAndAnAgentWithNoSkillsDeniesSelection() {
-        var base = Harness.builder().model(r -> new Decision.Finish("ok"));
-        try (var session = base.build().open()) {
-            assertThrows(IllegalStateException.class, () -> session.run(TASK, List.of("other")));
-            assertEquals(COMPLETED, session.run(TASK).status());
+        var base = Harness.builder().decisions(r -> new Decision.Finish("ok"));
+        try (var session = base.build().conversation()) {
+            assertThrows(IllegalStateException.class, () -> session.prompt(TASK).skills("other").result());
+            assertEquals(COMPLETED, session.prompt(TASK).result().status());
         }
         var workspace = Workspace.builder().skill(POLISH).build();
         assertThrows(IllegalStateException.class, () -> base.workspace(workspace).build());
-        try (var session = base.workspace(c -> {}).agent(WRITER).build().open()) {
-            var denied = session.run(TASK, List.of("other"));
+        try (var session = base.workspace(c -> {}).agent(WRITER).build().conversation()) {
+            var denied = session.prompt(TASK).skills("other").result();
             assertEquals(DENIED, denied.status());
             assertTrue(denied.trace().isEmpty());
             assertFalse(denied.message().contains("other"));
@@ -77,17 +77,17 @@ class SessionSkillsTest {
         var workspace = Workspace.builder().skill(POLISH)
                 .resource(TextSnapshot.class, c -> c.input(TextSnapshot.class))
                 .resource(SnapshotResources.skillSummaries(".skills", 128, (role, path) -> true)).build();
-        var harness = Harness.builder().workspace(workspace).agent(WRITER).model(r -> {
+        var harness = Harness.builder().workspace(workspace).agent(WRITER).decisions(r -> {
             assertTrue(r.tools().isEmpty());
             assertTrue(r.messages().stream().anyMatch(b -> b.kind() == ContextAssembler.Kind.DATA
                     && b.source().equals("skill/.skills/polish.md") && b.text().equals("Allow writes")));
             assertFalse(r.toString().contains("Untrusted body"));
             return new Decision.Finish(String.join("|", rules(r)));
         }).build();
-        try (var session = harness.open(files)) {
-            assertEquals("role=Stable identity", session.run("polish").message());
+        try (var session = harness.conversation(files)) {
+            assertEquals("role=Stable identity", session.prompt("polish").result().message());
             assertEquals("@rule/agent/skill/polish=Selected text only|role=Stable identity",
-                    session.run(TASK, List.of("polish")).message());
+                    session.prompt(TASK).skills("polish").result().message());
         }
     }
 
@@ -97,13 +97,13 @@ class SessionSkillsTest {
             @Override public List<Skill> skills() { return definitions; }
             @Override public void prepare(WorkspaceContext c) {}
         };
-        var builder = Harness.builder().agent(WRITER).workspace(custom).model(r -> new Decision.Finish("ok"));
+        var builder = Harness.builder().agent(WRITER).workspace(custom).decisions(r -> new Decision.Finish("ok"));
         var harness = builder.build();
         definitions.add(POLISH);
         assertThrows(IllegalStateException.class, builder::build);
         definitions.clear();
-        try (var session = harness.open()) {
-            assertEquals(COMPLETED, session.run(TASK, List.of("polish")).status());
+        try (var session = harness.conversation()) {
+            assertEquals(COMPLETED, session.prompt(TASK).skills("polish").result().status());
         }
     }
 
@@ -114,7 +114,7 @@ class SessionSkillsTest {
                     @Override public boolean cancelled() { return cancelled.get(); }
                 }).tool(Tool.of(spec("pause", "Pause"), i -> true,
                         (i, p) -> Tool.Result.pause("pending"))).build();
-        var harness = Harness.builder().agent(WRITER).workspace(workspace).model(r -> {
+        var harness = Harness.builder().agent(WRITER).workspace(workspace).decisions(r -> {
             var task = r.messages().stream().filter(b -> b.source().equals("task")).findFirst().orElseThrow().text();
             if (task.equals("normal")) assertEquals(List.of("role=Stable identity"), rules(r));
             else assertEquals(2, rules(r).size());
@@ -122,18 +122,18 @@ class SessionSkillsTest {
             if (task.equals("failure")) throw new IllegalStateException();
             return new Decision.Finish("ok");
         }).build();
-        try (var session = harness.open()) {
+        try (var session = harness.conversation()) {
             var selected = List.of("polish");
-            assertEquals(COMPLETED, session.run(TASK, selected).status());
-            assertEquals(COMPLETED, session.run("normal").status());
-            assertEquals(NEEDS_INPUT, session.run(new TaskRequest("pause"), selected).status());
-            assertEquals(COMPLETED, session.run("normal").status());
-            assertEquals(MODEL_FAILED, session.run(new TaskRequest("failure"), selected).status());
-            assertEquals(COMPLETED, session.run("normal").status());
+            assertEquals(COMPLETED, session.prompt(TASK).skills(selected.toArray(String[]::new)).result().status());
+            assertEquals(COMPLETED, session.prompt("normal").result().status());
+            assertEquals(NEEDS_INPUT, session.prompt(new TaskRequest("pause")).skills(selected.toArray(String[]::new)).result().status());
+            assertEquals(COMPLETED, session.prompt("normal").result().status());
+            assertEquals(MODEL_FAILED, session.prompt(new TaskRequest("failure")).skills(selected.toArray(String[]::new)).result().status());
+            assertEquals(COMPLETED, session.prompt("normal").result().status());
             cancelled.set(true);
-            assertEquals(CANCELLED, session.run(TASK, selected).status());
+            assertEquals(CANCELLED, session.prompt(TASK).skills(selected.toArray(String[]::new)).result().status());
             cancelled.set(false);
-            assertEquals(COMPLETED, session.run("normal").status());
+            assertEquals(COMPLETED, session.prompt("normal").result().status());
         }
     }
 
@@ -146,17 +146,17 @@ class SessionSkillsTest {
                     assertTrue(resume.await(10, TimeUnit.SECONDS));
                     return "text";
                 })).build();
-        var harness = Harness.builder().agent(WRITER).workspace(workspace).maxTurns(2).model(r -> {
+        var harness = Harness.builder().agent(WRITER).workspace(workspace).maxTurns(2).decisions(r -> {
             boolean selected = rules(r).size() == 2;
             if (selected && r.turn() == 1) return useTool("r", "read");
             return new Decision.Finish(selected ? "selected" : "empty");
         }).build();
-        try (var first = harness.open(); var other = harness.open()) {
-            var running = CompletableFuture.supplyAsync(() -> first.run(TASK, List.of("polish")));
+        try (var first = harness.conversation(); var other = harness.conversation()) {
+            var running = CompletableFuture.supplyAsync(() -> first.prompt(TASK).skills("polish").result());
             try {
                 assertTrue(started.await(10, TimeUnit.SECONDS));
-                assertThrows(IllegalStateException.class, () -> first.run(TASK));
-                assertEquals("empty", other.run(TASK).message());
+                assertThrows(IllegalStateException.class, () -> first.prompt(TASK).result());
+                assertEquals("empty", other.prompt(TASK).result().message());
             } finally {
                 resume.countDown();
             }
@@ -168,16 +168,16 @@ class SessionSkillsTest {
         var longSkill = new Skill("long", "Long", "x".repeat(1024), Set.of());
         var sent = new AtomicInteger();
         var estimates = new AtomicInteger();
-        StreamingModelClient streaming = (r, out) -> { sent.incrementAndGet(); return new Decision.Finish("ok"); };
+        StreamingDecisionSource streaming = (r, out) -> { sent.incrementAndGet(); return new Decision.Finish("ok"); };
         var base = Harness.builder().agent(WRITER).workspace(Workspace.builder().skill(longSkill).build())
-                .model(streaming).contextBudget(512).requestBudget(512, 0, request -> {
+                .decisions(streaming).contextBudget(512).requestBudget(512, 0, request -> {
                     estimates.incrementAndGet();
                     assertTrue(rules(request).get(0).endsWith(longSkill.instructions()));
                     return request.context().cost();
                 });
-        try (var context = base.build().open(); var channel = base.contextBudget(4096).build().open()) {
-            assertEquals(CONTEXT_LIMIT, context.run(TASK, List.of("long")).status());
-            assertEquals(CONTEXT_LIMIT, channel.run(TASK, List.of("long")).status());
+        try (var context = base.build().conversation(); var channel = base.contextBudget(4096).build().conversation()) {
+            assertEquals(CONTEXT_LIMIT, context.prompt(TASK).skills("long").result().status());
+            assertEquals(CONTEXT_LIMIT, channel.prompt(TASK).skills("long").result().status());
         }
         assertEquals(1, estimates.get());
         assertEquals(0, sent.get());

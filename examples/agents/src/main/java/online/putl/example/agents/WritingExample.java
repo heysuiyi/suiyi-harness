@@ -1,7 +1,7 @@
 package online.putl.example.agents;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.tool.Tool;
 
 import java.io.PrintWriter;
@@ -15,7 +15,7 @@ public final class WritingExample {
         return new Decision.Use(new Tool.Call(name, name, args));
     }
 
-    static Decision write(ModelRequest request) {
+    static Decision write(TurnRequest request) {
         if (request.messages().stream().anyMatch(b -> b.source().equals("draft/selection"))) {
             return new Decision.Finish("小路上还留着水迹。");
         }
@@ -26,7 +26,7 @@ public final class WritingExample {
         return new Decision.Finish("开头可以更简洁。");
     }
 
-    static Decision review(ModelRequest request) {
+    static Decision review(TurnRequest request) {
         return switch (request.turn()) {
             case 1 -> use("load_skill", Map.of("name", "fact-check"));
             case 2 -> use("read_draft", Map.of());

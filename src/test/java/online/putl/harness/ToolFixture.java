@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.runtime.tool.Tool;
 
 import java.util.Map;
@@ -10,7 +10,7 @@ import java.util.Map;
 public final class ToolFixture {
     private ToolFixture() {}
 
-    public static ModelClient thenFinish(Decision first, String answer) {
+    public static DecisionSource thenFinish(Decision first, String answer) {
         return request -> request.turn() == 1 ? first : new Decision.Finish(answer);
     }
 

@@ -105,13 +105,13 @@ public final class ConcurrentEdits {
             }));
         }).build();
         return Harness.builder().workspace(workspace).maxConflictReplans(0)
-                .model(r -> new Decision.Use(new Tool.Call("submit", "apply",
+                .decisions(r -> new Decision.Use(new Tool.Call("submit", "apply",
                         Map.of("ref", r.resources().targets().get(0).token())))).build();
     }
 
     private static RunResult apply(WorkspaceHandle handle, Edit edit) {
-        try (var session = handle.openSession(edit)) {
-            return session.run(new TaskRequest("Apply", List.of(edit.target()), WorkspaceFocus.EMPTY));
+        try (var session = handle.conversation(edit)) {
+            return session.prompt(new TaskRequest("Apply", List.of(edit.target()), WorkspaceFocus.EMPTY)).result();
         }
     }
 

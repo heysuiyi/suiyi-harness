@@ -48,7 +48,7 @@ class ArtifactStoreTest {
                     return List.of();
                 }));
         var result = new LoopFixture(store, inputs).loop(editor, Environment.empty(), new ToolRegistry(List.of()),
-                request -> fail()).run("review", 1);
+                request -> fail()).run("review", 1).result();
         assertEquals(CONFLICT, result.status());
         assertTrue(result.trace().isEmpty());
     }
@@ -65,7 +65,7 @@ class ArtifactStoreTest {
             assertEquals(List.of("role", "task", "@turn", "required", "high"),
                     r.messages().stream().map(ContextAssembler.Block::source).toList());
             return new Decision.Finish("ok");
-        }).run("review", 1);
+        }).run("review", 1).result();
         assertEquals(COMPLETED, result.status());
     }
 }

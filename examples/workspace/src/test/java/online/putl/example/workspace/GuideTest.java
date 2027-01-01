@@ -94,7 +94,7 @@ class GuideTest {
 
     @Test void unpinnedLookupsCheckVisibilityBeforeReportingStaleEditions() {
         var manual = new Manual(Map.of("notes", "## Note\nText", "private", "## Secret\nHidden"));
-        var app = Harness.builder().model(r -> fail()).workspace(Workspace.builder()
+        var app = Harness.builder().decisions(r -> fail()).workspace(Workspace.builder()
                 .provider(Manual.PROVIDER, b -> manual).build()).build();
         try (var space = app.openWorkspace(Manual.SPACE, new Manual.Reader(Set.of("notes")))) {
             var line = Optional.of(new Selector("line", "1"));

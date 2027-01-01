@@ -2,7 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.approval.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.*;
@@ -55,7 +55,7 @@ final class ToolReview {
         return lines.toString();
     }
 
-    void check(WorkspaceTurn turn, ModelRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible,
+    void check(WorkspaceTurn turn, TurnRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible,
                TurnRuntime.Batch batch) {
         if (policy == Approval.fullAccess()) return;
         new Review(turn, request, batch, calls.size()).check(calls, visible);
@@ -84,13 +84,13 @@ final class ToolReview {
 
     private final class Review {
         private final WorkspaceTurn turn;
-        private final ModelRequest request;
+        private final TurnRequest request;
         private final TurnRuntime.Batch batch;
         private final Candidate[] candidates;
         private final Observation.Status[] rejected;
         private final long version;
 
-        Review(WorkspaceTurn turn, ModelRequest request, TurnRuntime.Batch batch, int size) {
+        Review(WorkspaceTurn turn, TurnRequest request, TurnRuntime.Batch batch, int size) {
             this.turn = turn;
             this.request = request;
             this.batch = batch;

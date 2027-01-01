@@ -33,7 +33,7 @@ class HostResultTest {
                 .runtime((task, tools) -> List.of(
                         new HarnessRuntime.Stage(AUTHOR, task, (r, f) -> f.value(Draft.class).filter(draft::equals).isPresent()),
                         new HarnessRuntime.Stage(EDITOR, task, (r, f) -> f.value(Review.class).filter(review::equals).isPresent())))
-                .model(request -> {
+                .decisions(request -> {
                     assertFalse(request.toString().contains("private-"));
                     if ("editor".equals(request.context().roleId())) {
                         assertTrue(request.observations().isEmpty());
@@ -50,7 +50,7 @@ class HostResultTest {
                     return decision;
                 }).build();
 
-        var result = team.run("review");
+        var result = team.run("review").result();
         assertEquals(COMPLETED, result.status());
         assertEquals("approved", result.message());
         assertEquals(review, result.value(Review.class).orElseThrow());
@@ -65,8 +65,8 @@ class HostResultTest {
 
     @Test void aPassedCheckAloneCannotReleaseTheValueIfTheCommitIsDenied() {
         var result = Harness.builder().runtime(HarnessRuntime.sequence(EDITOR))
-                .model(r -> new Decision.Finish("ready", Map.of("draft", "changed")).withValue(new Draft("private-note")))
-                .build().run("review");
+                .decisions(r -> new Decision.Finish("ready", Map.of("draft", "changed")).withValue(new Draft("private-note")))
+                .build().run("review").result();
         assertEquals(DENIED, result.status());
         assertTrue(result.value(Draft.class).isEmpty());
         assertTrue(result.committedVersion().isEmpty());
@@ -78,13 +78,13 @@ class HostResultTest {
                 .workspace(w -> w.communication(new Communication() {
                     @Override public boolean cancelled() { return cancelled.get(); }
                 }))
-                .model(r -> new Decision.Finish("proposal").withValue(new Draft("private-note")));
+                .decisions(r -> new Decision.Finish("proposal").withValue(new Draft("private-note")));
         for (boolean cancel : List.of(false, true)) {
             var run = builder.runtime((task, tools) -> List.of(new HarnessRuntime.Stage(AUTHOR, task, (r, finish) -> {
                 assertEquals("private-note", finish.value(Draft.class).orElseThrow().note());
                 cancelled.set(cancel);
                 return cancel;
-            }))).build().run("write");
+            }))).build().run("write").result();
             assertEquals(cancel ? CANCELLED : REJECTED, run.status());
             assertTrue(run.committedVersion().isEmpty());
             assertTrue(run.value(Draft.class).isEmpty());
@@ -95,8 +95,8 @@ class HostResultTest {
     @Test void exhaustionBetweenStagesKeepsUsageButCannotDeliverAnIntermediateValue() {
         var usage = new Usage("private-route", 3, 1024);
         var result = Harness.builder().runtime(HarnessRuntime.sequence(AUTHOR, EDITOR)).maxTurns(1)
-                .model(r -> new Decision.Finish("ready").withValue(new Draft("private-note")).withMetadata(usage))
-                .build().run("write");
+                .decisions(r -> new Decision.Finish("ready").withValue(new Draft("private-note")).withMetadata(usage))
+                .build().run("write").result();
         assertEquals(TURN_LIMIT, result.status());
         assertTrue(result.trace().isEmpty());
         assertTrue(result.value(Draft.class).isEmpty());
@@ -106,12 +106,12 @@ class HostResultTest {
 
     @Test void sequentialTasksInTheSameSessionHaveIndependentMetadataAndResults() {
         var usage = new Usage("private-route", 1, 1024);
-        var harness = Harness.builder().model(r -> "write".equals(r.messages().get(0).text())
+        var harness = Harness.builder().decisions(r -> "write".equals(r.messages().get(0).text())
                 ? new Decision.Finish("ready").withValue(new Draft("note")).withMetadata(usage)
                 : new Decision.Ask("Which draft?").withMetadata(usage)).build();
-        try (var session = harness.open()) {
-            assertTrue(session.run("write").value(Draft.class).isPresent());
-            var question = session.run("clarify");
+        try (var session = harness.conversation()) {
+            assertTrue(session.prompt("write").result().value(Draft.class).isPresent());
+            var question = session.prompt("clarify").result();
             assertEquals(NEEDS_INPUT, question.status());
             assertTrue(question.value(Draft.class).isEmpty());
             assertEquals(List.of(usage), question.metadata(Usage.class));
@@ -124,7 +124,7 @@ class HostResultTest {
             bothReading.await(5, TimeUnit.SECONDS);
             return "source";
         });
-        var harness = Harness.builder().tool(read).model(request -> {
+        var harness = Harness.builder().tool(read).decisions(request -> {
             String task = request.messages().get(0).text();
             if (request.turn() == 1) return useTool("1", "read")
                     .withMetadata(new Usage(task, 1, 1024));
@@ -133,8 +133,8 @@ class HostResultTest {
         }).build();
         var pool = Executors.newFixedThreadPool(2);
         try {
-            var left = pool.submit(() -> harness.run("left"));
-            var right = pool.submit(() -> harness.run("right"));
+            var left = pool.submit(() -> harness.run("left").result());
+            var right = pool.submit(() -> harness.run("right").result());
             checkRun(left.get(10, TimeUnit.SECONDS), "left");
             checkRun(right.get(10, TimeUnit.SECONDS), "right");
         } finally {

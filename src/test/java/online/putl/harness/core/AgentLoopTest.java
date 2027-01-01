@@ -2,7 +2,7 @@ package online.putl.harness.core;
 
 import online.putl.harness.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -32,7 +32,7 @@ class AgentLoopTest {
         return new LoopFixture(space, blocks(budget));
     }
 
-    AgentLoop loop(ModelClient client) {
+    AgentLoop loop(DecisionSource client) {
         return runtime(50).loop(producer, Environment.empty(), tools, client);
     }
 
@@ -45,7 +45,7 @@ class AgentLoopTest {
             return new Decision.Finish("done", Map.of("result", "ok"));
         });
         for (int i = 1; i <= 2; i++) {
-            var result = agent.run("inspect", 2);
+            var result = agent.run("inspect", 2).result();
             assertEquals(COMPLETED, result.status());
             assertEquals(i, result.committedVersion().orElseThrow());
             assertEquals(2, result.trace().size());
@@ -55,21 +55,21 @@ class AgentLoopTest {
     }
 
     @Test void cancellationAndTurnLimitStopFurtherActions() {
-        assertEquals(CANCELLED, loop(r -> fail()).run("inspect", 2, () -> true).status());
+        assertEquals(CANCELLED, loop(r -> fail()).run("inspect", 2, () -> true).result().status());
         var stop = new AtomicBoolean();
         var agent = loop(r -> { stop.set(true); return use; });
-        assertEquals(CANCELLED, agent.run("inspect", 2, stop::get).status());
+        assertEquals(CANCELLED, agent.run("inspect", 2, stop::get).result().status());
         assertEquals(0, calls.get());
-        assertEquals(TURN_LIMIT, loop(r -> use).run("inspect", 1).status());
+        assertEquals(TURN_LIMIT, loop(r -> use).run("inspect", 1).result().status());
         assertEquals(1, calls.get());
-        assertThrows(IllegalArgumentException.class, () -> agent.run("inspect", 0));
+        assertThrows(IllegalArgumentException.class, () -> agent.run("inspect", 0).result());
     }
 
     @Test void cannotReplayToolIdsOrProceedWithoutLatestEvidence() {
-        assertEquals(DUPLICATE_CALL, loop(r -> use).run("inspect", 3).status());
+        assertEquals(DUPLICATE_CALL, loop(r -> use).run("inspect", 3).result().status());
         assertEquals(1, calls.get());
         var small = runtime(4).loop(producer, Environment.empty(), tools, r -> use);
-        var result = small.run("inspect", 3);
+        var result = small.run("inspect", 3).result();
         assertEquals(CONTEXT_LIMIT, result.status());
         assertEquals(1, result.trace().size());
         assertEquals(2, calls.get());
@@ -81,7 +81,7 @@ class AgentLoopTest {
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Ask("Which item?");
         });
-        var result = agent.run("inspect", 2);
+        var result = agent.run("inspect", 2).result();
         assertEquals(NEEDS_INPUT, result.status());
         assertEquals("Which item?", result.message());
         assertTrue(result.committedVersion().isEmpty());
@@ -91,14 +91,14 @@ class AgentLoopTest {
     @Test void requestChecksComposeAndCannotSendStaleInputs() {
         var guarded = loop(r -> fail()).authorizingRequests(r -> false)
                 .authorizingRequests(r -> fail()).requiring((r, f) -> true).observing(event -> {});
-        var denied = guarded.run("inspect", 1);
+        var denied = guarded.run("inspect", 1).result();
         assertEquals(DENIED, denied.status());
         assertTrue(denied.trace().isEmpty());
 
         var conflict = loop(r -> fail()).authorizingRequests(r -> {
             space.commit(space.snapshot().version(), producer, Map.of("result", "newer"));
             return true;
-        }).run("inspect", 1);
+        }).run("inspect", 1).result();
         assertEquals(CONFLICT, conflict.status());
         assertTrue(conflict.trace().isEmpty());
     }
@@ -109,7 +109,7 @@ class AgentLoopTest {
                 space.commit(space.snapshot().version(), producer, Map.of("result", "newer"));
                 return decision;
             });
-            assertEquals(CONFLICT, agent.run("inspect", 2).status());
+            assertEquals(CONFLICT, agent.run("inspect", 2).result().status());
         }
         assertEquals(0, calls.get());
         assertEquals("newer", space.snapshot().artifacts().get("result"));
@@ -117,7 +117,7 @@ class AgentLoopTest {
 
     @Test void forbiddenWriteLeavesNoPartialChanges() {
         var agent = loop(r -> new Decision.Finish("update", Map.of("result", "v1", "private", "x")));
-        assertEquals(DENIED, agent.run("inspect", 1).status());
+        assertEquals(DENIED, agent.run("inspect", 1).result().status());
         assertEquals(0, space.snapshot().version());
     }
 
@@ -130,7 +130,7 @@ class AgentLoopTest {
             assertEquals(1, r.turn(), "Stale evidence must not reach another model decision");
             return use;
         });
-        var result = agent.run("inspect", 2);
+        var result = agent.run("inspect", 2).result();
         assertEquals(CONFLICT, result.status());
         assertEquals(1, result.observations().size());
         assertEquals("newer", space.snapshot().artifacts().get("result"));
@@ -144,7 +144,7 @@ class AgentLoopTest {
                 return use;
             }
             throw new IllegalStateException("private-token");
-        }).run("inspect", 3);
+        }).run("inspect", 3).result();
         assertEquals(MODEL_FAILED, failed.status());
         assertFalse(failed.message().contains("private-token"));
         assertEquals(1, failed.observations().size());
@@ -154,7 +154,7 @@ class AgentLoopTest {
         var broken = runtime(50).loop(producer, () -> {
             if (inspected.getAndSet(true)) throw new IllegalStateException("private-token");
             return Environment.empty().inspect();
-        }, tools, request -> use).run("inspect", 2);
+        }, tools, request -> use).run("inspect", 2).result();
         assertEquals(RUNTIME_FAILED, broken.status());
         assertEquals(1, broken.observations().size());
         assertEquals(1, broken.trace().size());
@@ -165,7 +165,7 @@ class AgentLoopTest {
         var tool = Tool.of(spec("check", "Inspect"), i -> true, i -> fail());
         var agent = Harness.builder().tool(tool).workspace(c -> c.contribute(view -> {
             if (!available.get()) view.disable("check");
-        })).model(r -> {
+        })).decisions(r -> {
             if (r.turn() == 1) {
                 assertTrue(r.tools().isEmpty());
                 available.set(true);
@@ -175,6 +175,6 @@ class AgentLoopTest {
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Finish("done");
         }).maxTurns(2).build();
-        assertEquals(COMPLETED, agent.run("inspect").status());
+        assertEquals(COMPLETED, agent.run("inspect").result().status());
     }
 }

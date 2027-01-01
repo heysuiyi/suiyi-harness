@@ -4,9 +4,7 @@
 
 [快速开始](#快速开始) · [Maven 依赖](#用于其他项目) · [Agent 与共享技能](#agent-与共享技能) · [配置和模块](#复用配置和模块) · [业务接入](#接入自己的业务) · [更多示例](#构建和运行) · [开发文档](docs/README.md)
 
-**开发中的模型层** 可单独用 `ModelClient.generate(...).onText(...).result()` 观察增量并取得完整消息。参见[模型调用指南](docs/model.md)和[本地两轮示例](examples/model/Generate.java)。下方 0.4.2 的 Agent 循环仍使用现有决策接口。
-
-**[0.4.2 正式版](docs/release-0.4.2.md)** 支持[按任务选择审批模式](#按任务选择审批模式)、批量确认和自定义代审。升级时请先迁移工具工厂并重新编译。详见[升级指南](docs/release-0.4.2.md#从-041-升级)与[验证记录](docs/progress-0.4.2.md)。
+**当前开发版 0.5.0-SNAPSHOT** 统一了模型调用、单次任务与持续会话。升级时请查看[入口迁移与历史规则](docs/loop.md)。使用已发布的 0.4.2 请参阅[原版文档](docs/release-0.4.2.md)。
 
 ## 能解决什么问题
 
@@ -20,13 +18,35 @@
 
 安装 JDK 17+ 和 Maven。以下命令在仓库根目录用 Windows PowerShell 执行。macOS 和 Linux 将 `-cp` 中的路径分隔符 `;` 换成 `:`。示例均在本地模拟模型决策，无需 API 密钥。
 
+### 运行一次任务或继续对话
+
+```java
+var harness = Harness.builder().model(client).workspace(workspace).build();
+var result = harness.run("检查标题").result();
+
+try (var chat = harness.conversation()) {
+    var first = chat.prompt("读一下我选中的稿件").result();
+    var next = chat.prompt("精简上一句").onText(System.out::print).result();
+    var history = chat.messages();
+}
+```
+
+`generate()` 只调用一次模型。`run()` 用临时工作区完成一次任务。`prompt()` 在同一会话中继续执行。三个入口都在第一次 `result()` 时启动，重复取值不会再次调用工具。
+
+```powershell
+mvn package
+java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" -cp target/classes examples/model/ContinueWriting.java
+```
+
+[持续会话示例](examples/model/ContinueWriting.java) 调用一次读稿工具，关闭并重新打开会话，再依据已保存的工具结果改写。只需接入网关时参见[模型协议](docs/model.md)。
+
 ### 运行写作与审稿示例
 
 ```powershell
 mvn install
 mvn -f examples/agents/pom.xml verify
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.agents.WritingExample
-java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.agents.BatchWritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.agents.WritingExample
+java -cp "examples/agents/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.agents.BatchWritingExample
 ```
 
 `WritingExample` 先输出写作建议、独立审稿报告和选区预览，随后演示原有提案流程。`BatchWritingExample` 用同一组两篇初稿分别演示本人确认、代审与完全访问。
@@ -46,7 +66,7 @@ java -cp "examples/agents/target/classes;target/suiyi-harness-0.4.2.jar" online.
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml verify
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址，试试这两个操作。
@@ -58,25 +78,25 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" onli
 
 ### 用于其他项目
 
-在本仓库根目录执行 `mvn install` 将 0.4.2 安装到本机 Maven 仓库，然后在业务项目中声明依赖。
+在本仓库根目录执行 `mvn install` 将当前开发版安装到本机 Maven 仓库，然后在业务项目中声明依赖。
 
 ```xml
 <dependency>
   <groupId>online.putl</groupId>
   <artifactId>suiyi-harness</artifactId>
-  <version>0.4.2</version>
+  <version>0.5.0-SNAPSHOT</version>
 </dependency>
 ```
 
 ## 按任务选择审批模式
 
-已有的 `session.run(task)` 和 `session.run(task, initialSkills)` 可以继续使用。需要指定本次选择时，产品先验证用户能否使用该模式，再传入已登记的 ID。
+需要指定本次选择时，产品先验证用户能否使用该模式，再传入已登记的 ID。
 
 ```java
 var read = Tool.of(readSpec, access::canRead, articles::read);
 var edit = Tool.bound(editSpec, Edit.class, Edit::valid, access::canEdit, articles::edit);
 
-var writer = Harness.builder().model(model)
+var writer = Harness.builder().decisions(decisions)
         .workspace(Workspace.builder().communication(ctx -> ctx.input(Communication.class)).build())
         .tool(read, ExecutionMode.PARALLEL, ReviewSpec.of(RiskLevel.LOW))
         .tool(edit, ExecutionMode.SERIAL,
@@ -85,14 +105,12 @@ var writer = Harness.builder().model(model)
         .maxCallsPerTurn(3).maxToolCalls(6).maxTurns(3)
         .build();
 
-try (var session = writer.open(channel)) {
-    return session.newRun(task).approvalMode(verifiedModeId).run();
-}
+return writer.run(task, channel).approvalMode(verifiedModeId).result();
 ```
 
 模型适配器通过 `new Decision.Use(call).withInput(editCommand)` 传入不可变的 `Edit`。命令类型只在 `Tool.bound` 声明一次。`material` 选择交给审核者的内容，`allowInputHandoff()` 允许把原命令交给受信宿主保存待办。两者分别启用。审批类型位于 `online.putl.harness.approval`。完整应用见 [BatchWritingExample](examples/agents/src/main/java/online/putl/example/agents/BatchWritingExample.java)。
 
-- 通过 `writer.approvalModes()` 和 `writer.defaultApprovalId()` 读取目录。产品负责过滤选项、保存偏好和重新核验。Session 不记忆上次选择。需要技能时可加 `.skills("proofread")`。每个 `newRun(task)` 对象只能启动一次。
+- 通过 `writer.approvalModes()` 和 `writer.defaultApprovalId()` 读取目录。产品负责过滤选项、保存偏好和重新核验。会话不记忆上次选择。需要技能时可加 `.skills("proofread")`。首次 `result()` 后调用配置冻结。
 - `standardApprovals()` 默认选择 `manual`，低风险直接执行，普通与高风险交本人确认。显式选择 `full-access` 后，各风险等级均不再逐项询问。真实权限、目标与版本仍须有效。未启用目录的入口保留旧行为。
 - 启用目录时所有工具都要登记风险。自定义模式用 `.approvalMode(id, name, description, approval)` 注册，独立目录另设 `.defaultApproval(id)`。参考[独立审核助手](examples/agents/src/main/java/online/putl/example/agents/AgentApproval.java)。
 - 在 `Communication.deferTools(batch)` 中保存一份未激活的命令清单，返回私有引用。只在结果为 `NEEDS_INPUT` 且核对归属后展示。确认时由业务服务按原命令重新核验和提交。详见[执行协议](docs/loop.md#执行前审批)。
@@ -135,13 +153,13 @@ var writer = Harness.builder()
         .agent(AgentDefinition.from(WritingAgent.class))
         .workspace(chatWorkspace).model(modelClient).build();
 
-try (var session = writer.open()) {
+try (var chat = writer.conversation()) {
     var task = new TaskRequest("核查「昨夜下了雨」是否有依据。");
-    var result = session.run(task, List.of(check.name()));
+    var result = chat.prompt(task).skills(check.name()).result();
 }
 ```
 
-- 普通 `session.run(task)` 不预选技能。任务结束后，下一次调用从空的激活集合开始。
+- 普通 `chat.prompt(task)` 不预选技能。任务结束后，下一次调用从空的激活集合开始。
 - 审稿工作区额外安装了 `Workspace.skillLoader()`。模型可通过 `load_skill` 请求技能，消耗一次工具调用额度，正文从下一轮起生效。
 - `requires-tools: [search]` 只声明依赖。会话初始化后缺少 `search` 时，模型看不到该技能的摘要，业务显式选择它会在首次模型调用前得到 `DENIED`。
 
@@ -174,7 +192,7 @@ import java.util.Map;
 import online.putl.harness.Harness;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.module.WorkspaceModule;
 import online.putl.harness.runtime.observation.Observation;
@@ -191,7 +209,7 @@ public class TitleDemo {
                     call -> article.published(), call -> article.title()));
         }, Article.class);
 
-        ModelClient model = request -> {
+        DecisionSource decisions = request -> {
             if (request.turn() == 1) {
                 return new Decision.Use(new Tool.Call("t1", "read_title", Map.of()));
             }
@@ -203,15 +221,13 @@ public class TitleDemo {
 
         var options = HarnessOptions.builder().runtime(r -> r.maxTurns(2)).build();
         var workspace = Workspace.builder().install(selection).install(reader).build();
-        var harness = Harness.builder().model(model).workspace(workspace).options(options).build();
+        var harness = Harness.builder().decisions(decisions).workspace(workspace).options(options).build();
 
         var out = new PrintWriter(System.out, true, StandardCharsets.UTF_8);
         var articles = List.of(new Article("春日来信", true), new Article("未公开的草稿", false));
         for (var article : articles) {
-            try (var session = harness.open(article)) {
-                var result = session.run("这篇文章叫什么？");
-                out.println(result.status() + " " + result.message());
-            }
+            var result = harness.run("这篇文章叫什么？", article).result();
+            out.println(result.status() + " " + result.message());
         }
     }
 }
@@ -229,7 +245,7 @@ COMPLETED 春日来信
 NEEDS_INPUT 请选择一篇已发布的文章
 ```
 
-第二次运行中，工具授权返回 `false`，读取处理器没有执行。模型在下一轮收到 `DENIED` 观察，选择向用户追问，因此最终状态为 `NEEDS_INPUT`。
+第二次运行中，工具授权返回 `false`，读取处理器没有执行。宿主决策函数在下一轮收到 `DENIED` 观察，选择向用户追问，因此最终状态为 `NEEDS_INPUT`。
 
 [WorkspaceModule](src/main/java/online/putl/harness/module/WorkspaceModule.java) 在 `install` 时展开声明。打开会话时，框架先绑定能力、检查依赖，再按声明顺序执行初始化器。当前用户、选区和审批渠道适合在此时绑定。
 
@@ -247,27 +263,21 @@ NEEDS_INPUT 请选择一篇已发布的文章
 
 `TurnBudget.remainingTurns()` 包含当前轮，`remainingToolCalls()` 表示本次运行还可调用多少次工具。各阶段共享预算，历史裁剪不会返还额度。
 
-需要在提示中写入余额时，普通适配器可覆写 `decide(request, budget)`，流式适配器可覆写 `stream(request, budget, onText)`。`requestBudgetForTurn(...)` 的估算器与模型收到同一份请求和额度快照。详见[读取本轮剩余额度](docs/loop.md#读取本轮剩余额度)。
+宿主决策函数可覆写 `decide(request, budget)`，流式决策函数可覆写 `stream(request, budget, onText)`。`requestBudgetForTurn(...)` 的估算器可从 `turn.modelInput()` 取得实际的发出请求。详见[读取本轮剩余额度](docs/loop.md#读取本轮剩余额度)。
 
 ## 接入自己的业务
 
 ### 1. 接入模型
 
-纯问答只需实现 [ModelClient](src/main/java/online/putl/harness/client/ModelClient.java)。应用负责凭据、网络超时和模型协议。`run` 会为这次请求创建并关闭临时会话。
+把网关接入 [ModelClient](src/main/java/online/putl/harness/model/ModelClient.java)。应用负责凭据、网络超时和协议编码。模型返回 `AssistantMessage`，工具调用和结果由循环配对。
 
 ```java
-var harness = Harness.builder().model(modelClient).build();
-var result = harness.run("请把「审核完成后方可发布」改写成更易懂的提示。");
+var client = ModelClient.of(gateway::generate);
+var harness = Harness.builder().model(client).build();
+var result = harness.run("请把「审核完成后方可发布」改写成更易懂的提示。").result();
 ```
 
-| 模型希望做什么 | 适配器返回 |
-| --- | --- |
-| 调用一个工具 | `new Decision.Use(call)` |
-| 同时提出多个独立调用 | `Decision.batch(first, second)` |
-| 请用户补充信息 | `new Decision.Ask(question)` |
-| 交付答案 | `new Decision.Finish(answer)` |
-
-使用原生工具协议时，分别发送 `request.messages()`、`request.tools()` 和 `request.observations()`，保留调用 ID、批次与原始顺序。参见[模型接入指南](docs/loop.md)和[流式示例](examples/streaming/Streaming.java)。
+需要由宿主选择私有命令、阶段产物、提问或引用时，用 `Harness.builder().decisions(source)`。每个 Harness 只选择一种来源。两者共用授权、审批、工具调度和验收。参见[循环与返回状态](docs/loop.md)和[流式示例](examples/streaming/Streaming.java)。
 
 ### 2. 把一个已有方法开放给 Agent
 
@@ -282,7 +292,7 @@ var read = Tool.of(
 var result = Harness.builder().model(modelClient).tool(read)
         .workspace(ctx -> ctx.authorizingRequests(request ->
                 articles.canSend(userId, articleRef, request)))
-        .build().run("请读取当前文章的摘录，用一句话概括主要观点。");
+        .build().run("请读取当前文章的摘录，用一句话概括主要观点。").result();
 ```
 
 `readExcerpt` 在实际读取时复核权限和版本。`canSend` 在每次调用模型前检查选入请求的内容，防止撤权后继续发送[历史中的摘录](docs/loop.md#撤权后的历史)。此例直接捕获了用户和文章，只供本次请求使用。需要跨用户复用时，按前面的[模块示例](#复用配置和模块)在会话中绑定。
@@ -313,7 +323,7 @@ var workspace = Workspace.builder()
     })
     .build();
 
-var harness = Harness.builder().model(modelClient).workspace(workspace)
+var harness = Harness.builder().decisions(decisions).workspace(workspace)
     .maxCallsPerTurn(8).maxToolCalls(64).maxConcurrency(4)
     .build();
 ```
@@ -322,9 +332,9 @@ var harness = Harness.builder().model(modelClient).workspace(workspace)
 
 ```java
 try (var space = harness.openWorkspace(workspaceId, verifiedScope);
-     var session = space.openSession()) {
+     var chat = space.conversation()) {
     var task = new TaskRequest("比较所选文章的观点并标明出处。", selected, WorkspaceFocus.EMPTY);
-    var result = session.run(task);
+    var result = chat.prompt(task).result();
     switch (result.status()) {
         case COMPLETED -> ui.showAnswer(result.message(), result.citations());
         case NEEDS_INPUT -> ui.ask(result.message());
@@ -333,7 +343,7 @@ try (var space = harness.openWorkspace(workspaceId, verifiedScope);
 }
 ```
 
-读取时用 `call.observed` 记录实际返回的引用，模型适配器通过 `new Decision.Finish(answer).citing(sourceToken)` 选择[本轮可用的来源](docs/loop.md#工作区代号与来源)。用户点击出处时，用当前有效的工作区句柄调用 `space.resources().resolve(citation.ref())` 重新鉴权和定位。
+读取时用 `call.observed` 记录实际返回的引用，宿主决策函数通过 `new Decision.Finish(answer).citing(sourceToken)` 选择[本轮可用的来源](docs/loop.md#工作区代号与来源)。用户点击出处时，用当前有效的工作区句柄调用 `space.resources().resolve(citation.ref())` 重新鉴权和定位。
 
 </details>
 
@@ -400,7 +410,7 @@ java -cp target/classes examples/Writing.java
 
 ```powershell
 mvn package
-$jar = "../../target/suiyi-harness-0.4.2.jar"
+$jar = "../../target/suiyi-harness-0.5.0-SNAPSHOT.jar"
 java -cp "target/classes;$jar" online.putl.example.Inspection
 java -cp "target/classes;$jar" online.putl.example.SharedWorkspace
 java -cp "target/classes;$jar" online.putl.example.ConfirmedUpdate

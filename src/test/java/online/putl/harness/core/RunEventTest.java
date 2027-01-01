@@ -2,7 +2,7 @@ package online.putl.harness.core;
 
 import online.putl.harness.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -25,7 +25,7 @@ class RunEventTest {
     final Role profile = new Role("role", "update", Set.of("privateTool"), Set.of("result"), Set.of("result"));
     final Decision.Use use = new Decision.Use(new Tool.Call("private-id", "privateTool", Map.of("key", "private")));
 
-    AgentLoop agent(Predicate<Tool.Invocation> authorize, Tool.Handler handler, ModelClient model) {
+    AgentLoop agent(Predicate<Tool.Invocation> authorize, Tool.Handler handler, DecisionSource model) {
         var tool = Tool.of(new Tool.Spec("privateTool", "Inspect", Map.of("key", "Target")), authorize, handler);
         return new LoopFixture(space, characters(1024)).loop(profile, tool, model);
     }
@@ -52,7 +52,7 @@ class RunEventTest {
             throw new CancellationException("private");
         }, r -> use).observing(events::add);
 
-        var before = loop.run("private", 2, stop::get);
+        var before = loop.run("private", 2, stop::get).result();
         assertEquals(CANCELLED, before.status());
         var skipped = attempt(before);
         assertEquals(NOT_STARTED, skipped.outcome());
@@ -60,7 +60,7 @@ class RunEventTest {
         assertEquals(0, calls.get());
 
         events.clear();
-        var during = loop.run("private", 2);
+        var during = loop.run("private", 2).result();
         assertEquals(CANCELLED, during.status());
         var uncertain = attempt(during);
         assertNotEquals(skipped.runId(), uncertain.runId());
@@ -74,7 +74,7 @@ class RunEventTest {
         var result = agent(i -> {
             space.commit(0, profile, Map.of("result", "new"));
             return true;
-        }, i -> Integer.toString(calls.incrementAndGet()), r -> use).observing(events::add).run("inspect", 2);
+        }, i -> Integer.toString(calls.incrementAndGet()), r -> use).observing(events::add).run("inspect", 2).result();
 
         assertEquals(CONFLICT, result.status());
         assertEquals(1, result.trace().size());
@@ -88,14 +88,14 @@ class RunEventTest {
 
     @Test void toolFailureAloneDoesNotTellWhetherTheHandlerRan() {
         var rejected = agent(i -> { throw new IllegalStateException(); }, i -> fail(), r -> use)
-                .observing(events::add).run("inspect", 1);
+                .observing(events::add).run("inspect", 1).result();
         var before = attempt(rejected);
         assertEquals(Optional.of(Observation.Status.FAILED), before.observationStatus());
         assertEquals(NOT_STARTED, before.outcome());
 
         events.clear();
         var failed = agent(i -> true, i -> { throw new IllegalStateException(); }, r -> use)
-                .observing(events::add).run("inspect", 1);
+                .observing(events::add).run("inspect", 1).result();
         var after = attempt(failed);
         assertEquals(before.observationStatus(), after.observationStatus());
         assertEquals(UNCERTAIN, after.outcome());
@@ -104,7 +104,7 @@ class RunEventTest {
     @Test void cancellationAfterReturnKeepsTheObservedResult() {
         var stop = new AtomicBoolean();
         var result = agent(i -> true, i -> { stop.set(true); return "private output"; }, r -> use)
-                .observing(events::add).run("inspect", 2, stop::get);
+                .observing(events::add).run("inspect", 2, stop::get).result();
         assertEquals(CANCELLED, result.status());
         assertEquals("private output", result.observations().get(0).text());
         assertEquals(RETURNED, attempt(result).outcome());
@@ -117,12 +117,12 @@ class RunEventTest {
             events.add(event);
             throw new IllegalStateException("diagnostic failure");
         });
-        var rejected = loop.requiring((r, f) -> false).run("inspect", 2);
+        var rejected = loop.requiring((r, f) -> false).run("inspect", 2).result();
         assertEquals(REJECTED, rejected.status());
         assertEquals(RETURNED, attempt(rejected).outcome());
         assertEquals(0, space.snapshot().version());
         events.clear();
-        var completed = loop.run("inspect", 2);
+        var completed = loop.run("inspect", 2).result();
         assertEquals(COMPLETED, completed.status());
         assertEquals(Optional.of(Observation.Status.SUCCESS), attempt(completed).observationStatus());
         assertEquals(1, space.snapshot().version());
@@ -130,13 +130,13 @@ class RunEventTest {
 
     @Test void onlyDispatchedCallsProduceToolEvents() {
         var loop = agent(i -> false, i -> fail(), r -> use).observing(events::add);
-        var repeated = loop.run("inspect", 2);
+        var repeated = loop.run("inspect", 2).result();
         assertEquals(DUPLICATE_CALL, repeated.status());
         var denied = attempt(repeated);
         assertEquals(NOT_STARTED, denied.outcome());
         assertEquals(Optional.of(Observation.Status.DENIED), denied.observationStatus());
         events.clear();
-        loop.run("inspect", 1, () -> true);
+        loop.run("inspect", 1, () -> true).result();
         assertEquals(2, events.size());
         var end = assertInstanceOf(RunEvent.Finished.class, events.get(1));
         assertEquals(CANCELLED, end.status());

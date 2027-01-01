@@ -2,7 +2,7 @@ import online.putl.harness.ContextAssembler.Block;
 import online.putl.harness.Harness;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.resources.SnapshotResources;
 import online.putl.harness.runtime.tool.SnapshotReader;
@@ -28,7 +28,7 @@ public class Coding {
                 .resource(SnapshotResources.instructions("AGENTS.md", 4096, (role, path) -> trusted.contains(path)))
                 .resource(SnapshotResources.skillSummaries(".skills", 256, (role, path) -> true))
                 .build();
-        var coding = Harness.builder().model(Coding::decide).workspace(workspace).build();
+        var coding = Harness.builder().decisions(Coding::decide).workspace(workspace).build();
         var project = new TextSnapshot(Map.of(
                 "AGENTS.md", "Report errors without editing.",
                 "order/AGENTS.md", "Keep two decimal places using HALF_UP.",
@@ -36,15 +36,15 @@ public class Coding {
                 "tax/AGENTS.md", "Use HALF_EVEN for tax adjustments.",
                 ORDER, "return total.setScale(2, RoundingMode.DOWN);",
                 TAX, "return tax.setScale(2, RoundingMode.HALF_EVEN);"), List.of());
-        try (var session = coding.open(project)) {
-            var result = session.run("Check rounding in " + ORDER + " and " + TAX);
+        try (var session = coding.conversation(project)) {
+            var result = session.prompt("Check rounding in " + ORDER + " and " + TAX).result();
             if (result.status() != RunResult.Status.COMPLETED) throw new IllegalStateException(result.message());
             System.out.println(result.message());
         }
     }
 
     // A deterministic stand-in for the model. Each step uses only the current request.
-    private static Decision decide(ModelRequest request) {
+    private static Decision decide(TurnRequest request) {
         var selected = request.messages().stream().map(Block::source)
                 .filter(name -> name.startsWith("@rule/") || name.startsWith("skill/")).toList();
         System.out.println("Turn " + request.turn() + " " + selected);

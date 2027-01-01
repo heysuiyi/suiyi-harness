@@ -21,7 +21,7 @@ class WorkspaceHandleTest {
     private final ResourceQuery query = new ResourceQuery("", 1);
 
     private Harness harness(Workspace workspace) {
-        return Harness.builder().workspace(workspace).model(r -> fail("Unexpected model call")).build();
+        return Harness.builder().workspace(workspace).decisions(r -> fail("Unexpected model call")).build();
     }
 
     @Test
@@ -46,7 +46,7 @@ class WorkspaceHandleTest {
         var builder = Workspace.builder().provider("main", b -> provider);
         assertThrows(IllegalStateException.class, () -> builder.provider("main", b -> provider));
         var app = harness(builder.build());
-        assertThrows(IllegalStateException.class, app::open);
+        assertThrows(IllegalStateException.class, app::conversation);
         var handle = app.openWorkspace("w", "owner");
         var ui = handle.resources();
         assertEquals(resource, ui.discover("main", query).items().get(0));
@@ -56,7 +56,7 @@ class WorkspaceHandleTest {
         assertEquals(1, resolutions.get());
         handle.close();
         assertThrows(IllegalStateException.class, () -> ui.resolve(ref));
-        assertThrows(IllegalStateException.class, handle::openSession);
+        assertThrows(IllegalStateException.class, handle::conversation);
         assertThrows(IllegalStateException.class, handle::resources);
     }
 
@@ -71,17 +71,17 @@ class WorkspaceHandleTest {
             var label = c.input(String.class);
             c.own(() -> log.add(label));
             c.contribute(v -> v.fact("label", label));
-        }).build()).model(r -> new Decision.Finish(r.messages().stream()
+        }).build()).decisions(r -> new Decision.Finish(r.messages().stream()
                 .filter(b -> b.source().equals("@fact/label")).findFirst().orElseThrow().text())).build();
         var handle = app.openWorkspace("w", "owner");
-        var a = handle.openSession("A");
-        var b = handle.openSession("B");
-        assertEquals("A", a.run("first").message());
-        assertEquals("B", b.run("second").message());
+        var a = handle.conversation("A");
+        var b = handle.conversation("B");
+        assertEquals("A", a.prompt("first").result().message());
+        assertEquals("B", b.prompt("second").result().message());
         a.close();
         a.close();
         assertThrows(IllegalStateException.class, handle::close);
-        assertEquals(COMPLETED, b.run("third").status());
+        assertEquals(COMPLETED, b.prompt("third").result().status());
         b.close();
         assertEquals(List.of("mainwowner", "A", "B"), log);
         handle.close();
@@ -107,7 +107,7 @@ class WorkspaceHandleTest {
         assertThrows(IllegalArgumentException.class, () -> harness(broken).openWorkspace("w", "owner"));
         assertEquals(List.of("second", "first"), log);
         try (var h = harness(first).openWorkspace("w", "owner")) {
-            assertThrows(IllegalStateException.class, h::openSession);
+            assertThrows(IllegalStateException.class, h::conversation);
             assertEquals("session", log.get(2));
         }
         assertEquals(List.of("second", "first", "session", "first"), log);

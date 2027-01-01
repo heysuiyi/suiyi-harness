@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.client.StreamingDecisionSource;
 import online.putl.harness.core.StreamDelta;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
@@ -41,13 +41,13 @@ class BatchDecisionTest {
         var batch = new Decision.Batch(calls).withMetadata(42);
         calls.clear();
         var result = Harness.builder().tool(read, SERIAL).tool(bound, PARALLEL).maxCallsPerTurn(2)
-                .maxToolCalls(2).model(r -> {
+                .maxToolCalls(2).decisions(r -> {
                     if (r.turn() == 1) return batch;
                     assertEquals(List.of("6", "b"), r.observations().stream().map(Observation::text).toList());
                     assertTrue(r.messages().stream().anyMatch(b -> b.text().contains("maxCalls=0")));
                     assertFalse(r.context().blocks().toString().contains("secret"));
                     return new Decision.Finish("ok");
-                }).build().run("test");
+                }).build().run("test").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(List.of(42), result.metadata(Integer.class));
         assertEquals(2, result.trace().size());
@@ -60,18 +60,18 @@ class BatchDecisionTest {
     @Test void rejectsBeforeAuthorizationOrExecution() {
         var sole = Tool.of(spec("only", "Only"), i -> fail(), i -> fail());
         var builder = Harness.builder().tool(read, PARALLEL).tool(sole);
-        assertEquals(TOOL_LIMIT, builder.model(r -> batch(1)).build().run("test").status());
+        assertEquals(TOOL_LIMIT, builder.decisions(r -> batch(1)).build().run("test").result().status());
         builder.maxCallsPerTurn(2);
-        assertEquals(REJECTED, builder.model(r -> Decision.batch(call(1,"a"),
-                new Tool.Call("only-1", "only", Map.of()))).build().run("test").status());
-        assertEquals(DUPLICATE_CALL, builder.model(r -> Decision.batch(call(1,"a"), call(1,"b")))
-                .build().run("test").status());
-        assertEquals(TOOL_LIMIT, builder.maxToolCalls(1).model(r -> batch(1)).build().run("test").status());
-        var partial = (StreamingModelClient) (r, emit) -> {
+        assertEquals(REJECTED, builder.decisions(r -> Decision.batch(call(1,"a"),
+                new Tool.Call("only-1", "only", Map.of()))).build().run("test").result().status());
+        assertEquals(DUPLICATE_CALL, builder.decisions(r -> Decision.batch(call(1,"a"), call(1,"b")))
+                .build().run("test").result().status());
+        assertEquals(TOOL_LIMIT, builder.maxToolCalls(1).decisions(r -> batch(1)).build().run("test").result().status());
+        var partial = (StreamingDecisionSource) (r, emit) -> {
             emit.accept("partial");
             throw new IllegalStateException();
         };
-        assertEquals(MODEL_FAILED, builder.model(partial).build().run("test").status());
+        assertEquals(MODEL_FAILED, builder.decisions(partial).build().run("test").result().status());
         assertEquals(0, entered.get());
         assertThrows(IllegalArgumentException.class, () -> builder.maxToolCalls(0));
         assertThrows(IllegalArgumentException.class, () -> builder.maxCallsPerTurn(0));
@@ -82,10 +82,10 @@ class BatchDecisionTest {
         var onlyRead = new Role("reader", "", Set.of("read"));
         var harness = Harness.builder().tool(read, SERIAL).tool(hidden)
                 .runtime(HarnessRuntime.sequence(onlyRead)).maxCallsPerTurn(4)
-                .model(r -> r.turn() == 1 ? Decision.batch(call(1,"valid"), new Tool.Call("h","hidden",Map.of()),
+                .decisions(r -> r.turn() == 1 ? Decision.batch(call(1,"valid"), new Tool.Call("h","hidden",Map.of()),
                         new Tool.Call("n","missing",Map.of()), new Tool.Call("b","read",Map.of()))
                         : new Decision.Finish("done")).build();
-        var result = harness.run("test");
+        var result = harness.run("test").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(List.of(Observation.Status.SUCCESS, Observation.Status.DENIED, Observation.Status.DENIED,
                         Observation.Status.INVALID_ARGUMENTS),
@@ -105,11 +105,11 @@ class BatchDecisionTest {
         }).build();
         var agent = Harness.builder().workspace(ws).maxCallsPerTurn(2).tool(tool, SERIAL)
                 .observe(event -> { if (event instanceof RunEvent.ToolFinished e) events.add(e); })
-                .model((StreamingModelClient) (r, emit) -> {
+                .decisions((StreamingDecisionSource) (r, emit) -> {
                     emit.accept("thinking");
                     return r.turn() == 1 ? batch(1) : new Decision.Finish("done");
                 }).build();
-        assertEquals(COMPLETED, agent.run("task").status());
+        assertEquals(COMPLETED, agent.run("task").result().status());
         assertEquals(List.of(-1, 0, 1, -1), deltas.stream().map(d -> d.index().orElse(-1)).toList());
         assertEquals(List.of(0, 1), events.stream().map(RunEvent.ToolFinished::index).toList());
         assertFalse(deltas.toString().contains("progress"));
@@ -119,9 +119,9 @@ class BatchDecisionTest {
         var role = new Role("r", "", Set.of("read"));
         var agent = Harness.builder().tool(read, SERIAL).runtime(HarnessRuntime.sequence(role, role))
                 .maxCallsPerTurn(2).maxToolCalls(3)
-                .model(r -> r.turn()==1 ? batch(1) : new Decision.Finish("stage")).build();
-        assertEquals(TOOL_LIMIT, agent.run("test").status());
-        assertEquals(TOOL_LIMIT, agent.run("test").status());
+                .decisions(r -> r.turn()==1 ? batch(1) : new Decision.Finish("stage")).build();
+        assertEquals(TOOL_LIMIT, agent.run("test").result().status());
+        assertEquals(TOOL_LIMIT, agent.run("test").result().status());
         assertEquals(4, entered.get());
     }
 
@@ -134,7 +134,7 @@ class BatchDecisionTest {
                     return Tool.Result.next(new Observation.Output("same output"));
                 });
         var agent = Harness.builder().tool(bound, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
-                .stopOnRepetition(2, Set.of("private")).model(r -> {
+                .stopOnRepetition(2, Set.of("private")).decisions(r -> {
                     int t = r.turn();
                     assertFalse(r.toString().contains("secret"));
                     var a = useTool("a" + t, "private").withInput("secret1");
@@ -142,7 +142,7 @@ class BatchDecisionTest {
                             .withInput(t <= 2 ? "secret2" : "secret3");
                     return new Decision.Batch(List.of(a, b)).withMetadata(t);
                 }).build();
-        var result = agent.run("check");
+        var result = agent.run("check").result();
         assertEquals(NO_PROGRESS, result.status());
         assertEquals(8, entered.get());
         assertEquals(List.of(1, 2, 3, 4, 5), result.metadata(Integer.class));
@@ -152,9 +152,9 @@ class BatchDecisionTest {
     @Test void rejectsReusedIdsBeforeRepetitionAndStopsRepeatedBatches() {
         var builder = Harness.builder().tool(read, SERIAL).maxCallsPerTurn(2)
                 .stopOnRepetition(2, Set.of("read"));
-        assertEquals(DUPLICATE_CALL, builder.model(r -> batch(1)).build().run("task").status());
+        assertEquals(DUPLICATE_CALL, builder.decisions(r -> batch(1)).build().run("task").result().status());
         assertEquals(2, entered.get());
-        var result = builder.model(r -> batch(r.turn())).build().run("task");
+        var result = builder.decisions(r -> batch(r.turn())).build().run("task").result();
         assertEquals(NO_PROGRESS, result.status());
         assertEquals(4, result.observations().size());
     }

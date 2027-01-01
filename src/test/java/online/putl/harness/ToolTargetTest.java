@@ -39,7 +39,7 @@ class ToolTargetTest {
                 writes.add(invocation.target().orElseThrow());
                 return "updated";
             }));
-        }).model(request -> {
+        }).decisions(request -> {
             assertFalse(request.toString().contains("internal/"));
             assertEquals(List.of(EDIT), request.tools());
             if (request.turn() == 1) return edit("a");
@@ -51,7 +51,7 @@ class ToolTargetTest {
             assertEquals(Observation.Status.SUCCESS, request.observations().get(1).status());
             return new Decision.Finish("ok");
         }).build();
-        var result = harness.run("update");
+        var result = harness.run("update").result();
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertFalse(result.toString().contains("internal/"));
         assertEquals(List.of("internal/A#1", "internal/B#2"),
@@ -69,7 +69,7 @@ class ToolTargetTest {
                 });
                 c.guard(i -> fail("A stale target must not reach business checks"));
                 c.tool(Tool.of(EDIT, i -> fail("Prompt on another target"), i -> fail("Stale edit")));
-            }).model(r -> {
+            }).decisions(r -> {
                 if (r.turn() == 1) {
                     selected.set(scenario.equals("remove") ? null : "B");
                     return edit("a");
@@ -77,7 +77,7 @@ class ToolTargetTest {
                 assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
                 return new Decision.Finish("skipped");
             }).build();
-            assertEquals(RunResult.Status.COMPLETED, harness.run("update").status());
+            assertEquals(RunResult.Status.COMPLETED, harness.run("update").result().status());
         }
     }
 
@@ -95,8 +95,8 @@ class ToolTargetTest {
                 attempts.incrementAndGet();
                 return "ok";
             }));
-        }).model(thenFinish(edit("a"), "done")).build();
-        assertEquals(RunResult.Status.COMPLETED, harness.run("save").status());
+        }).decisions(thenFinish(edit("a"), "done")).build();
+        assertEquals(RunResult.Status.COMPLETED, harness.run("save").result().status());
         assertEquals(1, attempts.get());
     }
 
@@ -104,14 +104,14 @@ class ToolTargetTest {
         var harness = Harness.builder().tool(Tool.of(EDIT, i -> fail(), i -> fail())).workspace(c -> {
             c.contribute(view -> view.target("edit", "one"));
             c.contribute(view -> view.target("edit", "two"));
-        }).model(r -> fail()).build();
-        assertEquals(RunResult.Status.RUNTIME_FAILED, harness.run("update").status());
+        }).decisions(r -> fail()).build();
+        assertEquals(RunResult.Status.RUNTIME_FAILED, harness.run("update").result().status());
     }
 
     @Test void misspelledToolNameCannotSilentlyLeaveAnEditUnbound() {
         var harness = Harness.builder().tool(Tool.of(EDIT, i -> fail(), i -> fail()))
                 .workspace(c -> c.contribute(view -> view.target("edti", "doc")))
-                .model(r -> fail()).build();
-        assertEquals(RunResult.Status.RUNTIME_FAILED, harness.run("update").status());
+                .decisions(r -> fail()).build();
+        assertEquals(RunResult.Status.RUNTIME_FAILED, harness.run("update").result().status());
     }
 }

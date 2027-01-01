@@ -7,7 +7,7 @@ import online.putl.harness.Role;
 import online.putl.harness.TaskRequest;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.tool.Tool;
@@ -61,7 +61,7 @@ public final class SharedWorkspace {
         }
     }
 
-    private static Decision decide(ModelRequest request) {
+    private static Decision decide(TurnRequest request) {
         var resources = request.resources();
         if (resources.sources().containsKey("measure")) {
             String value = request.sourceText("measure").orElseThrow();
@@ -95,7 +95,7 @@ public final class SharedWorkspace {
                             System.out.println(event.kind() + " (" + event.refs().size() + ")"));
                 }).build();
         var reader = new Role("reader", "Cite a sensor measurement.", Set.of("find", "inspect"));
-        return Harness.builder().workspace(workspace).model(SharedWorkspace::decide)
+        return Harness.builder().workspace(workspace).decisions(SharedWorkspace::decide)
                 .runtime((text, names) -> List.of(new HarnessRuntime.Stage(reader, text,
                         (request, finish) -> finish.citations().size() == 1
                                 && finish.citations().get(0).tool().equals("inspect"))))
@@ -119,9 +119,9 @@ public final class SharedWorkspace {
             if (items.size() != 2) throw new AssertionError("Unexpected UI visibility");
             var selected = items.get(0).ref();
             var focus = new WorkspaceFocus(Optional.of(selected), List.of(), List.of());
-            try (var first = handle.openSession(); var second = handle.openSession()) {
-                display(handle, first.run(new TaskRequest("Read this station", List.of(), focus)), "North");
-                display(handle, second.run("Find and read South"), "South");
+            try (var first = handle.conversation(); var second = handle.conversation()) {
+                display(handle, first.prompt(new TaskRequest("Read this station", List.of(), focus)).result(), "North");
+                display(handle, second.prompt("Find and read South").result(), "South");
             }
         }
     }

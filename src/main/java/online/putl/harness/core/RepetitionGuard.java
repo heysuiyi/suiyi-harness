@@ -1,7 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.observation.Observation;
 
 import java.util.List;
@@ -19,7 +19,7 @@ record RepetitionGuard(int sameResults, Set<String> tools) {
         private List<Object> previous;
         private int consecutive;
 
-        boolean matches(ModelRequest request, List<Decision.Use> calls, List<Observation> history, Set<String> visible) {
+        boolean matches(TurnRequest request, List<Decision.Use> calls, List<Observation> history, Set<String> visible) {
             for (var use : calls) {
                 var name = use.call().name();
                 if (!tools.contains(name) || !visible.contains(name)) {

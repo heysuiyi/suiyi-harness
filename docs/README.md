@@ -1,6 +1,6 @@
 # suiyi-harness 设计
 
-**[新模型层与统一 Call](model.md)** · [可运行的两轮调用示例](../examples/model/Generate.java) · 第一阶段可独立调用模型，以下版本文档描述现有 Agent 运行时。
+**[新模型层与统一 Call](model.md)** · [可运行的两轮调用示例](../examples/model/Generate.java) · [持续会话](../examples/model/ContinueWriting.java) · [0.5.0-SNAPSHOT 迁移说明](loop.md)。下方版本记录保留了当时的接口。
 
 **[0.4.2 正式版与升级指南](release-0.4.2.md)** · [按任务选择审批模式与批量确认工具调用](design-0.4.2.md) · [实现与验证](progress-0.4.2.md) · [普通 Java 接入](design-0.4.2.md#3-开发者如何接入) · [执行流程](design-0.4.2.md#6-从决策到派发) · [确认与提交](design-0.4.2.md#7-跨请求确认与业务提交) · [验收标准](design-0.4.2.md#11-验收标准)
 
@@ -22,24 +22,24 @@
 Harness.build()        固定模型、通用工具、工作区定义和运行方式
   openWorkspace(id, verifiedScope)  按已验证的身份绑定提供者
     resources()        无须会话即可解析和发现用户侧资源
-    openSession(...)   创建独立 WorkspaceContext，检查依赖并初始化
-    Session.run(task)  HarnessRuntime 生成阶段，共享模型轮次、工具额度、冲突重决策次数和成果
+    conversation(...)  创建独立 WorkspaceContext，检查依赖并初始化
+    prompt(task).result()  HarnessRuntime 生成阶段，共享模型轮次、工具额度、冲突重决策次数和成果
       AgentLoop        每个阶段单独保存工具观察、调用 ID 和轨迹
         WorkspaceView  按角色和任务收集当前环境、指令、开关和操作目标
         WorkspaceTurn  组装模型请求，绑定本轮所见工具和目标
-        ModelClient    Use → 单次调用，Batch → 多次调用，Ask → 提问，Finish → 验收
+        模型或宿主决策   选择 ModelClient.generate 或 DecisionSource.decide
         ToolScheduler  按相邻模式识别并行组，ToolBatch 逐项授权、执行并按原序汇总
-    Session.close()    清理读取记录、订阅和会话自有对象
+    chat.close()    清理读取记录、订阅和会话自有对象
   WorkspaceHandle.close()  在会话与资源访问全部结束后释放提供者自有对象
 ```
 
-单人执行只有一个阶段。串行执行逐个调用同一个循环，阶段间只传递经授权的成果。未注册提供者时，可沿用 `harness.open(inputs...)` 或由 `harness.run(task)` 自动管理临时会话。
+单人执行只有一个阶段。串行执行逐个调用同一个循环，阶段间只传递经授权的成果。未注册提供者时，可用 `harness.conversation(inputs...)` 或由 `harness.run(task).result()` 自动管理临时会话。
 
 ## 代码边界
 
 | 位置 | 职责 |
 | --- | --- |
-| [Harness](../src/main/java/online/putl/harness/Harness.java)、[Session](../src/main/java/online/putl/harness/Session.java) | 创建与关闭会话，限制同一会话内并发运行 |
+| [Harness](../src/main/java/online/putl/harness/Harness.java)、[Conversation](../src/main/java/online/putl/harness/Conversation.java) | 创建与关闭会话，限制同一会话内并发运行 |
 | [配置](../src/main/java/online/putl/harness/config/)、[WorkspaceModule](../src/main/java/online/putl/harness/module/WorkspaceModule.java)、[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) | 分别负责配置合并与默认值、可复用的工作区声明、每次决策前的额度快照 |
 | [资源契约](../src/main/java/online/putl/harness/resource/)、[OpenWorkspace](../src/main/java/online/putl/harness/OpenWorkspace.java)、[ResourceDirectory](../src/main/java/online/putl/harness/ResourceDirectory.java) | 管理提供者生命周期，按工作区和用途校验引用及授权 |
 | [TaskRequest](../src/main/java/online/putl/harness/TaskRequest.java)、[StageResources](../src/main/java/online/putl/harness/StageResources.java)、[ResourceAdapters](../src/main/java/online/putl/harness/ResourceAdapters.java) | 固定消息目标，生成阶段内代号，绑定工具并核验最终来源 |
@@ -47,7 +47,7 @@ Harness.build()        固定模型、通用工具、工作区定义和运行方
 | [WorkspaceView](../src/main/java/online/putl/harness/WorkspaceView.java)、[WorkspaceTurn](../src/main/java/online/putl/harness/WorkspaceTurn.java) | 采集本轮环境，固定决策依据，执行前复核工具开关与目标 |
 | [HarnessRuntime](../src/main/java/online/putl/harness/HarnessRuntime.java) | 用 `Plan` 指定阶段和验收条件，分配剩余轮次，将进度交给当前会话 |
 | [ArtifactStore](../src/main/java/online/putl/harness/ArtifactStore.java) | 只保存一次任务内的阶段成果，按角色检查读写权限与提交版本 |
-| [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) | 依赖 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java) 和 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java)，推进决策、调用与验收 |
+| [AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) | 依赖 [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java)、[ModelClient](../src/main/java/online/putl/harness/model/ModelClient.java) 或 [DecisionSource](../src/main/java/online/putl/harness/client/DecisionSource.java)，推进决策、调用与验收 |
 | [ToolRun](../src/main/java/online/putl/harness/core/ToolRun.java)、[ToolScheduler](../src/main/java/online/putl/harness/core/ToolScheduler.java)、[ToolBatch](../src/main/java/online/putl/harness/core/ToolBatch.java) | 分别管理运行内共享的额度和线程池、按位置识别并行组与串行屏障、执行一次决策并按位置汇总 |
 | [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) | 按名称注册工具，检查调用参数、权限和审批，记录执行结果 |
 | [SnapshotResources](../src/main/java/online/putl/harness/resources/SnapshotResources.java) | 可选的文本资源实现，按当前读取范围选择目录规则与技能摘要 |
@@ -55,7 +55,7 @@ Harness.build()        固定模型、通用工具、工作区定义和运行方
 ## 设计取舍
 
 - 工具同名在首次能发现冲突时直接报错。授权前后复核当前范围，交互审批只发起一次。
-- 通信渠道由宿主提供。模型提出问题时返回 `NEEDS_INPUT`，宿主决定如何收集答复和发起下一次任务。
+- 通信渠道由宿主提供。宿主通过 `Decision.Ask` 提问时返回 `NEEDS_INPUT`，宿主决定如何收集答复和发起下一次任务。
 - 资源归属、外部存储、真实写入时的版本校验和事务由业务实现。框架不假设路径一定指向文件系统。
 - 工作区支持[多工具决策与有界并发](design-0.3.1.md#9-开发者接入路径)，默认仍为单调用。接入新业务先定义工作区和运行方式，无需另建一套循环。
 

@@ -1,9 +1,9 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.client.DecisionSource;
+import online.putl.harness.client.TurnRequest;
+import online.putl.harness.client.StreamingDecisionSource;
 import online.putl.harness.client.TurnBudget;
 import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.config.ToolFailurePolicy;
@@ -34,10 +34,10 @@ class TurnBudgetTest {
 
     private static Tool.Call call(String id) { return new Tool.Call(id, "read", Map.of()); }
 
-    private static ModelClient model(BiFunction<ModelRequest, TurnBudget, Decision> decide) {
-        return new ModelClient() {
-            public Decision decide(ModelRequest request) { return fail("Missing budget"); }
-            public Decision decide(ModelRequest request, TurnBudget budget) { return decide.apply(request, budget); }
+    private static DecisionSource model(BiFunction<TurnRequest, TurnBudget, Decision> decide) {
+        return new DecisionSource() {
+            public Decision decide(TurnRequest request) { return fail("Missing budget"); }
+            public Decision decide(TurnRequest request, TurnBudget budget) { return decide.apply(request, budget); }
         };
     }
 
@@ -57,7 +57,7 @@ class TurnBudgetTest {
         var harness = Harness.builder().maxTurns(4).maxToolCalls(3).maxCallsPerTurn(3)
                 .runtime(HarnessRuntime.sequence(author, reviewer))
                 .tool(Tool.of(READ, i -> true, i -> "value"), SERIAL)
-                .model(model((r, budget) -> {
+                .decisions(model((r, budget) -> {
                     seen.add(budget);
                     assertTrue(r.messages().stream().anyMatch(b -> b.source().equals("@turn")
                             && b.text().contains("maxCalls=" + budget.maxCallsThisTurn())));
@@ -66,9 +66,9 @@ class TurnBudgetTest {
                     return r.context().roleId().equals("author") ? Decision.batch(call("a"), call("b"))
                             : new Decision.Use(call("a"));
                 })).build();
-        try (var session = harness.open()) {
+        try (var session = harness.conversation()) {
             for (int run = 0; run < 2; run++) {
-                assertEquals(COMPLETED, session.run("review").status());
+                assertEquals(COMPLETED, session.prompt("review").result().status());
                 assertEquals(List.of(new TurnBudget(4, 3, 3), new TurnBudget(3, 1, 1),
                         new TurnBudget(2, 1, 1), new TurnBudget(1, 0, 0)), seen);
                 seen.clear();
@@ -79,30 +79,30 @@ class TurnBudgetTest {
     @Test void overriddenBudgetIsIdenticalForEstimatorAndBothKindsOfModel() {
         var options = HarnessOptions.builder().runtime(r -> r.maxTurns(4))
                 .tools(t -> t.maxCallsPerTurn(3).maxToolCalls(4)).build();
-        var estimated = new AtomicReference<ModelRequest>();
+        var estimated = new AtomicReference<TurnRequest>();
         var allowance = new AtomicReference<TurnBudget>();
-        BiFunction<ModelRequest, TurnBudget, Decision> adapter = (r, budget) -> {
+        BiFunction<TurnRequest, TurnBudget, Decision> adapter = (r, budget) -> {
             assertSame(estimated.get(), r);
             assertSame(allowance.get(), budget);
             assertEquals(new TurnBudget(4, 2, 2), budget);
             return Decision.batch(call("a"), call("b"), call("c"));
         };
-        var streaming = new StreamingModelClient() {
-            public Decision stream(ModelRequest r, Consumer<String> emit) { return fail("Missing budget"); }
-            public Decision stream(ModelRequest r, TurnBudget budget, Consumer<String> emit) {
+        var streaming = new StreamingDecisionSource() {
+            public Decision stream(TurnRequest r, Consumer<String> emit) { return fail("Missing budget"); }
+            public Decision stream(TurnRequest r, TurnBudget budget, Consumer<String> emit) {
                 emit.accept("preview");
                 return adapter.apply(r, budget);
             }
         };
         for (var client : List.of(model(adapter), streaming)) {
-            var result = Harness.builder().maxToolCalls(2).options(options).model(client)
+            var result = Harness.builder().maxToolCalls(2).options(options).decisions(client)
                     .tool(Tool.of(READ, i -> fail("Over budget"), i -> fail()), SERIAL)
                     .requestBudget(1, 1, r -> fail("Replaced estimator"))
                     .requestBudgetForTurn(12, 2, (r, budget) -> {
                         estimated.set(r);
                         allowance.set(budget);
                         return 10;
-                    }).build().run("read");
+                    }).build().run("read").result();
             assertEquals(TOOL_LIMIT, result.status());
             assertTrue(result.observations().isEmpty());
         }
@@ -131,12 +131,12 @@ class TurnBudgetTest {
                 active.decrementAndGet();
             }
         });
-        var result = Harness.builder().options(options).tool(reader, PARALLEL).model(model((r, budget) -> {
+        var result = Harness.builder().options(options).tool(reader, PARALLEL).decisions(model((r, budget) -> {
             if (r.turn() == 1) return Decision.batch(call("a"), call("b"), call("c"));
             assertEquals(new TurnBudget(3, 1, 1), budget);
             assertEquals(List.of("a", "b", "c"), r.observations().stream().map(Observation::text).toList());
             return Decision.batch(call("d"), call("e"));
-        })).build().run("inspect");
+        })).build().run("inspect").result();
         assertEquals(TOOL_LIMIT, result.status());
         assertEquals(2, peak.get());
         assertEquals(List.of("b", "c", "a"), List.copyOf(finished));
@@ -145,40 +145,40 @@ class TurnBudgetTest {
     @Test void omittingOlderResultsDoesNotRefundReservedCalls() {
         var result = Harness.builder().maxTurns(3).maxToolCalls(2).contextBudget(280)
                 .tool(Tool.of(READ, i -> true, i -> "x".repeat(145)))
-                .model(model((r, budget) -> {
+                .decisions(model((r, budget) -> {
                     assertEquals(3 - r.turn(), budget.remainingToolCalls());
                     assertEquals(r.turn() < 3 ? 1 : 0, budget.maxCallsThisTurn());
                     if (r.turn() <= 2) return new Decision.Use(call("item" + r.turn()));
                     assertEquals(List.of("@observation/1"), r.context().omitted());
                     assertEquals(1, r.observations().size());
                     return new Decision.Ask("continue?");
-                })).build().run("read");
+                })).build().run("read").result();
         assertEquals(NEEDS_INPUT, result.status());
         assertEquals(2, result.observations().size());
     }
 
     @Test void deniedCallsConsumeBudgetEvenWhenThereIsNoMultiCallHint() {
         var result = Harness.builder().maxToolCalls(1).tool(Tool.of(READ, i -> false, i -> fail()))
-                .model(model((r, budget) -> {
+                .decisions(model((r, budget) -> {
                     assertFalse(r.messages().stream().anyMatch(b -> b.text().contains("maxCalls=")));
                     if (r.turn() == 1) return new Decision.Use(call("first"));
                     assertEquals(new TurnBudget(15, 0, 0), budget);
                     return new Decision.Use(call("second"));
-                })).build().run("read");
+                })).build().run("read").result();
         assertEquals(TOOL_LIMIT, result.status());
     }
 
     @Test void estimatorSelectionAndAuthorizationPrecedeDispatch() {
-        var builder = Harness.builder().model(r -> fail("Unexpected model call"));
+        var builder = Harness.builder().decisions(r -> fail("Unexpected model call"));
         assertThrows(IllegalArgumentException.class, () -> builder.requestBudgetForTurn(0, 0, (r, b) -> 0));
         assertThrows(IllegalArgumentException.class, () -> builder.requestBudgetForTurn(1, 2, (r, b) -> 0));
         assertThrows(NullPointerException.class, () -> builder.requestBudgetForTurn(1, 0, null));
         builder.requestBudgetForTurn(10, 3, (r, b) -> 8);
-        assertEquals(CONTEXT_LIMIT, builder.build().run("test").status());
+        assertEquals(CONTEXT_LIMIT, builder.build().run("test").result().status());
         builder.requestBudgetForTurn(10, 3, (r, b) -> fail());
         var denied = builder.workspace(c -> c.authorizingRequests(r -> false)).build();
         var legacy = builder.workspace(c -> {}).requestBudget(10, 3, r -> 8).build();
-        assertEquals(DENIED, denied.run("test").status());
-        assertEquals(CONTEXT_LIMIT, legacy.run("test").status());
+        assertEquals(DENIED, denied.run("test").result().status());
+        assertEquals(CONTEXT_LIMIT, legacy.run("test").result().status());
     }
 }

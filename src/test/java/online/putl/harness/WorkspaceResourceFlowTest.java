@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -29,7 +29,7 @@ class WorkspaceResourceFlowTest {
         return new TaskRequest("check", List.of(chosen), new WorkspaceFocus(Optional.of(b), List.of(b), List.of()));
     }
 
-    private static Decision act(ModelRequest request) {
+    private static Decision act(TurnRequest request) {
         if (request.turn() == 1) return inspect("read", first(request));
         return new Decision.Finish("ok").citing(request.resources().sources().get("read"));
     }
@@ -42,7 +42,7 @@ class WorkspaceResourceFlowTest {
         }
         var left = new Channel();
         var right = new Channel();
-        var app = Harness.builder().model(WorkspaceResourceFlowTest::act).workspace(Workspace.builder()
+        var app = Harness.builder().decisions(WorkspaceResourceFlowTest::act).workspace(Workspace.builder()
                 .provider("main", binding -> provider).resource("ops", c -> {
                     var channel = c.input(Channel.class);
                     c.communication(channel);
@@ -56,16 +56,16 @@ class WorkspaceResourceFlowTest {
                         return call.observed(call.ref(), value.toString());
                     }));
                 }).build()).build();
-        try (var h = app.openWorkspace("w", "owner"); var second = h.openSession(right)) {
-            try (var first = h.openSession(left)) {
-                var running = new FutureTask<>(() -> first.run(request(a)));
+        try (var h = app.openWorkspace("w", "owner"); var second = h.conversation(right)) {
+            try (var first = h.conversation(left)) {
+                var running = new FutureTask<>(() -> first.prompt(request(a)).result());
                 new Thread(running).start();
-                var other = second.run(request(b));
+                var other = second.prompt(request(b)).result();
                 assertEquals(List.of(new Citation(a, "inspect")), running.get(5, SECONDS).citations());
                 assertEquals(List.of(new Citation(b, "inspect")), other.citations());
             }
             overlap.set(false);
-            assertEquals(COMPLETED, second.run(request(b)).status());
+            assertEquals(COMPLETED, second.prompt(request(b)).result().status());
         }
         assertEquals(List.of(a), left.observed);
         assertEquals(List.of(b, b), right.observed);
@@ -75,7 +75,7 @@ class WorkspaceResourceFlowTest {
         var part = new ResourceRef("w", a.id(), Optional.empty(), Optional.of(new Selector("part", "3")));
         var foreign = new ResourceRef("different", a.id(), Optional.empty(), part.selector());
         for (var substituted : List.of(a, foreign)) {
-            var app = Harness.builder().model(r -> fail("Invalid target reached the model"))
+            var app = Harness.builder().decisions(r -> fail("Invalid target reached the model"))
                     .workspace(Workspace.builder().provider("main", binding ->
                             (actor, ref) -> provider.resolve(actor, substituted)).build()).build();
             var result = runInWorkspace(app, request(part));
@@ -99,7 +99,7 @@ class WorkspaceResourceFlowTest {
                             executed.set(call.ref());
                             return call.observed(call.ref(), "done");
                         }));
-                    }).build()).model(r -> {
+                    }).build()).decisions(r -> {
                         if (!live) active.set(new ResourceRef("w", new ResourceId("main", "c")));
                         if (r.turn() == 2 && live) {
                             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
@@ -116,21 +116,21 @@ class WorkspaceResourceFlowTest {
         var name = new AtomicReference<>("original");
         var version = new AtomicReference<>("v1");
         var allowed = new AtomicBoolean(true);
-        var app = Harness.builder().model(WorkspaceResourceFlowTest::act).workspace(Workspace.builder()
+        var app = Harness.builder().decisions(WorkspaceResourceFlowTest::act).workspace(Workspace.builder()
                 .provider("main", binding -> (access, ref) -> {
                     if (!allowed.get()) return Optional.empty();
                     var actual = new ResourceRef("w", a.id(), Optional.of(version.get()), Optional.empty());
                     return Optional.of(new Resource(actual, new ResourceDescriptor("type", name.get(), "")));
                 }).resource("ops", c -> c.tool(c.resourceTools().on("main", inspectSpec, call -> true,
                         call -> call.observed(call.ref(), "ok")))).build()).build();
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            var cited = s.run(request(a)).citations().get(0).ref();
+        try (var h = app.openWorkspace("w", "owner"); var s = h.conversation()) {
+            var cited = s.prompt(request(a)).result().citations().get(0).ref();
             assertEquals(Optional.of("v1"), cited.revision());
             name.set("renamed");
             assertEquals("renamed", h.resources().resolve(cited).orElseThrow().descriptor().name());
             version.set("v2");
             assertThrows(ResourceConflictException.class, () -> h.resources().resolve(cited));
-            assertEquals(CONFLICT, s.run(request(cited)).status());
+            assertEquals(CONFLICT, s.prompt(request(cited)).result().status());
             allowed.set(false);
             assertTrue(h.resources().resolve(cited).isEmpty());
         }
@@ -139,7 +139,7 @@ class WorkspaceResourceFlowTest {
     @Test void revocationAfterObservationStopsBeforeEvenOneMoreModelInvocation() {
         var allowed = new AtomicBoolean(true);
         var calls = new AtomicInteger();
-        var app = Harness.builder().model(r -> {
+        var app = Harness.builder().decisions(r -> {
             calls.incrementAndGet();
             return act(r);
         }).workspace(Workspace.builder()

@@ -1,7 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 
 import java.util.List;
 import java.util.function.BiPredicate;
@@ -11,7 +11,7 @@ public final class CompletionChecks {
     private CompletionChecks() {}
 
     /** Require one visible span in the final request to cover the specified UTF-16 interval. */
-    public static BiPredicate<ModelRequest, Decision.Finish> shows(String tool, String resource, String version,
+    public static BiPredicate<TurnRequest, Decision.Finish> shows(String tool, String resource, String version,
                                                                   String representation, int start, int end) {
         if (tool.isBlank() || resource.isBlank() || version.isBlank() || representation.isBlank()
                 || start < 0 || start >= end) throw new IllegalArgumentException("Invalid required evidence");
@@ -23,7 +23,7 @@ public final class CompletionChecks {
     }
 
     /** Each named artifact must have a nonblank value in this proposal, even if already present. */
-    public static BiPredicate<ModelRequest, Decision.Finish> publishes(String... keys) {
+    public static BiPredicate<TurnRequest, Decision.Finish> publishes(String... keys) {
         var required = List.of(keys);
         if (required.isEmpty() || required.stream().anyMatch(String::isBlank)) {
             throw new IllegalArgumentException("Expected nonblank artifact keys");

@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.client.StreamingDecisionSource;
 import online.putl.harness.core.StreamDelta;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.observation.Observation;
@@ -24,7 +24,7 @@ class HostFailureTest {
     @Test void preservesDispatchFailureOnlyForTheHost() {
         var error = new IllegalStateException("queue-timeout-123");
         var events = new ArrayList<RunEvent>();
-        var result = Harness.builder().observe(events::add).model(r -> { throw error; }).build().run("write");
+        var result = Harness.builder().observe(events::add).decisions(r -> { throw error; }).build().run("write").result();
         assertEquals(MODEL_FAILED, result.status());
         var failure = result.failure().orElseThrow();
         assertEquals(MODEL, failure.source());
@@ -39,13 +39,13 @@ class HostFailureTest {
                 if (!started) throw error;
                 return true;
             }, i -> { throw error; });
-            var builder = Harness.builder().tool(tool).model(r -> {
+            var builder = Harness.builder().tool(tool).decisions(r -> {
                 assertEquals(1, r.turn());
                 return USE;
             }).stopOnToolFailure();
             for (int turns : List.of(1, 2)) {
                 var events = new ArrayList<RunEvent>();
-                var result = builder.observe(events::add).maxTurns(turns).build().run("edit");
+                var result = builder.observe(events::add).maxTurns(turns).build().run("edit").result();
                 assertEquals(RUNTIME_FAILED, result.status());
                 var failure = result.failure().orElseThrow();
                 assertEquals(started ? TOOL_EXECUTION : TOOL_AUTHORIZATION, failure.source());
@@ -61,11 +61,11 @@ class HostFailureTest {
     @Test void recoveryIsStillTheDefaultAndOnlyTheGenericFailureReachesTheModel() {
         var result = Harness.builder().tool(Tool.of(EDIT, i -> true, i -> {
             throw new IllegalArgumentException("internal");
-        })).model(r -> {
+        })).decisions(r -> {
             if (r.turn() == 1) return USE;
             assertFalse(r.toString().contains("internal"));
             return new Decision.Finish("unavailable");
-        }).build().run("edit");
+        }).build().run("edit").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(TOOL_EXECUTION, result.failure().orElseThrow().source());
     }
@@ -84,12 +84,12 @@ class HostFailureTest {
                         assertThrows(CancellationException.class, () -> progress.accept("update"));
                         throw new IllegalStateException("wrapped");
                     }))
-                    .model((StreamingModelClient) (r, emit) -> {
+                    .decisions((StreamingDecisionSource) (r, emit) -> {
                         assertEquals(1, r.turn());
                         if (tool) return USE;
                         assertThrows(CancellationException.class, () -> emit.accept("preview"));
                         throw new IllegalStateException("wrapped");
-                    }).build().run("edit");
+                    }).build().run("edit").result();
             assertEquals(RUNTIME_FAILED, result.status());
             var failure = result.failure().orElseThrow();
             assertEquals(OUTPUT, failure.source());

@@ -418,7 +418,7 @@ HarnessRuntime.Plan plan = (task, registeredTools) -> {
 | 装配工作区 | [Workspace.Builder](../src/main/java/online/putl/harness/Workspace.java) | `install` 展开声明，`build` 固定技能顺序、静态工具、提供者工厂和准备步骤。此时没有用户和当前稿件 |
 | 构建 Harness | [Harness.Builder](../src/main/java/online/putl/harness/Harness.java) | 解析模型与配置，合并静态工具，保存身份和单阶段计划。显式 `runtime(plan)` 与 `agent(...)` 互斥，无论设置顺序如何均在构建时报告冲突。本版有技能声明的工作区须绑定 `agent(...)`，构建时检查 |
 | 打开会话 | [WorkspaceContext](../src/main/java/online/putl/harness/WorkspaceContext.java) | 执行 `prepare`。有技能时，在 `initialize` 前按会话绑定内部技能状态和指令贡献者。初始化器登记动态工具。所有初始化完成后，用 `toolNames()` 核对依赖，确定本会话可选的技能 |
-| 提交任务 | [Session](../src/main/java/online/putl/harness/Session.java)、[TaskRequest](../src/main/java/online/putl/harness/TaskRequest.java) | 取得会话执行权后复制并校验初始选择，仍走 `runtime.run(context, task)`。显式附件、选区、活动对象的目标优先级不变 |
+| 提交任务 | [Session](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.1/src/main/java/online/putl/harness/Session.java)、[TaskRequest](../src/main/java/online/putl/harness/TaskRequest.java) | 取得会话执行权后复制并校验初始选择，仍走 `runtime.run(context, task)`。显式附件、选区、活动对象的目标优先级不变 |
 | 生成计划 | [Plan / Stage](../src/main/java/online/putl/harness/HarnessRuntime.java)、[Role](../src/main/java/online/putl/harness/Role.java) | `Plan.stages` 使用初始化后的注册名生成一个角色和一个阶段。验收器沿用现有约定，默认不读写跨阶段成果 |
 | 每轮决策 | [WorkspaceTurn](../src/main/java/online/putl/harness/WorkspaceTurn.java)、[AgentLoop](../src/main/java/online/putl/harness/core/AgentLoop.java) | 重算环境、技能指令和可见工具，复用请求授权、预算、模型调用、工具派发和验收 |
 | 返回 | [RunResult](../src/main/java/online/putl/harness/core/RunResult.java) | 返回原始执行结果。应用将状态映射为业务结果，保留待办引用、失败、引用来源、用量和必要诊断 |
@@ -545,7 +545,7 @@ requires-tools: [search]
 | 技能名称和说明 | `context.data` 贡献 `agent/catalog/<id>`，`DATA` | 仅安装加载器的工作区发送可选目录，摘要为必需数据。业务直接指定技能时不需要加载器 |
 | 资源描述、事实、工具和历史 | 沿用 `@resource/…`、`@fact/…`、`@tool/…`、`@observation/…` | 保留原有必需项和历史分组选取规则 |
 
-必需项放不下时在当轮模型调用前返回 `CONTEXT_LIMIT`。一次加载若已完成，下一轮预算不足也不能去掉技能正文继续执行。模型适配器按 [ModelRequest](../src/main/java/online/putl/harness/client/ModelRequest.java) 的 `messages()`、`tools()` 和 `observations()` 各发送一次，避免再次拼接同一份 Prompt、工具说明或历史。外发授权后，`requestBudgetForTurn` 和模型取得同一份 [TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java)，渠道估算包含实际模板和协议开销。
+必需项放不下时在当轮模型调用前返回 `CONTEXT_LIMIT`。一次加载若已完成，下一轮预算不足也不能去掉技能正文继续执行。模型适配器按 [ModelRequest](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.1/src/main/java/online/putl/harness/client/ModelRequest.java) 的 `messages()`、`tools()` 和 `observations()` 各发送一次，避免再次拼接同一份 Prompt、工具说明或历史。外发授权后，`requestBudgetForTurn` 和模型取得同一份 [TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java)，渠道估算包含实际模板和协议开销。
 
 ## 6 工具与授权
 

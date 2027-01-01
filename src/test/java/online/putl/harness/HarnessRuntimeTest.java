@@ -37,7 +37,7 @@ class HarnessRuntimeTest {
             c.contribute(view -> view.fact("read", String.valueOf(
                     c.reads(view.role()).covers("article", "v1", "text", 0, 7))));
         };
-        ModelClient client = r -> {
+        DecisionSource client = r -> {
             String actor = r.context().roleId();
             if (actor.equals("editor")) {
                 assertTrue(r.tools().isEmpty());
@@ -52,11 +52,11 @@ class HarnessRuntimeTest {
             if (actor.equals("assistant")) return new Decision.Finish("solo");
             return new Decision.Finish("done", Map.of("draft", "shared"));
         };
-        var builder = Harness.builder().workspace(workspace).model(client);
+        var builder = Harness.builder().workspace(workspace).decisions(client);
         var individual = builder.build();
         var team = builder.runtime(HarnessRuntime.sequence(AUTHOR, EDITOR)).build();
-        assertEquals("solo", individual.run("polish").message());
-        var result = team.run("review");
+        assertEquals("solo", individual.run("polish").result().message());
+        var result = team.run("review").result();
         assertEquals("approved", result.message());
         assertEquals(1, result.committedVersion().orElseThrow());
         assertTrue(result.observations().isEmpty());
@@ -64,16 +64,16 @@ class HarnessRuntimeTest {
     }
 
     @Test void incompleteStageOrExhaustedTurnBudgetPreventsHandoff() {
-        var builder = Harness.builder().model(r -> {
+        var builder = Harness.builder().decisions(r -> {
             assertEquals("author", r.context().roleId());
             return new Decision.Finish("missing draft");
         });
         var team = builder.runtime((task, tools) -> List.of(
                 new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")),
                 new HarnessRuntime.Stage(EDITOR, "review"))).build();
-        assertEquals(REJECTED, team.run("draft").status());
+        assertEquals(REJECTED, team.run("draft").result().status());
         var limited = builder.runtime(HarnessRuntime.sequence(AUTHOR, EDITOR)).maxTurns(1).build();
-        var stopped = limited.run("draft");
+        var stopped = limited.run("draft").result();
         assertEquals(TURN_LIMIT, stopped.status());
         assertFalse(stopped.message().contains("missing draft"));
         assertTrue(stopped.observations().isEmpty());
@@ -85,7 +85,7 @@ class HarnessRuntimeTest {
         var published = new AtomicBoolean();
         var team = Harness.builder().runtime(HarnessRuntime.sequence(AUTHOR, EDITOR))
                 .workspace(c -> c.data(ContextAssembler.artifact("draft", 1, false)))
-                .model(r -> {
+                .decisions(r -> {
                     if (r.context().roleId().equals("author")) {
                         return published.getAndSet(true) ? new Decision.Finish("unchanged")
                                 : new Decision.Finish("done", Map.of("draft", "first draft"));
@@ -93,9 +93,9 @@ class HarnessRuntimeTest {
                     return new Decision.Finish(r.messages().stream().filter(b -> b.source().equals("draft"))
                             .map(ContextAssembler.Block::text).findFirst().orElse("missing"));
                 }).build();
-        try (var session = team.open()) {
-            assertEquals("first draft", session.run("first").message());
-            assertEquals("missing", session.run("second").message());
+        try (var session = team.conversation()) {
+            assertEquals("first draft", session.prompt("first").result().message());
+            assertEquals("missing", session.prompt("second").result().message());
         }
     }
 
@@ -108,31 +108,31 @@ class HarnessRuntimeTest {
         var team = Harness.builder().tool(read).tool(edit).runtime(HarnessRuntime.sequence(reader, editor))
                 .workspace(c -> c.guard(i -> i.call().name().equals("read")
                         || c.reads(i.role()).covers("doc", "1", "text", 0, 4)))
-                .model(r -> {
+                .decisions(r -> {
                     var name = r.tools().get(0).name();
                     if (r.turn() == 1) return useTool("call", name);
                     return new Decision.Finish(r.observations().get(0).status().name());
                 }).build();
-        assertEquals("DENIED", team.run("edit").message());
+        assertEquals("DENIED", team.run("edit").result().message());
     }
 
     @Test void stagePreviewsAreRoutedByRoleAndRemainPrivate() {
         var received = new ArrayList<StreamDelta>();
         var actors = new ArrayList<Role>();
-        StreamingModelClient model = (request, emit) -> {
+        StreamingDecisionSource model = (request, emit) -> {
             assertTrue(request.observations().isEmpty());
             assertFalse(request.messages().toString().contains("private"));
             emit.accept("private");
             return new Decision.Finish("done");
         };
-        var team = Harness.builder().model(model).maxTurns(2).runtime(HarnessRuntime.sequence(AUTHOR, EDITOR))
+        var team = Harness.builder().decisions(model).maxTurns(2).runtime(HarnessRuntime.sequence(AUTHOR, EDITOR))
                 .workspace(c -> c.communication(new Communication() {
                     @Override public void progress(Role actor, StreamDelta delta) {
                         actors.add(actor);
                         received.add(delta);
                     }
                 })).build();
-        assertEquals(COMPLETED, team.run("review").status());
+        assertEquals(COMPLETED, team.run("review").result().status());
         assertEquals(List.of(AUTHOR, EDITOR), actors);
         assertNotEquals(received.get(0).runId(), received.get(1).runId());
         assertTrue(received.stream().allMatch(delta -> delta.turn() == 1));
@@ -141,40 +141,40 @@ class HarnessRuntimeTest {
     @Test void disconnectOrCancellationPreventsHandoff() {
         var stop = new AtomicBoolean();
         var calls = new AtomicInteger();
-        StreamingModelClient model = (request, emit) -> {
+        StreamingDecisionSource model = (request, emit) -> {
             calls.incrementAndGet();
             emit.accept("preview");
             return new Decision.Finish("draft");
         };
-        var builder = Harness.builder().model(model).runtime(HarnessRuntime.sequence(AUTHOR, EDITOR));
+        var builder = Harness.builder().decisions(model).runtime(HarnessRuntime.sequence(AUTHOR, EDITOR));
         var broken = builder.workspace(c -> c.communication(new Communication() {
             @Override public void progress(Role actor, StreamDelta delta) { throw new IllegalStateException(); }
         })).build();
-        assertEquals(RUNTIME_FAILED, broken.run("review").status());
+        assertEquals(RUNTIME_FAILED, broken.run("review").result().status());
         var cancelled = builder.workspace(c -> c.communication(new Communication() {
             @Override public boolean cancelled() { return stop.get(); }
         })).runtime((task, tools) -> List.of(new HarnessRuntime.Stage(AUTHOR, task, (r, f) -> {
             stop.set(true);
             return true;
         }), new HarnessRuntime.Stage(EDITOR, task))).build();
-        assertEquals(CANCELLED, cancelled.run("review").status());
+        assertEquals(CANCELLED, cancelled.run("review").result().status());
         assertEquals(2, calls.get());
     }
 
     @Test void theSameStageInstanceCanRunTwiceWithoutSharingPrivateHistory() {
         var calls = new AtomicInteger();
         var stage = new HarnessRuntime.Stage(AUTHOR, "draft");
-        var team = Harness.builder().model(r -> new Decision.Finish("done " + calls.incrementAndGet()))
+        var team = Harness.builder().decisions(r -> new Decision.Finish("done " + calls.incrementAndGet()))
                 .runtime((task, tools) -> List.of(stage, stage)).build();
-        assertEquals("done 2", team.run("run").message());
+        assertEquals("done 2", team.run("run").result().message());
     }
 
     @Test void aCancelledConversationDoesNotContactTheModel() {
         var workspace = Workspace.builder().communication(c -> new Communication() {
             @Override public boolean cancelled() { return true; }
         }).build();
-        var assistant = Harness.builder().workspace(workspace).model(r -> fail()).build();
-        assertEquals(CANCELLED, assistant.run("stop").status());
+        var assistant = Harness.builder().workspace(workspace).decisions(r -> fail()).build();
+        assertEquals(CANCELLED, assistant.run("stop").result().status());
     }
 
     @Test void eachOpenBindsTheChannelForItsOwnConversation() {
@@ -184,10 +184,10 @@ class HarnessRuntimeTest {
                 @Override public boolean cancelled() { return conversation.equals("stopped"); }
             };
         }).build();
-        var harness = Harness.builder().workspace(workspace).model(r -> new Decision.Finish("ok")).build();
-        try (var first = harness.open("stopped"); var second = harness.open("active")) {
-            assertEquals(CANCELLED, first.run("first").status());
-            assertEquals(COMPLETED, second.run("second").status());
+        var harness = Harness.builder().workspace(workspace).decisions(r -> new Decision.Finish("ok")).build();
+        try (var first = harness.conversation("stopped"); var second = harness.conversation("active")) {
+            assertEquals(CANCELLED, first.prompt("first").result().status());
+            assertEquals(COMPLETED, second.prompt("second").result().status());
         }
     }
 }

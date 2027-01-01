@@ -2,7 +2,7 @@ package online.putl.harness.core;
 
 import online.putl.harness.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.observability.RunEvent;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
@@ -21,7 +21,7 @@ class RepetitionGuardTest {
     private final AtomicInteger calls = new AtomicInteger();
     private final Set<String> reads = Set.of("read");
 
-    private AgentLoop loop(Tool.Handler handler, ModelClient client) {
+    private AgentLoop loop(Tool.Handler handler, DecisionSource client) {
         var profile = new Role("reader", "inspect", reads);
         var tool = Tool.of(new Tool.Spec("read", "read", Map.of("start", "offset", "version", "revision")),
                 i -> true, handler);
@@ -42,7 +42,7 @@ class RepetitionGuardTest {
                 .authorizingRequests(r -> true).observing(events::add);
         for (int run = 1; run <= 2; run++) {
             events.clear();
-            var result = guarded.run("inspect", 5);
+            var result = guarded.run("inspect", 5).result();
             assertEquals(NO_PROGRESS, result.status());
             assertEquals(3, result.trace().size());
             assertEquals(List.of("@observation/1"), result.trace().get(2).omitted());
@@ -52,8 +52,8 @@ class RepetitionGuardTest {
             assertEquals(3, assertInstanceOf(RunEvent.Finished.class, events.get(3)).modelCalls());
             assertTrue(result.committedVersion().isEmpty());
         }
-        assertEquals(TURN_LIMIT, base.run("inspect", 4).status());
-        assertEquals(TURN_LIMIT, base.stoppingOnRepetition(2, Set.of("other")).run("poll", 4).status());
+        assertEquals(TURN_LIMIT, base.run("inspect", 4).result().status());
+        assertEquals(TURN_LIMIT, base.stoppingOnRepetition(2, Set.of("other")).run("poll", 4).result().status());
         assertThrows(IllegalArgumentException.class, () -> base.stoppingOnRepetition(1, reads));
     }
 
@@ -63,7 +63,7 @@ class RepetitionGuardTest {
             case 3, 4 -> use(r.turn(), "v1", 10);
             case 5, 6 -> use(r.turn(), "v2", 10);
             default -> new Decision.Finish("ok");
-        }).stoppingOnRepetition(2, reads).run("inspect", 7);
+        }).stoppingOnRepetition(2, reads).run("inspect", 7).result();
         assertEquals(COMPLETED, result.status());
         assertEquals(6, result.observations().size());
     }
@@ -74,17 +74,17 @@ class RepetitionGuardTest {
             var span = new TextEvidence("input", index < 3 ? "v1" : "v2", "text", 0, 3, 0);
             return new Observation.Output(index == 1 ? "a1b" : "a2b", List.of(span));
         };
-        var result = loop(reader, r -> use(r.turn(), "", 0)).stoppingOnRepetition(2, reads).run("inspect", 6);
+        var result = loop(reader, r -> use(r.turn(), "", 0)).stoppingOnRepetition(2, reads).run("inspect", 6).result();
         assertEquals(NO_PROGRESS, result.status());
         assertEquals(4, calls.get());
     }
 
     @Test void failuresBreakTheSequenceAndDuplicateIdsTakePrecedence() {
         var failed = loop(i -> { throw new IllegalStateException(); }, r -> use(r.turn(), "v1", 0))
-                .stoppingOnRepetition(2, reads).run("inspect", 3);
+                .stoppingOnRepetition(2, reads).run("inspect", 3).result();
         assertEquals(TURN_LIMIT, failed.status());
         var repeatedId = loop(i -> "same", r -> use(Math.min(2, r.turn()), "v1", 0))
-                .stoppingOnRepetition(2, reads).run("inspect", 3);
+                .stoppingOnRepetition(2, reads).run("inspect", 3).result();
         assertEquals(DUPLICATE_CALL, repeatedId.status());
         assertEquals(2, repeatedId.observations().size());
     }

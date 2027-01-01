@@ -1,6 +1,6 @@
 package online.putl.harness.core.port;
 
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.client.Decision;
 import online.putl.harness.resource.Citation;
 import online.putl.harness.runtime.observation.Observation;
@@ -12,9 +12,9 @@ import java.util.function.*;
 
 /** Host-bound operations for one identity. Recheck access and versions before acting. */
 public interface TurnRuntime {
-    ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled);
+    TurnRequest prepare(String task, int turn, int maxTurns, List<Observation> history, BooleanSupplier cancelled);
 
-    default ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+    default TurnRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
                                  BooleanSupplier cancelled, int availableCalls) {
         return prepare(task, turn, maxTurns, history, cancelled);
     }
@@ -24,7 +24,7 @@ public interface TurnRuntime {
     void checkVersion(long expected);
 
     /** Mark the attempt immediately before handing control to the tool. */
-    Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt);
+    Observation execute(TurnRequest request, Tool.Call call, Tool.Attempt attempt);
 
     /** Bind on the loop thread. Only work may run elsewhere. Merge once, in decision order. */
     record Dispatch(Supplier<Observation> work, UnaryOperator<Observation> merge, boolean parallel) {}
@@ -44,9 +44,9 @@ public interface TurnRuntime {
      * Otherwise supply exactly one late binder or rejection per position, or stop the entire batch.
      * The plan belongs to the control thread and may only be populated during this callback.
      */
-    default void preflight(ModelRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible, Batch batch) {}
+    default void preflight(TurnRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible, Batch batch) {}
 
-    default Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
+    default Dispatch bind(TurnRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
         return new Dispatch(() -> execute(request, call, attempt), UnaryOperator.identity(), false);
     }
 

@@ -32,7 +32,7 @@ class DeadlineTest {
     @Test void stagesShareTimeEvenAcrossClockWrap() {
         var first = new Role("first", "publish", Set.of(), Set.of("result"), Set.of("result"));
         var second = new Role("second", "check", Set.of(), Set.of("result"), Set.of());
-        var result = timed(deadline).maxTurns(2).runtime(HarnessRuntime.sequence(first, second)).model(r -> {
+        var result = timed(deadline).maxTurns(2).runtime(HarnessRuntime.sequence(first, second)).decisions(r -> {
             if (r.context().roleId().equals("first")) {
                 now.addAndGet(6);
                 assertFalse(r.cancelled().getAsBoolean());
@@ -43,7 +43,7 @@ class DeadlineTest {
             now.addAndGet(4);
             assertTrue(r.cancelled().getAsBoolean());
             return new Decision.Finish("late");
-        }).build().run("process");
+        }).build().run("process").result();
         assertEquals(CANCELLED, result.status());
         assertEquals(Duration.ZERO, deadline.remaining());
     }
@@ -54,8 +54,8 @@ class DeadlineTest {
             assertTrue(i.cancelled().getAsBoolean());
             return "late";
         });
-        var result = timed(deadline).tool(tool).model(r -> useTool("id", "read"))
-                .build().run("read");
+        var result = timed(deadline).tool(tool).decisions(r -> useTool("id", "read"))
+                .build().run("read").result();
         assertEquals(CANCELLED, result.status());
         assertEquals("late", result.observations().get(0).text());
         assertEquals(1, result.trace().size());
@@ -93,7 +93,7 @@ class DeadlineTest {
         var calls = java.util.stream.Stream.of("active", "returned", "expire", "queued")
                 .map(id -> new Tool.Call(id, "read", Map.of())).toArray(Tool.Call[]::new);
         var result = timed(deadline).tool(tool, online.putl.harness.runtime.tool.ExecutionMode.PARALLEL)
-                .maxCallsPerTurn(4).maxConcurrency(2).model(r -> Decision.batch(calls)).build().run("read");
+                .maxCallsPerTurn(4).maxConcurrency(2).decisions(r -> Decision.batch(calls)).build().run("read").result();
         assertEquals(CANCELLED, result.status());
         assertEquals(0, exited.getCount());
         assertEquals(1, result.observations().size());
@@ -101,7 +101,7 @@ class DeadlineTest {
     }
 
     @Test void zeroExpiresImmediatelyAndInvalidTimeoutsAreRejected() {
-        var result = timed(Deadline.after(Duration.ZERO)).model(r -> fail()).build().run("read");
+        var result = timed(Deadline.after(Duration.ZERO)).decisions(r -> fail()).build().run("read").result();
         assertEquals(CANCELLED, result.status());
         assertThrows(IllegalArgumentException.class, () -> Deadline.after(Duration.ofNanos(-1)));
         assertThrows(IllegalArgumentException.class, () -> Deadline.after(Duration.ofSeconds(Long.MAX_VALUE)));

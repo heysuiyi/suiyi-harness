@@ -26,7 +26,7 @@ class StreamingModelTest {
     private final Decision.Use use = useTool("id", "read");
     private final Decision.Finish finish = new Decision.Finish("accepted", Map.of("result", "verified"));
 
-    private AgentLoop agent(ModelClient client) {
+    private AgentLoop agent(DecisionSource client) {
         var read = Tool.of(spec("read", "read input"), i -> true, i -> {
             calls.incrementAndGet();
             return "value";
@@ -36,7 +36,7 @@ class StreamingModelTest {
 
     @Test void emitsDuringGenerationAndOnlyTheCompleteDecisionCanAct() {
         var retained = new AtomicReference<Consumer<String>>();
-        StreamingModelClient client = (request, send) -> {
+        StreamingDecisionSource client = (request, send) -> {
             if (request.turn() == 1) {
                 retained.set(send);
                 send.accept("private preview");
@@ -57,7 +57,7 @@ class StreamingModelTest {
             retained.set(send);
             return finish;
         };
-        var result = agent(client).requiring((r, f) -> f.equals(finish)).runStreaming("check", 2, deltas::add);
+        var result = agent(client).requiring((r, f) -> f.equals(finish)).run("check", 2).onProgress(deltas::add).result();
         retained.get().accept("after run");
         assertEquals(COMPLETED, result.status());
         assertEquals("accepted", result.message());
@@ -73,17 +73,17 @@ class StreamingModelTest {
 
     @Test void cancellationStopsProductionEvenIfTheAdapterCatchesTheException() {
         var stop = new AtomicBoolean();
-        StreamingModelClient client = (r, send) -> {
+        StreamingDecisionSource client = (r, send) -> {
             assertThrows(CancellationException.class, () -> send.accept("first"));
             stop.set(false);
             assertTrue(r.cancelled().getAsBoolean());
             assertThrows(CancellationException.class, () -> send.accept("more"));
             return use;
         };
-        var result = agent(client).runStreaming("inspect", 2, stop::get, d -> {
+        var result = agent(client).run("inspect", 2, stop::get).onProgress(d -> {
             deltas.add(d);
             stop.set(true);
-        });
+        }).result();
         assertEquals(CANCELLED, result.status());
         assertEquals(1, deltas.size());
         assertEquals(0, calls.get());
@@ -92,7 +92,7 @@ class StreamingModelTest {
     }
 
     @Test void receiverCancellationDetailsStayPrivateEvenAcrossAnAdapterThread() {
-        StreamingModelClient client = (r, send) -> {
+        StreamingDecisionSource client = (r, send) -> {
             var stopped = java.util.concurrent.CompletableFuture.supplyAsync(() ->
                     assertThrows(CancellationException.class, () -> send.accept("first"))).join();
             assertFalse(stopped.toString().contains("private"));
@@ -100,26 +100,31 @@ class StreamingModelTest {
             assertTrue(r.cancelled().getAsBoolean());
             return finish;
         };
-        var result = agent(client).runStreaming("inspect", 1, d -> { throw new CancellationException("private"); });
-        assertEquals(CANCELLED, result.status());
+        var call = agent(client).run("inspect", 1).onProgress(d -> { throw new CancellationException("private"); });
+        var error = assertThrows(IllegalStateException.class, call::result);
+        assertInstanceOf(CancellationException.class, error.getCause());
+        assertFalse(error.toString().contains("private"));
         assertEquals(0, space.snapshot().version());
     }
 
     @Test void receiverFailureCannotBeSwallowedToCommitOrExposeItsMessage() {
-        StreamingModelClient client = (r, send) -> {
+        StreamingDecisionSource client = (r, send) -> {
             assertThrows(CancellationException.class, () -> send.accept("preview"));
             return finish;
         };
-        var result = agent(client).runStreaming("inspect", 1, d -> { throw new IllegalStateException("secret"); });
-        assertEquals(RUNTIME_FAILED, result.status());
-        assertFalse(result.message().contains("secret"));
+        var call = agent(client).run("inspect", 1).onProgress(d -> { throw new IllegalStateException("secret"); });
+        var error = assertThrows(IllegalStateException.class, call::result);
+        assertEquals("secret", error.getCause().getMessage());
+        assertFalse(error.toString().contains("secret"));
+        assertEquals(RUNTIME_FAILED, assertInstanceOf(RunEvent.Finished.class, events.get(1)).status());
+        assertSame(error, assertThrows(IllegalStateException.class, call::result));
         assertEquals(0, space.snapshot().version());
     }
 
     @Test void aBrokenOrIncompleteStreamKeepsOnlyPriorExchanges() {
         for (boolean missingDecision : List.of(true, false)) {
             var retained = new AtomicReference<Consumer<String>>();
-            StreamingModelClient client = (r, send) -> {
+            StreamingDecisionSource client = (r, send) -> {
                 if (r.turn() == 1) return use;
                 retained.set(send);
                 send.accept("unfinished");
@@ -128,7 +133,7 @@ class StreamingModelTest {
             };
             deltas.clear();
             events.clear();
-            var result = agent(client).runStreaming("inspect", 3, deltas::add);
+            var result = agent(client).run("inspect", 3).onProgress(deltas::add).result();
             retained.get().accept("late");
             assertEquals(MODEL_FAILED, result.status());
             assertEquals(2, result.trace().size());
@@ -141,32 +146,32 @@ class StreamingModelTest {
     }
 
     @Test void previewsCannotBypassRequestChecksAcceptanceOrWorkspaceVersion() {
-        StreamingModelClient client = (r, send) -> { send.accept("preview"); return finish; };
+        StreamingDecisionSource client = (r, send) -> { send.accept("preview"); return finish; };
         var loop = agent(client);
-        var denied = loop.authorizingRequests(r -> false).runStreaming("check", 1, deltas::add);
-        var oversized = loop.withRequestBudget(5, 2, r -> 4).runStreaming("check", 1, deltas::add);
+        var denied = loop.authorizingRequests(r -> false).run("check", 1).onProgress(deltas::add).result();
+        var oversized = loop.withRequestBudget(5, 2, r -> 4).run("check", 1).onProgress(deltas::add).result();
         assertEquals(DENIED, denied.status());
         assertEquals(CONTEXT_LIMIT, oversized.status());
         assertTrue(denied.trace().isEmpty() && oversized.trace().isEmpty() && deltas.isEmpty());
-        var rejected = loop.requiring((r, f) -> false).runStreaming("check", 1, deltas::add);
+        var rejected = loop.requiring((r, f) -> false).run("check", 1).onProgress(deltas::add).result();
         assertEquals(REJECTED, rejected.status());
         assertEquals(0, space.snapshot().version());
-        var conflict = loop.runStreaming("check", 1, d ->
-                space.commit(0, role, Map.of("result", "other")));
+        var conflict = loop.run("check", 1).onProgress(d ->
+                space.commit(0, role, Map.of("result", "other"))).result();
         assertEquals(CONFLICT, conflict.status());
         assertEquals("other", space.snapshot().artifacts().get("result"));
     }
 
     @Test void plainClientsDoNotReplayFinalTextAndStreamingClientsAlsoSupportOrdinaryRuns() {
-        assertEquals(COMPLETED, agent(r -> finish).runStreaming("check", 1, deltas::add).status());
+        assertEquals(COMPLETED, agent(r -> finish).run("check", 1).onProgress(deltas::add).result().status());
         assertTrue(deltas.isEmpty());
-        StreamingModelClient client = (r, send) -> { send.accept("preview"); return new Decision.Ask("clarify"); };
+        StreamingDecisionSource client = (r, send) -> { send.accept("preview"); return new Decision.Ask("clarify"); };
         var loop = agent(client);
-        var ordinary = loop.run("check", 1);
+        var ordinary = loop.run("check", 1).result();
         assertEquals(NEEDS_INPUT, ordinary.status());
-        assertEquals(ordinary, loop.runStreaming("check", 1, deltas::add));
+        assertEquals(ordinary, loop.run("check", 1).onProgress(deltas::add).result());
         var second = new ArrayList<StreamDelta>();
-        assertEquals(ordinary, loop.runStreaming("check", 1, second::add));
+        assertEquals(ordinary, loop.run("check", 1).onProgress(second::add).result());
         assertEquals(1, deltas.size());
         assertNotEquals(deltas.get(0).runId(), second.get(0).runId());
     }

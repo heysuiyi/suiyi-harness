@@ -75,9 +75,9 @@ class ProjectEnvironmentTest {
             assertEquals("common", r.messages().get(0).text());
             assertFalse(r.context().toString().contains("private"));
             return new Decision.Finish("ok");
-        }).run("inspect", 1);
+        }).run("inspect", 1).result();
         assertEquals(RunResult.Status.COMPLETED, result.status());
-        var blocked = runtime.loop(processor, env, tools, r -> fail()).run("inspect", 1);
+        var blocked = runtime.loop(processor, env, tools, r -> fail()).run("inspect", 1).result();
         assertEquals(RunResult.Status.CONTEXT_LIMIT, blocked.status());
         assertTrue(blocked.trace().isEmpty());
     }

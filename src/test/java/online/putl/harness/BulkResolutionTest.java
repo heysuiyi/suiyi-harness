@@ -76,7 +76,7 @@ class BulkResolutionTest {
             ctx.tool(ctx.resourceTools().on("main", spec, call -> true, provider::read), PARALLEL);
         }).build();
         var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(k).maxTurns(n + 1)
-                .maxConcurrency(concurrency).maxToolCalls(n).model(req -> {
+                .maxConcurrency(concurrency).maxToolCalls(n).decisions(req -> {
             int from = req.observations().size();
             if (from == n) {
                 var sources = IntStream.range(0, n).mapToObj(i -> req.resources().sources().get("c" + i))
@@ -88,9 +88,9 @@ class BulkResolutionTest {
                             req.resources().targets().get(i).token())))).toList();
             return calls.size() == 1 ? calls.get(0) : new Decision.Batch(calls);
         }).build();
-        try (var h = harness.openWorkspace("w", "actor"); var s = h.openSession()) {
-            return s.run(new TaskRequest("read", IntStream.range(0, n).mapToObj(BulkResolutionTest::ref).toList(),
-                    WorkspaceFocus.EMPTY));
+        try (var h = harness.openWorkspace("w", "actor"); var s = h.conversation()) {
+            return s.prompt(new TaskRequest("read", IntStream.range(0, n).mapToObj(BulkResolutionTest::ref).toList(),
+                    WorkspaceFocus.EMPTY)).result();
         }
     }
 
@@ -199,7 +199,7 @@ class BulkResolutionTest {
     @Test void uiGroupsByProviderAndOmitsInvisibleRefs() {
         var provider = new Bulk();
         var workspace = Workspace.builder().provider("main", b -> provider).provider("other", b -> provider).build();
-        var harness = Harness.builder().workspace(workspace).model(r -> fail()).build();
+        var harness = Harness.builder().workspace(workspace).decisions(r -> fail()).build();
         var other = new ResourceRef("w", new ResourceId("other","b"));
         try (var space = harness.openWorkspace("w", "ui")) {
             var result = space.resources().resolveAll(List.of(ref(0), other, ref(1), ref(0),

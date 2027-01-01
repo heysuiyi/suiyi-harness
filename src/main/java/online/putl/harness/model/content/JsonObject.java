@@ -6,6 +6,7 @@ import java.util.*;
 
 /** Immutable JSON data. Gateways handle parsing and serialization. */
 public final class JsonObject {
+    private static final int MAX_DEPTH = 128;
     private static final JsonObject EMPTY = new JsonObject(Map.of());
     private final Map<String, Object> values;
 
@@ -20,8 +21,13 @@ public final class JsonObject {
     public Map<String, Object> values() { return values; }
     public Object get(String name) { return values.get(name); }
 
+    private static void enter(Object container, Set<Object> path) {
+        if (path.size() >= MAX_DEPTH) throw new IllegalArgumentException("JSON nesting exceeds " + MAX_DEPTH);
+        if (!path.add(container)) throw new IllegalArgumentException("Cyclic JSON data");
+    }
+
     private static Map<String, Object> snapshot(Map<?, ?> source, Set<Object> path) {
-        if (!path.add(source)) throw new IllegalArgumentException("Cyclic JSON data");
+        enter(source, path);
         var result = new LinkedHashMap<String, Object>();
         source.forEach((key, value) -> {
             if (!(key instanceof String name)) throw new IllegalArgumentException("Expected a JSON string key");
@@ -38,10 +44,10 @@ public final class JsonObject {
                 || value.getClass() == BigInteger.class || value.getClass() == BigDecimal.class
                 || value instanceof Double d && Double.isFinite(d)
                 || value instanceof Float f && Float.isFinite(f)) return value;
-        if (value instanceof JsonObject object) return object.values;
+        if (value instanceof JsonObject object) return snapshot(object.values, path);
         if (value instanceof Map<?, ?> map) return snapshot(map, path);
         if (value instanceof List<?> list) {
-            if (!path.add(list)) throw new IllegalArgumentException("Cyclic JSON data");
+            enter(list, path);
             var result = new ArrayList<>(list.size());
             for (var item : list) result.add(snapshot(item, path));
             path.remove(list);

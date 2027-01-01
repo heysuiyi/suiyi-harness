@@ -3,7 +3,7 @@ package online.putl.harness.core;
 import java.util.UUID;
 import java.util.OptionalInt;
 
-/** Private, provisional output for the caller of runStreaming. Never an instruction or a receipt. */
+/** Private, provisional output for a RunCall listener. Never an instruction or a receipt. */
 public record StreamDelta(UUID runId, int turn, Source source, String text, OptionalInt index) {
     public enum Source { MODEL, TOOL }
 

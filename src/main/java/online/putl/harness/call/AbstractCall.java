@@ -11,7 +11,7 @@ import java.util.function.Consumer;
 /** Runs once, publishes one terminal event and retains the outcome for all callers. */
 public abstract class AbstractCall<E, R> implements Call<E, R> {
     private final Object state = new Object();
-    private final Object delivery = new Object();
+    private Thread delivering;
     private final ThreadLocal<Boolean> inside = new ThreadLocal<>();
     private final List<Consumer<? super E>> listeners = new ArrayList<>();
     private final List<Runnable> hooks = new ArrayList<>();
@@ -24,11 +24,16 @@ public abstract class AbstractCall<E, R> implements Call<E, R> {
     protected abstract E failed(RuntimeException error);
 
     @Override public Call<E, R> onEvent(Consumer<? super E> listener) {
+        configure(() -> listeners.add(Objects.requireNonNull(listener)));
+        return this;
+    }
+
+    /** Freeze per-call options and listeners together at the first result(). */
+    protected final void configure(Runnable change) {
         synchronized (state) {
             if (task != null) throw new IllegalStateException("Call already started");
-            listeners.add(Objects.requireNonNull(listener));
+            change.run();
         }
-        return this;
     }
 
     @Override public final R result() {
@@ -56,15 +61,15 @@ public abstract class AbstractCall<E, R> implements Call<E, R> {
         RuntimeException failure = null;
         try {
             if (!isCancelled()) value = Objects.requireNonNull(execute(), "Missing call result");
+        } catch (CancellationException cancelled) {
+            abort(cancelled);
         } catch (RuntimeException error) {
             failure = error;
         } finally {
-            // Wait for any in-flight delivery. Cancellation never needs the delivery lock.
-            synchronized (delivery) {
-                synchronized (state) {
-                    finished = true;
-                    hooks.clear();
-                }
+            synchronized (state) {
+                awaitDelivery(true);
+                finished = true;
+                hooks.clear();
             }
         }
         if (stop != null) failure = stop;
@@ -83,20 +88,51 @@ public abstract class AbstractCall<E, R> implements Call<E, R> {
 
     /** Publish progress only. The return value of execute() determines the completion event. */
     protected final void emit(E event) {
-        synchronized (delivery) {
+        publish(sink -> sink.accept(event));
+    }
+
+    /** Serialize a producer transition and its events without holding a monitor across external code. */
+    protected final void publish(Consumer<Consumer<E>> transition) {
+        synchronized (state) {
+            if (delivering == Thread.currentThread()) throw new IllegalStateException("Recursive event delivery");
+            awaitDelivery(false);
+            if (task == null || finished) return;
+            if (isCancelled()) throw new CancellationException();
+            delivering = Thread.currentThread();
+        }
+        try {
+            transition.accept(this::deliver);
+        } finally {
             synchronized (state) {
-                if (task == null || finished) return;
+                delivering = null;
+                state.notifyAll();
+            }
+        }
+    }
+
+    // Cancellation releases waiting SDK callbacks immediately. Only settlement waits for the active one.
+    private void awaitDelivery(boolean settling) {
+        boolean interrupted = false;
+        while (delivering != null && (settling || !isCancelled())) {
+            try {
+                state.wait();
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    private void deliver(E event) {
+        if (isCancelled()) throw new CancellationException();
+        for (var listener : listeners) {
+            try {
+                guarded(() -> listener.accept(event));
+            } catch (RuntimeException failure) {
+                // Retain the cause for the caller. Never leak listener details to the producer.
+                abort(new IllegalStateException("Event delivery failed", failure));
             }
             if (isCancelled()) throw new CancellationException();
-            for (var listener : listeners) {
-                try {
-                    guarded(() -> listener.accept(event));
-                } catch (RuntimeException failure) {
-                    // Retain the cause for the caller. Never leak listener details to the producer.
-                    abort(new IllegalStateException("Event delivery failed", failure));
-                }
-                if (isCancelled()) throw new CancellationException();
-            }
         }
     }
 
@@ -106,8 +142,15 @@ public abstract class AbstractCall<E, R> implements Call<E, R> {
 
     protected final boolean isCancelled() { return stop != null; }
 
+    /** A producer sees cancellation in both cases. The caller can distinguish delivery failure. */
+    protected final boolean abortedByFailure() { return stop != null && !(stop instanceof CancellationException); }
+
+    protected interface Registration extends AutoCloseable {
+        @Override void close();
+    }
+
     /** Register cleanup for a blocking resource. Close the registration when the resource is released. */
-    protected final AutoCloseable onCancel(Runnable action) {
+    protected final Registration onCancel(Runnable action) {
         Runnable hook = action::run;
         synchronized (state) {
             if (!isCancelled()) {
@@ -127,6 +170,7 @@ public abstract class AbstractCall<E, R> implements Call<E, R> {
         synchronized (state) {
             if (finished || isCancelled()) return;
             stop = reason;
+            state.notifyAll();
             pending = List.copyOf(hooks);
             hooks.clear();
         }

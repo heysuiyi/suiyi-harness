@@ -40,7 +40,7 @@ class BatchWritingTest {
         return new Decision.Finish("审核完成").withValue(new ApprovalAgent.Opinion(value, "校对"));
     }
 
-    private BatchWritingExample app(ModelClient reviewer) throws Exception {
+    private BatchWritingExample app(DecisionSource reviewer) throws Exception {
         var agent = new AgentConfiguration(Map.of("approver", r -> {
             reviews.incrementAndGet();
             assertTrue(r.tools().isEmpty());
@@ -183,7 +183,7 @@ class BatchWritingTest {
 
     @Test void unstructuredOpinionsAndAnUnavailableReviewerAreNotApprovals() throws Exception {
         service.delegate(delegated, clock.instant().plusSeconds(30));
-        for (ModelClient client : List.<ModelClient>of(r -> new Decision.Finish("PASS"), r -> opinion(ASK_USER),
+        for (DecisionSource client : List.<DecisionSource>of(r -> new Decision.Finish("PASS"), r -> opinion(ASK_USER),
                 r -> { throw new IllegalStateException("offline"); })) {
             var ref = pending(app(client), service.open(USER, List.of("a"), false), "agent-review");
             assertEquals(PENDING, service.entries(USER, ref).get(0).decision());

@@ -45,7 +45,7 @@ class RuntimeIntegrationTest {
             assertEquals(Observation.Status.SUCCESS, feedback.status());
             assertEquals("private feedback", feedback.text());
             return new Decision.Finish("Updated", Map.of("result", "v2"));
-        }).run("Check and update result", 3);
+        }).run("Check and update result", 3).result();
 
         assertEquals(RunResult.Status.COMPLETED, update.status());
         var published = space.snapshot();
@@ -62,7 +62,7 @@ class RuntimeIntegrationTest {
             assertFalse(contains(req.context(), "private feedback"));
             assertFalse(contains(req.context(), "hidden value"));
             return new Decision.Finish("Received");
-        }).run("Read published result", 2);
+        }).run("Read published result", 2).result();
         assertEquals(RunResult.Status.COMPLETED, read.status());
         assertEquals("Received", read.message());
         assertEquals(published, space.snapshot());
@@ -97,7 +97,7 @@ class RuntimeIntegrationTest {
             assertEquals(Observation.Status.SUCCESS, evidence.status());
             assertEquals("check-1", evidence.call().id());
             return new Decision.Finish(evidence.text());
-        }).run("Check and report", 3);
+        }).run("Check and report", 3).result();
 
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertEquals("observed value", result.message());

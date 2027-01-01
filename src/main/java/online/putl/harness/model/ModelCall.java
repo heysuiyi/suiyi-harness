@@ -64,11 +64,15 @@ public final class ModelCall extends AbstractCall<ModelEvent, AssistantMessage> 
     private final class Output implements ModelOutput {
         private final Map<Integer, BlockType> types = new TreeMap<>();
         private final Map<Integer, BlockCompleted> completed = new HashMap<>();
-        private boolean closed;
+        private volatile boolean closed;
 
-        @Override public synchronized void emit(ModelDelta delta) {
+        @Override public void emit(ModelDelta delta) {
             if (closed) throw new IllegalStateException("Model output closed");
-            if (isCancelled()) throw new CancellationException();
+            publish(sink -> update(delta, sink));
+        }
+
+        private void update(ModelDelta delta, Consumer<ModelEvent> sink) {
+            if (closed) throw new IllegalStateException("Model output closed");
             if (delta == null) throw invalid("Missing block update");
             int index = delta.index();
             var previous = types.putIfAbsent(index, delta.type());
@@ -77,10 +81,10 @@ public final class ModelCall extends AbstractCall<ModelEvent, AssistantMessage> 
                 throw invalid("Invalid block transition");
             }
             if (previous == null && !(delta instanceof BlockStarted)) {
-                ModelCall.this.emit(new BlockStarted(index, delta.type()));
+                sink.accept(new BlockStarted(index, delta.type()));
             }
             if (delta instanceof BlockCompleted end) completed.put(index, end);
-            ModelCall.this.emit(delta);
+            sink.accept(delta);
         }
 
         private IllegalArgumentException invalid(String reason) {
@@ -89,9 +93,12 @@ public final class ModelCall extends AbstractCall<ModelEvent, AssistantMessage> 
             return failure;
         }
 
-        synchronized void finish(AssistantMessage message) {
+        void finish(AssistantMessage message) {
             closed = true;
-            if (isCancelled()) return;
+            publish(sink -> completeBlocks(message, sink));
+        }
+
+        private void completeBlocks(AssistantMessage message, Consumer<ModelEvent> sink) {
             for (var entry : types.entrySet()) {
                 int index = entry.getKey();
                 if (index >= message.content().size()) {
@@ -106,11 +113,11 @@ public final class ModelCall extends AbstractCall<ModelEvent, AssistantMessage> 
                 if (end.type() != entry.getValue() || (previous != null && !end.equals(previous))) {
                     throw new IllegalArgumentException("Streamed block does not match response");
                 }
-                if (previous == null) ModelCall.this.emit(end);
+                if (previous == null) sink.accept(end);
             }
         }
 
-        synchronized void close() { closed = true; }
+        void close() { closed = true; }
         @Override public boolean isCancelled() { return ModelCall.this.isCancelled(); }
         @Override public AutoCloseable onCancel(Runnable action) { return ModelCall.this.onCancel(action); }
     }

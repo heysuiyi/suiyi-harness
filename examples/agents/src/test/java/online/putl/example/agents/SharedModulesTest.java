@@ -1,8 +1,8 @@
 package online.putl.example.agents;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.DecisionSource;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
 
@@ -15,11 +15,11 @@ import static online.putl.harness.core.RunResult.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SharedModulesTest {
-    private static Set<String> tools(ModelRequest r) {
+    private static Set<String> tools(TurnRequest r) {
         return r.tools().stream().map(Tool.Spec::name).collect(Collectors.toSet());
     }
 
-    private static boolean checking(ModelRequest r) {
+    private static boolean checking(TurnRequest r) {
         return r.messages().stream().anyMatch(b -> b.source().equals("@rule/agent/skill/fact-check"));
     }
 
@@ -38,8 +38,8 @@ class SharedModulesTest {
     }
 
     @Test void sharedReadAndSearchUseSeparateDraftsAndDifferentActivationPolicies() throws Exception {
-        var chat = new ArrayList<ModelRequest>();
-        var review = new ArrayList<ModelRequest>();
+        var chat = new ArrayList<TurnRequest>();
+        var review = new ArrayList<TurnRequest>();
         var config = new AgentConfiguration(Map.of(
                 "primary", r -> { chat.add(r); return WritingExample.write(r); },
                 "reviewer", r -> { review.add(r); return WritingExample.review(r); }));
@@ -66,7 +66,7 @@ class SharedModulesTest {
 
     @Test void revokedSharingPreventsTheNextRequestEvenWithReadHistory() throws Exception {
         var article = new Article("a", "alice", "private");
-        ModelClient model = r -> {
+        DecisionSource model = r -> {
             assertEquals(1, r.turn());
             article.sharing = false;
             return WritingExample.use("read_draft", Map.of());

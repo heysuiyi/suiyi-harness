@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.tool.Tool;
 
@@ -16,12 +16,12 @@ final class ResourceFixture {
     }
 
     static RunResult runInWorkspace(Harness app, TaskRequest task) {
-        try (var handle = app.openWorkspace("w", "owner"); var session = handle.openSession()) {
-            return session.run(task);
+        try (var handle = app.openWorkspace("w", "owner"); var session = handle.conversation()) {
+            return session.prompt(task).result();
         }
     }
 
-    static String first(ModelRequest request) { return request.resources().targets().get(0).token(); }
+    static String first(TurnRequest request) { return request.resources().targets().get(0).token(); }
 
     static Decision.Use inspect(String id, String ref) {
         return new Decision.Use(new Tool.Call(id, "inspect", Map.of("ref", ref)));

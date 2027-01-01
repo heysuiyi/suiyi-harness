@@ -55,12 +55,12 @@ class EvidenceContractTest {
     }
 
     @Test void onlyTheSameVersionVisibleInTheFinalRequestCanSupportTheProposal() {
-        var preview = agent(false, false).run("inspect", 3);
+        var preview = agent(false, false).run("inspect", 3).result();
         assertEquals(REJECTED, preview.status());
         assertTrue(preview.observations().get(0).text().contains("error"));
         assertEquals(0, space.snapshot().version());
 
-        var checked = agent(true, false).run("inspect", 3);
+        var checked = agent(true, false).run("inspect", 3).result();
         assertEquals(COMPLETED, checked.status());
         assertEquals("error", space.snapshot().artifacts().get("result"));
     }
@@ -68,8 +68,8 @@ class EvidenceContractTest {
     @Test void changedResourceAndUnsupportedRepresentationsCannotSatisfyTheCheck() {
         assertEquals(REJECTED, agent(true, false)
                 .requiring(CompletionChecks.shows("read", "input", version, "summary", 250, 255))
-                .run("inspect", 3).status());
-        assertEquals(REJECTED, agent(true, true).run("inspect", 3).status());
+                .run("inspect", 3).result().status());
+        assertEquals(REJECTED, agent(true, true).run("inspect", 3).result().status());
         assertEquals(0, space.snapshot().version());
         assertThrows(IllegalArgumentException.class, () ->
                 CompletionChecks.shows("read", "input", version, "text", 250, 250));

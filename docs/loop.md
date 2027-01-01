@@ -2,9 +2,50 @@
 
 [设计首页](README.md) · [工作区与会话](workspace.md) · [完整示例](../README.md#构建和运行)
 
-## 一次模型决策
+## 从 0.4.2 迁移
 
-接入方实现 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java)，通过 `Harness.builder().model(client)` 交给框架。每轮接收一份 [ModelRequest](../src/main/java/online/putl/harness/client/ModelRequest.java)，只返回一个 [Decision](../src/main/java/online/putl/harness/client/Decision.java)。
+```java
+var harness = Harness.builder().model(client).workspace(workspace).build();
+var once = harness.run("校对标题").result();
+try (var chat = harness.conversation()) {
+    var first = chat.prompt("读稿").result();
+    var second = chat.prompt("写一段导语").onText(System.out::print).result();
+}
+```
+
+| 原用法 | 0.5.0-SNAPSHOT |
+| --- | --- |
+| `harness.run(task)` 直接取结果 | `harness.run(task).result()` |
+| `harness.open(inputs...)`、`space.openSession(inputs...)` | `harness.conversation(inputs...)`、`space.conversation(inputs...)` |
+| `session.newRun(task).skills("check").approvalMode(id).run()` | `chat.prompt(task).skills("check").approvalMode(id).result()` |
+| `loop.runStreaming(task, n, sink)` | `loop.run(task, n).onProgress(sink).result()` |
+| 返回 `Decision` 的 `client.ModelClient`、`client.StreamingModelClient` | `client.DecisionSource`、`client.StreamingDecisionSource`，用 `builder.decisions(source)` 注册 |
+| 宿主的 `client.ModelRequest` | `client.TurnRequest`，含本轮上下文、工具、观察和工作区资源 |
+
+### 模型调用
+
+`builder.model(client)` 接收 [ModelClient](../src/main/java/online/putl/harness/model/ModelClient.java)。网关只需处理 [模型协议](model.md)，每次返回一条完整的 `AssistantMessage`。两种决策来源共用授权、预算、工具调度、审批和最终验收。一个 Harness 只能选择一种来源。
+
+| 模型结束原因 | 循环动作 |
+| --- | --- |
+| `STOP` | 以正文进入验收，保留原始内容块和用量 |
+| `TOOL_USE` | 校验整批调用，按工作区工具定义派发，再把结果按原顺序交给模型 |
+| `LENGTH` | 返回 `TRUNCATED`，保留部分回复，不执行任何工具 |
+| `ERROR`、`ABORTED` | 保留模型报告，分别返回 `MODEL_FAILED`、`CANCELLED` |
+
+工具协议里的 ID 只在一条模型回复内唯一。运行时为每次执行分配独立 ID，用于工具观察、资源关联和审批回执，发回模型的结果仍引用原 ID。现有 `Tool.Spec` 声明必填字符串参数。无效 JSON 和非字符串参数会让整个批次在派发前返回 `REJECTED`。授权拒绝和缺少必填字段可通过错误结果反馈给模型。工具增量和未结束的回复都不会触发派发。
+
+### 持续会话与历史
+
+`chat.messages()` 是会话内的原始消息快照，`result.messages()` 只包含本次新产生的消息。默认保存在内存中。给 `harness.conversation(store, inputs...)` 或 `space.conversation(store, inputs...)` 传入已有的 [ConversationStore](../src/main/java/online/putl/harness/ConversationStore.java) 可继续会话。应用按已核验的用户、工作区和对话绑定存储，负责跨进程并发、持久化和界面展示。每次提交结束时追加实际产生的消息。存储失败时不要自动重试有副作用的任务。
+
+模型路径保留用户任务、完整助手消息和实际工具结果。工作区指令、临时资料和可用工具每轮重新生成。发给模型时优先保留当前任务，再按上下文预算从最近的完整问答开始选择。审批暂停、截断、失败和缺少结果的记录留在历史里，不补造工具结果。自定义 `runtime(plan)` 的角色可以变化，因此不会把之前提交的历史自动发给各阶段。阶段间通过显式成果交接。
+
+`context.authorizingRequests(turn -> ...)` 和请求预算估算器都能通过 `turn.modelInput()` 读取本轮实际模型输入，包括入选的旧消息。发送前需要重新检查旧内容的权限。日志和界面只能使用应用允许展示的字段。会话内的不同任务串行执行，同一 Call 的多个取值者共享执行结果。
+
+## 宿主决策
+
+[DecisionSource](../src/main/java/online/putl/harness/client/DecisionSource.java) 每轮接收 [TurnRequest](../src/main/java/online/putl/harness/client/TurnRequest.java)，只返回一个 [Decision](../src/main/java/online/putl/harness/client/Decision.java)。宿主可提供私有命令、引用和阶段产物。这些决策没有对应的模型消息，框架不将它们写入模型历史。
 
 | 返回动作 | 运行时处理 |
 | --- | --- |
@@ -40,11 +81,11 @@
 
 ### 读取本轮剩余额度
 
-0.4.0 保留原有的普通和流式 lambda。需要在渠道提示中写入额度时，普通适配器额外覆写 `decide(request, budget)`，流式适配器额外覆写 `stream(request, budget, onText)`。两个接口都保留原抽象方法，供不传额度的调用方使用。
+需要在宿主决策中使用额度时，普通决策源可覆写 `decide(request, budget)`，流式决策源可覆写 `stream(request, budget, onText)`。两个接口都保留原抽象方法，供不传额度的调用方使用。
 
-[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) 的 `remainingTurns()` 包括当前轮，`remainingToolCalls()` 是跨阶段共享的剩余调用数，`maxCallsThisTurn()` 取总余额与单轮上限的较小值。工具余额为 0 时仍能完成或追问。历史可能因切换阶段或裁剪而减少，适配器应直接读取[额度快照](design-0.4.0.md#53-模型适配器如何获知剩余额度)。
+[TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) 的 `remainingTurns()` 包括当前轮，`remainingToolCalls()` 是跨阶段共享的剩余调用数，`maxCallsThisTurn()` 取总余额与单轮上限的较小值。工具余额为 0 时不再向模型发送工具声明，已完成的调用仍然配对保留，模型可以继续回答。历史可能因切换阶段或裁剪而减少，适配器应直接读取[额度快照](design-0.4.0.md#53-模型适配器如何获知剩余额度)。
 
-渠道估算器需要这些数字时，使用 `Harness.Builder.requestBudgetForTurn(window, reservedOutput, (request, budget) -> ...)`。外发授权通过后，估算器与模型收到同一份请求和快照。它与 `requestBudget(...)` 共用一个窗口，最后一次设置生效。
+渠道估算器需要这些数字时，使用 `Harness.Builder.requestBudgetForTurn(window, reservedOutput, (request, budget) -> ...)`。外发授权通过后，估算器与宿主决策源收到同一份请求和快照。它与 `requestBudget(...)` 共用一个窗口，最后一次设置生效。
 
 ### 工作区代号与来源
 
@@ -120,13 +161,15 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 | --- | --- |
 | 当前角色在会话里是否读过指定范围 | `context.reads(role).covers(...)` |
 | 哪些原始工具结果已在本阶段返回 | `RunResult.observations()` |
-| 哪些片段实际选入本轮请求 | `ModelRequest.observations()` 中的 `evidence()` |
+| 哪些片段实际选入本轮请求 | `TurnRequest.observations()` 中的 `evidence()` |
 
 可以将 `CompletionChecks.shows("read", "input", version, "text", 250, 255)` 作为阶段验收条件。最终请求中至少有一段同版、同表示的正文完整覆盖指定区间才会通过。这个检查只证明请求包含该片段。外部版本是否仍有效、回答是否正确需要单独验证。参见[正文证据测试](../src/test/java/online/putl/harness/workflow/EvidenceContractTest.java)。
 
 ## 进度与取消
 
-[流式示例](../examples/streaming/Streaming.java) 实现 `StreamingModelClient`。适配器只向回调发送新增的可展示文本，正常结束后返回完整决策。工具用 `Tool.StreamingHandler` 报告进度，最终的 `Observation.Output` 才会进入历史。增量不消耗额外轮次，也不会成为下一阶段的输入。
+[流式示例](../examples/streaming/Streaming.java) 实现 `ModelAdapter`。适配器用 `output.text(...)` 发送正文增量，正常结束后返回完整回复。工具用 `Tool.StreamingHandler` 报告进度，最终的 `Observation.Output` 才会进入历史。增量不消耗额外轮次，也不会成为下一阶段的输入。
+
+`RunCall.onText` 只接收模型正文增量，`onProgress` 还能接收工具进度，`onEvent` 可观察消息追加和终态。首次 `result()` 启动后无法再注册。进度监听器失败会停止运行，并向取值者抛出带原始原因的 `IllegalStateException`。`call.cancel()` 会通知当前模型调用，工具可轮询取消信号。调用方收到 `CancellationException`，已完成的消息可从 `call.messages()` 核对。
 
 工作区通过 `context.communication(...)` 绑定宿主渠道。`progress(role, delta)` 根据角色和运行 ID 路由进度。同批用 `delta.turn()` 与 `delta.index()` 区分，工具位置从 0 开始，模型位置为空。进度按到达顺序串行交付，`RunEvent.ToolFinished.index()` 按输入顺序报告结果。结束后的片段会被忽略。`cancelled()` 可接入宿主取消信号或 `Deadline`。协作式取消无法主动打断阻塞的网络请求，渠道应设置超时并清理连接。
 
@@ -146,7 +189,8 @@ var decision = new Decision.Use(new Tool.Call("edit-1", spec.name(), Map.of()))
 | `TOOL_LIMIT` | 整批超过本轮或剩余调用上限，未派发任何成员。额度用完仍可提问或完成 |
 | `TURN_LIMIT`、`CONTEXT_LIMIT` | 检查轮次和必需材料成本。最后一轮可能已经执行工具 |
 | `CONFLICT` | 核对成果版本、`checkedArtifact` 输入条件、引用的版本和选区，以及业务冲突重决策额度 |
-| `DUPLICATE_CALL` | 同一阶段内复用了调用 ID，重复动作已被拦截 |
+| `TRUNCATED` | 模型输出达到上限，检查输出预算与部分回复 |
+| `DUPLICATE_CALL` | 宿主决策源在同一阶段内复用了执行 ID，重复动作已被拦截 |
 | `NO_PROGRESS` | 启用重复检测的执行循环发现连续相同的成功读取 |
 | `CANCELLED` | 取消信号、线程中断或回调取消 |
 | `MODEL_FAILED`、`RUNTIME_FAILED` | 检查模型网关、工作区配置和宿主回调 |

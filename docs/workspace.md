@@ -16,15 +16,15 @@
 
 | 需求 | 入口 |
 | --- | --- |
-| 纯对话或仅用普通工具 | `harness.run(text)` |
-| 仅绑定会话组件、通信和订阅 | `harness.open(inputs...)` |
-| 用户需要浏览和定位资源，或让多个会话复用提供者 | `harness.openWorkspace(id, verifiedScope)`，随后用 `space.resources()` 和 `space.openSession(inputs...)` |
+| 纯对话或仅用普通工具 | `harness.run(text).result()` |
+| 仅绑定会话组件、通信和订阅 | `harness.conversation(inputs...)` |
+| 用户需要浏览和定位资源，或让多个会话复用提供者 | `harness.openWorkspace(id, verifiedScope)`，随后用 `space.resources()` 和 `space.conversation(inputs...)` |
 
 注册 `Workspace.Builder.provider` 后必须通过句柄建立已验证的访问范围。`Workspace.Resource` 仍表示会话组件，业务对象使用 `online.putl.harness.resource.Resource`。每个会话独立提交 `TaskRequest`，关闭所有会话后再关闭句柄。详见[开发者接入指南](design-0.3.0.md#7-开发者接入指南)。
 
 ### 共享资源与并发调用
 
-同一 `Session` 同时只运行一次任务。不同会话可以同时使用同一工作区，句柄只保护生命周期。模型推理、用户确认或业务请求期间不会锁住整个工作区。关闭句柄之前，需让进行中的资源访问结束并关闭所有会话。
+同一 `Conversation` 同时只运行一次任务。不同会话可以同时使用同一工作区，句柄只保护生命周期。模型推理、用户确认或业务请求期间不会锁住整个工作区。关闭句柄之前，需让进行中的资源访问结束并关闭所有会话。
 
 `context.tool(read, ExecutionMode.PARALLEL)` 允许独立读取并发执行。处理器和共享服务要支持并发访问，身份与目标使用已绑定的请求数据。授权、角色检查、读取历史更新和资源事件交付由控制线程负责。工具并发上限只在当前运行内有效，跨会话限流由宿主实现。
 
@@ -38,18 +38,18 @@
 
 ```java
 var assistant = Harness.builder().model(modelClient).build();
-var reply = assistant.run("你好");
+var reply = assistant.run("你好").result();
 
 var reader = Harness.builder()
         .model(modelClient)
         .tool(readArticleTool)
         .build();
 
-var summary = reader.run("帮我总结这篇文章");
+var summary = reader.run("帮我总结这篇文章").result();
 System.out.println(summary.message());
 ```
 
-`run` 返回 [RunResult](../src/main/java/online/putl/harness/core/RunResult.java)。宿主检查 `status()` 后决定怎样展示 `message()`。完整结果中的工具记录可能包含私有资料。每次 `harness.run(task)` 都会打开并关闭一个临时会话。
+`run()` 和 `prompt()` 返回惰性的 [RunCall](../src/main/java/online/putl/harness/core/RunCall.java)，调用 `result()` 取得 [RunResult](../src/main/java/online/putl/harness/core/RunResult.java)。宿主检查 `status()` 后决定怎样展示 `message()`。完整结果中的工具记录可能包含私有资料。每次 `harness.run(task).result()` 都会打开并关闭一个临时会话。
 
 ### 一个 IDE 插件如何打开项目
 
@@ -77,12 +77,12 @@ var coding = Harness.builder()
         .workspace(workspace)
         .build();
 
-try (var session = coding.open(projectPath)) {
-    var result = session.run("这个项目是做什么的？");
+try (var chat = coding.conversation(projectPath)) {
+    var result = chat.prompt("这个项目是做什么的？").result();
 }
 ```
 
-项目根目录来自本次 `open(projectPath)`。同一个 `coding` 可以同时打开两个项目，两个会话中的 `readIntro` 分别访问自己的文件。根规则在打开时读取，README 正文等模型调用后才读取。实际业务还需限制访问范围、文件类型和读取大小。
+项目根目录来自本次 `conversation(projectPath)`。同一个 `coding` 可以同时打开两个项目，两个会话中的 `readIntro` 分别访问自己的文件。根规则在打开时读取，README 正文等模型调用后才读取。实际业务还需限制访问范围、文件类型和读取大小。
 
 [完整编程示例](../examples/Coding.java)使用内存中的项目快照，演示多轮工具调用和局部规则切换。[审批示例](../examples/Approval.java)演示等待批准期间切换目标。在仓库根目录运行以下命令。
 
@@ -110,10 +110,10 @@ java -cp target/classes examples/Writing.java
 | 时点 | 工作区的行为 |
 | --- | --- |
 | 注册和 `build()` | 在同一构建器第二次注册同名工具时立即报错。通用工具与工作区静态工具的冲突在 `Harness.build()` 合并时报告 |
-| 打开 `open(...)` | 根据宿主输入确定工作区域和访问范围。合并通用声明与本次 `prepare` 提供的资源，先完成注册，再检查必要依赖并初始化 |
+| 打开 `conversation(...)` | 根据宿主输入确定工作区域和访问范围。合并通用声明与本次 `prepare` 提供的资源，先完成注册，再检查必要依赖并初始化 |
 | 就绪 | 发现适用规则、技能和可用资料，绑定当前通信渠道。此时可以等待用户消息，无需请求模型 |
-| 运行 `session.run(task)` | Runtime 根据当前执行者取得工作区视图。工具反馈或环境变化后，下一轮重新选取材料和工具 |
-| 关闭 `session.close()` | 清理本会话的订阅和读取记录。按逆序关闭通过 `context.own(...)` 登记的资源。宿主管理的共享服务仍由宿主关闭 |
+| 运行 `chat.prompt(task).result()` | Runtime 根据当前执行者取得工作区视图。工具反馈或环境变化后，下一轮重新选取材料和工具 |
+| 关闭 `chat.close()` | 清理本会话的订阅和读取记录。按逆序关闭通过 `context.own(...)` 登记的资源。宿主管理的共享服务仍由宿主关闭 |
 
 只有打开时才能确定的冲突在 `open` 返回前报告，并清理已登记的会话资源。缺少必需能力的错误会指出资源名和类型。一个会话可顺序执行多次 `run`。运行中再次调用 `run` 或 `close` 会抛出 `IllegalStateException`。需要中止时，先通过通信渠道发出取消信号，等当前调用返回后再关闭。
 
@@ -191,7 +191,7 @@ context.on(TextEvidence.class, (role, span) -> skills.discoverFor(role, span.res
 | Skill | 当前执行者能调用的技能名称、说明和使用条件 | 发现新技能时更新目录，选用后再提供必要正文 |
 | Tool | 名称、用途和参数定义 | 每轮按已注册工具、执行者许可和当前开关的交集筛选 |
 | Memory 与资料 | 获准使用的历史摘要、资料地址和已选取的工具结果 | 按任务、版本、权限和预算取用正文 |
-| Communication | 宿主把当前消息传入 `session.run` | 渠道接收区分角色的进度，提供取消信号和审批答复。宿主转发返回的提问和最终结果 |
+| Communication | 宿主把当前消息传入 `chat.prompt` | 渠道接收区分角色的进度，提供取消信号和审批答复。宿主转发返回的提问和最终结果 |
 
 `context.contribute` 提供当前环境、可信指令和工具限制。`context.data` 注册按角色和任务选材的 [Contributor](../src/main/java/online/putl/harness/ContextAssembler.java)，可将技能摘要等标为可选数据。必需材料放不下时，在调用模型前返回 `CONTEXT_LIMIT`。默认每次运行最多 16 轮，所有执行阶段共享。每轮默认预算为 65,536 个 UTF-16 单元，按文本块计量。可通过 `maxTurns(...)` 和 `contextBudget(...)` 修改。具体模型协议的 token 限制由接入方核对。
 
@@ -302,10 +302,10 @@ record WritingWorkspace(Map<Address, String> articles) implements Workspace {
 }
 ```
 
-也可以直接使用 `open(userId, conversationId)`，在 `prepare` 中通过 `input(0, String.class)` 和 `input(1, String.class)` 取值。`Role` 依次指定标识、指令、允许的工具、可读成果和可写成果。无需交接成果时只需填写前三项。不同用户应打开独立的会话。
+也可以直接使用 `conversation(userId, conversationId)`，在 `prepare` 中通过 `input(0, String.class)` 和 `input(1, String.class)` 取值。`Role` 依次指定标识、指令、允许的工具、可读成果和可写成果。无需交接成果时只需填写前三项。不同用户应打开独立的会话。
 
 ```java
-var builder = Harness.builder().model(modelClient).workspace(writingWorkspace);
+var builder = Harness.builder().decisions(decisions).workspace(writingWorkspace);
 var writer = builder.build();
 var author = new Role("author", "提交草稿", Set.of("readArticle"), Set.of("draft"), Set.of("draft"));
 var editor = new Role("editor", "复核草稿", Set.of(), Set.of("draft"), Set.of());
@@ -313,8 +313,8 @@ var team = builder.runtime((task, tools) -> List.of(
         new HarnessRuntime.Stage(author, task, CompletionChecks.publishes("draft")),
         new HarnessRuntime.Stage(editor, "复核已提交的草稿"))).build();
 
-try (var session = team.open(new Address(userId, conversationId))) {
-    var result = session.run("润色当前章节，并请编辑复核");
+try (var chat = team.conversation(new Address(userId, conversationId))) {
+    var result = chat.prompt("润色当前章节，并请编辑复核").result();
 }
 ```
 

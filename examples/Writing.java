@@ -5,7 +5,7 @@ import online.putl.harness.Role;
 import online.putl.harness.Workspace;
 import online.putl.harness.WorkspaceContext;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.CompletionChecks;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.tool.Tool;
@@ -30,7 +30,7 @@ public class Writing {
     public static void main(String[] args) {
         var address = new Address("reader", "chapter-1");
         var workspace = new WritingWorkspace(Map.of(address, "The rain stopped. The path was still wet."));
-        var builder = Harness.builder().model(Writing::decide).workspace(workspace);
+        var builder = Harness.builder().decisions(Writing::decide).workspace(workspace);
         var solo = builder.build();
 
         var author = new Role("author", "Publish a draft", Set.of("readArticle"), Set.of("draft"), Set.of("draft"));
@@ -40,15 +40,15 @@ public class Writing {
                 new HarnessRuntime.Stage(editor, "Review the published draft"))).build();
 
         for (var harness : List.of(solo, team)) {
-            try (var session = harness.open(address)) {
-                var result = session.run("Extract the first sentence.");
+            try (var session = harness.conversation(address)) {
+                var result = session.prompt("Extract the first sentence.").result();
                 if (result.status() != RunResult.Status.COMPLETED) throw new IllegalStateException(result.message());
                 System.out.println(result.message());
             }
         }
     }
 
-    private static Decision decide(ModelRequest request) {
+    private static Decision decide(TurnRequest request) {
         var actor = request.context().roleId();
         if (actor.equals("editor")) {
             var draft = request.messages().stream().filter(b -> b.source().equals("draft")).findFirst().orElseThrow();

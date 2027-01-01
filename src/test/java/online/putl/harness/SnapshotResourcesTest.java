@@ -3,7 +3,7 @@ package online.putl.harness;
 import online.putl.harness.ContextAssembler.Block;
 import online.putl.harness.ContextAssembler.Kind;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.resources.SnapshotResources;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.observation.TextEvidence;
@@ -51,7 +51,7 @@ class SnapshotResourcesTest {
         return useTool("read-" + turn, "read", Map.of("path", path, "version", "", "start", "0"));
     }
 
-    private static List<String> materials(ModelRequest request) {
+    private static List<String> materials(TurnRequest request) {
         return request.messages().stream().filter(b -> b.source().startsWith("@rule/") || b.source().startsWith("skill/"))
                 .peek(b -> assertEquals(b.source().startsWith("skill/") ? Kind.DATA : Kind.INSTRUCTION, b.kind()))
                 .map(Block::text).toList();
@@ -60,7 +60,7 @@ class SnapshotResourcesTest {
     @Test void rootAncestorsAndOnlyTheActiveBranchContributeInOrder() {
         var root = List.of("root", "common summary");
         var order = List.of("root", "order", "api", "common summary", "cost summary");
-        var harness = Harness.builder().workspace(workspace()).model(r -> {
+        var harness = Harness.builder().workspace(workspace()).decisions(r -> {
             switch (r.turn()) {
                 case 1 -> { assertEquals(root, materials(r)); return read(1, ORDER); }
                 case 2 -> { assertEquals(order, materials(r)); return read(2, "blocked"); }
@@ -76,8 +76,8 @@ class SnapshotResourcesTest {
                 }
             }
         }).build();
-        try (var session = harness.open(FILES)) {
-            assertEquals(COMPLETED, session.run("check modules").status());
+        try (var session = harness.conversation(FILES)) {
+            assertEquals(COMPLETED, session.prompt("check modules").result().status());
         }
     }
 
@@ -86,7 +86,7 @@ class SnapshotResourcesTest {
         var editor = new Role("editor", "check", Set.of());
         var reviewer = new Role("reviewer", "check", Set.of("read"));
         var harness = Harness.builder().workspace(workspace()).runtime(HarnessRuntime.sequence(author, editor, reviewer))
-                .model(r -> {
+                .decisions(r -> {
                     if (r.context().roleId().equals("editor")) {
                         assertEquals(List.of("root", "common summary"), materials(r));
                         return new Decision.Finish("ok");
@@ -99,8 +99,8 @@ class SnapshotResourcesTest {
                     return r.turn() == 1 ? read(1, ORDER) : new Decision.Finish("done");
                 }).build();
         for (int i = 0; i < 2; i++) {
-            try (var session = harness.open(FILES)) {
-                assertEquals(COMPLETED, session.run("review").status());
+            try (var session = harness.conversation(FILES)) {
+                assertEquals(COMPLETED, session.prompt("review").result().status());
             }
         }
     }
@@ -111,13 +111,13 @@ class SnapshotResourcesTest {
                 new TextEvidence(ORDER, version, "summary", 0, 1, 0))) {
             Tool.Reader other = i -> new Observation.Output("x", List.of(span));
             var harness = Harness.builder().workspace(workspace())
-                    .tool(Tool.of(spec("other", "unrelated"), i -> true, other)).model(r -> {
+                    .tool(Tool.of(spec("other", "unrelated"), i -> true, other)).decisions(r -> {
                         assertEquals(List.of("root", "common summary"), materials(r));
                         if (r.turn() == 1) return useTool("x", "other");
                         return new Decision.Finish("ok");
                     }).build();
-            try (var session = harness.open(FILES)) {
-                assertEquals(COMPLETED, session.run("check").status());
+            try (var session = harness.conversation(FILES)) {
+                assertEquals(COMPLETED, session.prompt("check").result().status());
             }
         }
     }
@@ -127,15 +127,15 @@ class SnapshotResourcesTest {
         var harness = Harness.builder().workspace(c -> {
             c.resource(TextSnapshot.class, c.input(TextSnapshot.class));
             c.resource(SnapshotResources.instructions("AGENTS.md", 4, (role, path) -> true));
-        }).model(r -> {
+        }).decisions(r -> {
             calls.incrementAndGet();
             assertTrue(materials(r).isEmpty());
             return new Decision.Finish("ok");
         }).build();
         for (String rule : List.of("", "    ", "12345")) {
             var files = new TextSnapshot(rule.isEmpty() ? Map.of() : Map.of("AGENTS.md", rule), List.of());
-            try (var session = harness.open(files)) {
-                assertEquals(rule.length() > 4 ? CONTEXT_LIMIT : COMPLETED, session.run("inspect").status());
+            try (var session = harness.conversation(files)) {
+                assertEquals(rule.length() > 4 ? CONTEXT_LIMIT : COMPLETED, session.prompt("inspect").result().status());
             }
         }
         assertEquals(2, calls.get());
@@ -148,20 +148,20 @@ class SnapshotResourcesTest {
                 .resource(TextSnapshot.class, c -> snapshots)
                 .resource(SnapshotResources.instructions("rules", 32, (role, path) -> allowed.get()))
                 .resource(SnapshotResources.skillSummaries("catalog", 3, (role, path) -> allowed.get())).build();
-        var harness = Harness.builder().workspace(workspace).model(r -> {
+        var harness = Harness.builder().workspace(workspace).decisions(r -> {
             assertEquals(allowed.get() ? List.of("allowed", "ab") : List.of(), materials(r));
             return new Decision.Finish("ok");
         }).build();
-        try (var session = harness.open()) {
-            assertEquals(COMPLETED, session.run("before").status());
+        try (var session = harness.conversation()) {
+            assertEquals(COMPLETED, session.prompt("before").result().status());
             allowed.set(false);
-            assertEquals(COMPLETED, session.run("after").status());
+            assertEquals(COMPLETED, session.prompt("after").result().status());
         }
     }
 
     @Test void missingDependenciesAndInvalidConventionsFailBeforeTheFirstDecision() {
-        var harness = Harness.builder().workspace(Workspace.builder().resource(SKILLS).build()).model(r -> fail()).build();
-        assertTrue(assertThrows(IllegalStateException.class, harness::open).getMessage().contains("TextSnapshot"));
+        var harness = Harness.builder().workspace(Workspace.builder().resource(SKILLS).build()).decisions(r -> fail()).build();
+        assertTrue(assertThrows(IllegalStateException.class, harness::conversation).getMessage().contains("TextSnapshot"));
         assertThrows(IllegalArgumentException.class, () -> SnapshotResources.instructions("../rules", 128, (r, p) -> true));
         assertThrows(IllegalArgumentException.class, () -> SnapshotResources.skillSummaries("a/b", 32, (r, p) -> true));
     }

@@ -52,7 +52,7 @@ class ApprovalDispatchTest {
         return Harness.builder().standardApprovals().approvalMode("review", "n", "d", r -> {
             reviews++;
             return policy.review(r);
-        }).workspace(workspace).model(r -> {
+        }).workspace(workspace).decisions(r -> {
             models++;
             assertFalse(r.toString().contains("private-"));
             if (r.turn() == 1) return inspect("first", first(r));
@@ -62,8 +62,8 @@ class ApprovalDispatchTest {
     }
 
     private RunResult run(Harness h, String mode) {
-        try (var handle = h.openWorkspace("w", "user"); var s = handle.openSession()) {
-            return s.newRun(task).approvalMode(mode).run();
+        try (var handle = h.openWorkspace("w", "user"); var s = handle.conversation()) {
+            return s.prompt(task).approvalMode(mode).result();
         }
     }
 
@@ -114,13 +114,13 @@ class ApprovalDispatchTest {
             return true;
         }, i -> i.call().id());
         var calls = Decision.batch(useTool("first", "read").call(), useTool("second", "read").call());
-        var result = Harness.builder().model(thenFinish(calls, "ok")).maxCallsPerTurn(2)
+        var result = Harness.builder().decisions(thenFinish(calls, "ok")).maxCallsPerTurn(2)
                 .tool(tool, SERIAL, ReviewSpec.of(RiskLevel.LOW))
                 .workspace(ctx -> ctx.guard(i -> !revoked.get() || i.call().id().equals("second")))
                 .approvalMode("custom", "n", "d", request -> {
                     assertEquals(List.of(1), request.items().stream().map(ApprovalItem::index).toList());
                     return request.decide(i -> ALLOW);
-                }).defaultApproval("custom").build().run("test");
+                }).defaultApproval("custom").build().run("test").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(Observation.Status.DENIED, result.observations().get(0).status());
         assertEquals("second", result.observations().get(1).text());
@@ -137,9 +137,9 @@ class ApprovalDispatchTest {
             return "ok";
         });
         var batch = Decision.batch(useTool("a", "read").call(), useTool("b", "read").call(), useTool("c", "read").call());
-        var result = Harness.builder().model(thenFinish(batch, "ok")).maxCallsPerTurn(3).maxConcurrency(2)
+        var result = Harness.builder().decisions(thenFinish(batch, "ok")).maxCallsPerTurn(3).maxConcurrency(2)
                 .standardApprovals().tool(tool, PARALLEL, ReviewSpec.of(RiskLevel.LOW))
-                .workspace(ctx -> ctx.guard(i -> !revoked.get())).build().run("read");
+                .workspace(ctx -> ctx.guard(i -> !revoked.get())).build().run("read").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(Set.of("a", "b"), ran);
         assertEquals(3, authorized);
@@ -150,22 +150,22 @@ class ApprovalDispatchTest {
         var tool = Tool.of(spec("read", "read"), i -> fail(), i -> fail());
         var builder = Harness.builder().tool(tool, SERIAL, ReviewSpec.of(RiskLevel.LOW))
                 .approvalMode("custom", "custom", "custom", r -> fail()).defaultApproval("custom")
-                .model((StreamingModelClient) (r, stream) -> {
+                .decisions((StreamingDecisionSource) (r, stream) -> {
                     stream.accept("tool preview");
                     throw new IllegalStateException("truncated");
                 });
-        assertEquals(MODEL_FAILED, builder.build().run("read").status());
+        assertEquals(MODEL_FAILED, builder.build().run("read").result().status());
         var result = builder.workspace(ctx -> ctx.communication(new Communication() {
             @Override public void progress(Role role, online.putl.harness.core.StreamDelta delta) {
                 throw new IllegalStateException("disconnected");
             }
-        })).build().run("read");
+        })).build().run("read").result();
         assertEquals(RUNTIME_FAILED, result.status());
         assertEquals(RunResult.Failure.Source.OUTPUT, result.failure().orElseThrow().source());
     }
 
     @Test void repetitionCheckStillPrecedesReviewAndEachNewTaskStartsWithAnEmptyHistory() {
-        var h = Harness.builder().model(r -> useTool("call-" + r.turn(), "read"))
+        var h = Harness.builder().decisions(r -> useTool("call-" + r.turn(), "read"))
                 .approvalMode("custom", "Custom", "review", r -> {
                     reviews++;
                     assertEquals(RiskLevel.LOW, r.items().get(0).risk());
@@ -173,10 +173,10 @@ class ApprovalDispatchTest {
                 }).defaultApproval("custom").stopOnRepetition(2, Set.of("read"))
                 .tool(Tool.of(spec("read", "read"), i -> true, i -> "same"), SERIAL, ReviewSpec.of(RiskLevel.LOW))
                 .build();
-        try (var s = h.open()) {
-            assertEquals(NO_PROGRESS, s.run("read").status());
+        try (var s = h.conversation()) {
+            assertEquals(NO_PROGRESS, s.prompt("read").result().status());
             assertEquals(2, reviews);
-            assertEquals(NO_PROGRESS, s.run("read").status());
+            assertEquals(NO_PROGRESS, s.prompt("read").result().status());
             assertEquals(4, reviews);
         }
     }

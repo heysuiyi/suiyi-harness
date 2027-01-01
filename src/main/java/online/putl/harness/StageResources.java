@@ -153,7 +153,7 @@ final class StageResources {
                 raw.status(), "source=" + read.source() + "\n" + raw.text(), raw.evidence()));
     }
 
-    private Map<ResourceRef, Resource> authorizeSend(ModelRequest request) {
+    private Map<ResourceRef, Resource> authorizeSend(TurnRequest request) {
         var refs = new LinkedHashSet<ResourceRef>();
         pinned.values().forEach(resource -> refs.add(resource.ref()));
         for (var observation : request.observations()) {
@@ -192,7 +192,7 @@ final class StageResources {
     }
 
     /** Rebuild the live grant set from exactly the blocks selected by this budget pass. */
-    ModelRequest select(ModelRequest request) {
+    TurnRequest select(TurnRequest request) {
         if (pinned.isEmpty() && exchanges.isEmpty()) return request;
         visible.clear();
         sources.clear();
@@ -231,7 +231,7 @@ final class StageResources {
                 selectedSources.put(id, read.source());
             }
         }
-        return new ModelRequest(request.turn(), request.context(), request.tools(), request.observations(),
+        return new TurnRequest(request.turn(), request.context(), request.tools(), request.observations(),
                 request.cancelled(), new ModelResources(List.copyOf(targets.values()), selectedSources, selectedCursors));
     }
 }

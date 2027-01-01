@@ -60,10 +60,10 @@ class ToolSchedulingTest {
             return "3";
         });
         var ws = Workspace.builder().tool(parallel, PARALLEL).tool(barrier, SERIAL).build();
-        var result = Harness.builder().workspace(ws).maxCallsPerTurn(6).maxConcurrency(2).model(r ->
+        var result = Harness.builder().workspace(ws).maxCallsPerTurn(6).maxConcurrency(2).decisions(r ->
                 r.turn() == 1 ? Decision.batch(read(0), read(1), read(2),
                         new Tool.Call("3", "barrier", Map.of()), read(4), read(5))
-                        : new Decision.Finish("done")).build().run("read");
+                        : new Decision.Finish("done")).build().run("read").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(2, result.trace().size());
         assertEquals(2, peak.get());
@@ -76,7 +76,7 @@ class ToolSchedulingTest {
         var wait = Tool.of(spec("wait", "Wait"), i -> true, i -> "wait");
         var batch = Decision.batch(read(0), new Tool.Call("1", "wait", Map.of()), read(2));
         var result = Harness.builder().tool(read, PARALLEL).tool(wait, SERIAL).maxCallsPerTurn(3).maxConcurrency(3)
-                .model(thenFinish(batch, "done")).build().run("read");
+                .decisions(thenFinish(batch, "done")).build().run("read").result();
         assertEquals(List.of("owner", "wait", "owner"), result.observations().stream().map(Observation::text).toList());
     }
 
@@ -99,11 +99,11 @@ class ToolSchedulingTest {
         });
         var result = Harness.builder().workspace(ws).tool(tool, PARALLEL).maxConcurrency(3).maxCallsPerTurn(3)
                 .observe(e -> { if (e instanceof RunEvent.ToolFinished t) events.add(t.index()); })
-                .model(r -> {
+                .decisions(r -> {
                     if (r.turn() == 1) return Decision.batch(read(0), read(1), read(2));
                     assertEquals(List.of("0", "1", "2"), r.observations().stream().map(Observation::text).toList());
                     return new Decision.Finish("ok");
-                }).build().run("test");
+                }).build().run("test").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(List.of(2, 0, 1), progress);
         assertEquals(List.of(0, 1, 2), events);
@@ -124,7 +124,7 @@ class ToolSchedulingTest {
             return "ok";
         });
         var result = Harness.builder().workspace(ws).tool(tool, PARALLEL).maxCallsPerTurn(3).maxConcurrency(2)
-                .model(thenFinish(Decision.batch(read(0), read(1), read(2)), "ok")).build().run("test");
+                .decisions(thenFinish(Decision.batch(read(0), read(1), read(2)), "ok")).build().run("test").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(2, entered.get());
         assertEquals(Observation.Status.DENIED, result.observations().get(2).status());
@@ -133,8 +133,8 @@ class ToolSchedulingTest {
     @Test void nonExclusiveHandlersCannotPauseOrComplete() {
         for (var bad : List.of(Tool.Result.pause("private"), Tool.Result.complete(new Decision.Finish("no")))) {
             var agent = Harness.builder().tool(Tool.of(spec, i -> true, (i,out) -> bad), PARALLEL)
-                    .maxConcurrency(2).maxCallsPerTurn(2).model(r -> Decision.batch(read(0), read(1))).build();
-            var result = agent.run("test");
+                    .maxConcurrency(2).maxCallsPerTurn(2).decisions(r -> Decision.batch(read(0), read(1))).build();
+            var result = agent.run("test").result();
             assertEquals(RUNTIME_FAILED, result.status());
             assertTrue(result.pauseReference().isEmpty());
             assertTrue(result.committedVersion().isEmpty());

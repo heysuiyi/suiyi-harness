@@ -1,6 +1,6 @@
 package online.putl.harness;
 
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.core.AgentLoop;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
@@ -24,11 +24,11 @@ public record LoopFixture(ArtifactStore artifacts, ContextAssembler assembler, O
         this(artifacts, assembler, ObservationRenderer.full());
     }
 
-    public AgentLoop loop(Role role, Tool<?> tool, ModelClient model) {
+    public AgentLoop loop(Role role, Tool<?> tool, DecisionSource model) {
         return loop(role, Environment.empty(), new ToolRegistry(List.of(tool)), model);
     }
 
-    public AgentLoop loop(Role role, Environment environment, ToolRegistry tools, ModelClient model) {
+    public AgentLoop loop(Role role, Environment environment, ToolRegistry tools, DecisionSource model) {
         return new AgentLoop(() -> new WorkspaceTurn(artifacts, assembler, role, environment.inspect(role),
                 Set.of(), tools, renderer, span -> {}), model);
     }

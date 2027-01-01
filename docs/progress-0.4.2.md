@@ -17,7 +17,7 @@ try (var session = writer.open(input)) {
 
 | 关注点 | 实现与边界 |
 | --- | --- |
-| 配置与用户选择 | [Harness](../src/main/java/online/putl/harness/Harness.java) 在构建时固定公开描述、默认项和实现映射。[Session](../src/main/java/online/putl/harness/Session.java) 在取得运行权后解析一次模式，所有阶段共用。应用过滤目录、验证用户选择、管理偏好和撤销 |
+| 配置与用户选择 | [Harness](../src/main/java/online/putl/harness/Harness.java) 在构建时固定公开描述、默认项和实现映射。[Session](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.2/src/main/java/online/putl/harness/Session.java) 在取得运行权后解析一次模式，所有阶段共用。应用过滤目录、验证用户选择、管理偏好和撤销 |
 | 工具与风险 | [Tool](../src/main/java/online/putl/harness/runtime/tool/Tool.java) 由 `of` 或 `bound` 创建。工具注册时用 [ReviewSpec](../src/main/java/online/putl/harness/approval/ReviewSpec.java) 声明风险。`material` 决定审核者可见的材料，`allowInputHandoff()` 单独允许受信宿主取得原命令。开发者负责两者的不可变性 |
 | 模型提示 | [ToolReview](../src/main/java/online/putl/harness/ToolReview.java) 只描述当轮可见工具。[TurnInputs](../src/main/java/online/putl/harness/TurnInputs.java) 将 `@approval` 纳入已有预算和请求授权。未启用目录或没有可见工具时不添加 |
 | 审核与派发 | [ToolBatch](../src/main/java/online/putl/harness/core/ToolBatch.java) 先预留后预检，按原位置保留失败和拒绝。[ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java) 分开处理一次性准入和可重复的动态授权。实际派发仍使用原调度器，取得容量后复核权限和目标 |

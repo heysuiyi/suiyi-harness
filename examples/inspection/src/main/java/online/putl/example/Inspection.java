@@ -6,8 +6,8 @@ import online.putl.harness.HarnessRuntime;
 import online.putl.harness.Role;
 import online.putl.harness.Workspace;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.DecisionSource;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.module.WorkspaceModule;
@@ -42,7 +42,7 @@ public final class Inspection {
         var workspace = Workspace.builder().install(rules).install(steps)
                 .resource(Path.class, c -> c.input(Path.class)).build();
 
-        ModelClient policy = request -> {
+        DecisionSource policy = request -> {
             if (request.turn() == 1) {
                 return new Decision.Use(new Tool.Call("measure", "readSteps", Map.of()));
             }
@@ -60,11 +60,11 @@ public final class Inspection {
 
         var options = HarnessOptions.builder().runtime(r -> r.maxTurns(2))
                 .context(c -> c.maxContextUnits(4096)).build();
-        var harness = Harness.builder().model(policy).workspace(workspace).options(options)
+        var harness = Harness.builder().decisions(policy).workspace(workspace).options(options)
                 .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(role, task, Inspection::verified)))
                 .build();
-        try (var session = harness.open(SAMPLE)) {
-            var result = session.run("Sum the step durations and verify the total");
+        try (var session = harness.conversation(SAMPLE)) {
+            var result = session.prompt("Sum the step durations and verify the total").result();
             if (result.status() != RunResult.Status.COMPLETED) {
                 throw new IllegalStateException(result.status() + " " + result.message());
             }
@@ -72,7 +72,7 @@ public final class Inspection {
         }
     }
 
-    private static boolean verified(ModelRequest request, Decision.Finish finish) {
+    private static boolean verified(TurnRequest request, Decision.Finish finish) {
         return finish.changes().isEmpty()
                 && request.observations().stream().anyMatch(o -> o.status() == Observation.Status.SUCCESS)
                 && request.messages().stream().filter(b -> b.kind() == ContextAssembler.Kind.INSTRUCTION)

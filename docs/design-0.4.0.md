@@ -237,7 +237,7 @@ var second = Harness.builder().model(model).maxTurns(4).options(app).build();
 
 ### 5.3 模型适配器如何获知剩余额度
 
-项目取证需要提示模型「还可决策几轮、总共还能读几次、本轮最多读几次」。[ModelRequest.turn()](../src/main/java/online/putl/harness/client/ModelRequest.java) 从每个阶段的第 1 轮重新计数，`observations()` 只保留本阶段本轮选中的历史。跨阶段、裁剪旧历史或收紧实例配置后，适配器根据常量和观察条数计算的余额可能失真。
+项目取证需要提示模型「还可决策几轮、总共还能读几次、本轮最多读几次」。[ModelRequest.turn()](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.0/src/main/java/online/putl/harness/client/ModelRequest.java) 从每个阶段的第 1 轮重新计数，`observations()` 只保留本阶段本轮选中的历史。跨阶段、裁剪旧历史或收紧实例配置后，适配器根据常量和观察条数计算的余额可能失真。
 
 [TurnBudget](../src/main/java/online/putl/harness/client/TurnBudget.java) 是只读快照。在本轮调用项预留之前，使用调度器相同的计数器计算以下三个值。快照只供宿主适配器读取，框架继续在派发前检查实际额度。
 
@@ -260,7 +260,7 @@ var second = Harness.builder().model(model).maxTurns(4).options(app).build();
 
 **接入与兼容。** 保留 `ModelRequest` 的记录组件、构造入口和 `@turn` 原有文本格式。适配器可以直接读取额度，无需解析提示文本。
 
-- 在 [ModelClient](../src/main/java/online/putl/harness/client/ModelClient.java) 增加默认方法 `decide(request, budget)`，在 [StreamingModelClient](../src/main/java/online/putl/harness/client/StreamingModelClient.java) 增加默认方法 `stream(request, budget, onText)`。执行循环向对应入口传递快照。默认实现委托给原来的抽象方法，旧实现与 lambda 继续工作。需要额度的适配器覆写对应新方法。流式客户端通过带额度的 `decide` 调用时，也将快照传给带额度的 `stream`。
+- 在 [ModelClient](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.0/src/main/java/online/putl/harness/client/ModelClient.java) 增加默认方法 `decide(request, budget)`，在 [StreamingModelClient](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.0/src/main/java/online/putl/harness/client/StreamingModelClient.java) 增加默认方法 `stream(request, budget, onText)`。执行循环向对应入口传递快照。默认实现委托给原来的抽象方法，旧实现与 lambda 继续工作。需要额度的适配器覆写对应新方法。流式客户端通过带额度的 `decide` 调用时，也将快照传给带额度的 `stream`。
 - 若渠道提示包含额度，用 `Harness.Builder.requestBudgetForTurn(window, reservedOutput, estimate)` 接收 `ToLongBiFunction<ModelRequest, TurnBudget>` 估算器。它与 `requestBudget(...)` 共用一个窗口检查，最后一次设置生效。复核外发权限后，估算与发送使用同一份请求和额度快照。
 - 旧适配器无需发送新字段。框架保留单调用模式下原有的 `@turn` 长度，多调用模式中的 `maxCalls` 与 `maxCallsThisTurn` 一致。宿主自行增加的提示文本计入渠道完整请求预算。
 

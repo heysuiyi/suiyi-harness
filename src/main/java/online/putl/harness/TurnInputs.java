@@ -2,7 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.ContextAssembler.Block;
 import online.putl.harness.ContextAssembler.Kind;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.memory.ObservationRenderer;
 import online.putl.harness.runtime.observation.Observation;
@@ -20,12 +20,12 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
         this(environment, tools, history, renderer, "");
     }
 
-    ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
+    TurnRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled) {
         return assemble(assembler, view, role, task, turn, maxTurns, cancelled, List.of(), UnaryOperator.identity(), "");
     }
 
-    ModelRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
+    TurnRequest assemble(ContextAssembler assembler, ArtifactStore.Snapshot view, Role role,
                           String task, int turn, int maxTurns, BooleanSupplier cancelled, List<Block> targets,
                           UnaryOperator<Observation> annotateIntact, String limits) {
         var instructions = new ArrayList<Block>();
@@ -66,7 +66,7 @@ record TurnInputs(Environment.Snapshot environment, List<Tool.Spec> tools, List<
         }
         var context = assembler.assemble(view, role, task, instructions, inputs, coverage::select);
         context.omitted().forEach(projected::remove);
-        return new ModelRequest(turn, context, tools, List.copyOf(projected.values()), cancelled);
+        return new TurnRequest(turn, context, tools, List.copyOf(projected.values()), cancelled);
     }
 
     private static List<Block> required(String source, String text) {

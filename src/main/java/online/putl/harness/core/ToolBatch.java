@@ -1,7 +1,7 @@
 package online.putl.harness.core;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.observability.RunEvent.ToolOutcome;
 import online.putl.harness.runtime.observation.Observation;
@@ -18,7 +18,7 @@ import static online.putl.harness.runtime.observation.Observation.Status.*;
 /** One decision. Only the loop thread binds, admits and merges. Workers own disjoint slots. */
 final class ToolBatch implements TurnRuntime.Batch {
     private final TurnRuntime turn;
-    private final ModelRequest request;
+    private final TurnRequest request;
     private final RunOutput output;
     private final ToolRun run;
     private final boolean failFast;
@@ -31,7 +31,7 @@ final class ToolBatch implements TurnRuntime.Batch {
     RunResult.Status terminal;
     String reference;
 
-    ToolBatch(TurnRuntime turn, ModelRequest request, RunOutput output, ToolRun run, boolean failFast) {
+    ToolBatch(TurnRuntime turn, TurnRequest request, RunOutput output, ToolRun run, boolean failFast) {
         this.turn = turn;
         this.request = request;
         this.output = output;

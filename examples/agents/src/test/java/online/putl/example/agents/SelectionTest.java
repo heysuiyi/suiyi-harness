@@ -4,7 +4,7 @@ import online.putl.harness.Harness;
 import online.putl.harness.Workspace;
 import online.putl.harness.agent.AgentDefinition;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 import org.junit.jupiter.api.Test;
@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SelectionTest {
     private final Article article = new Article("42", "alice", "重复，私有信息，重复");
-    private final ArrayList<ModelRequest> requests = new ArrayList<>();
+    private final ArrayList<TurnRequest> requests = new ArrayList<>();
 
     private WritingAgent writer() throws Exception {
         return new AgentConfiguration(Map.of("primary", r -> {
@@ -67,10 +67,10 @@ class SelectionTest {
         var write = Tool.of(new Tool.Spec("write", "Write", Map.of()), i -> true, i -> fail());
         var result = Harness.builder().agent(new AgentDefinition("approval", "Review"))
                 .workspace(Workspace.builder().install(ArticleModules.NO_TOOLS).tool(write).build())
-                .maxTurns(1).model(r -> {
+                .maxTurns(1).decisions(r -> {
                     assertTrue(r.tools().isEmpty());
                     return WritingExample.use("write", Map.of());
-                }).build().run("review");
+                }).build().run("review").result();
         assertEquals(Observation.Status.DENIED, result.observations().get(0).status());
     }
 }

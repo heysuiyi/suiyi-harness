@@ -3,10 +3,13 @@ package online.putl.harness;
 import online.putl.harness.approval.Approval;
 import online.putl.harness.client.*;
 import online.putl.harness.core.*;
+import online.putl.harness.core.port.TurnRuntime;
+import online.putl.harness.model.message.Message;
 
 import java.util.*;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static online.putl.harness.core.RunResult.Status.*;
 
@@ -19,7 +22,7 @@ public final class HarnessRuntime {
         List<Stage> stages(String task, Set<String> registeredTools);
     }
 
-    public record Stage(Role role, String task, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
+    public record Stage(Role role, String task, BiPredicate<TurnRequest, Decision.Finish> acceptance) {
         public Stage {
             Objects.requireNonNull(role);
             Objects.requireNonNull(acceptance);
@@ -33,7 +36,7 @@ public final class HarnessRuntime {
 
     public static Plan single() { return single("assistant", "", (request, finish) -> true); }
 
-    static Plan single(String name, String prompt, BiPredicate<ModelRequest, Decision.Finish> acceptance) {
+    static Plan single(String name, String prompt, BiPredicate<TurnRequest, Decision.Finish> acceptance) {
         return (task, tools) -> List.of(new Stage(new Role(name, prompt, tools), task, acceptance));
     }
 
@@ -43,15 +46,18 @@ public final class HarnessRuntime {
         return (task, tools) -> order.stream().map(role -> new Stage(role, task)).toList();
     }
 
-    record Runner(ModelClient model, Plan plan, int maxTurns, ToolRun.Limits limits,
-                  Function<AgentLoop, AgentLoop> configure) {
-        RunResult run(WorkspaceContext workspace, TaskRequest task, Approval approval) {
+    record Runner(Function<Supplier<? extends TurnRuntime>, AgentLoop> loops, Plan plan, int maxTurns,
+                  ToolRun.Limits limits, int contextBudget, boolean singleRole) {
+        RunResult run(WorkspaceContext workspace, TaskRequest task, Approval approval,
+                      RunCall call, List<Message> history) {
             try (var toolRun = new ToolRun(limits)) {
-                return run(workspace, task, toolRun, approval);
+                // Arbitrary workflow plans may change roles. Only explicit artifacts cross those boundaries.
+                return run(workspace, task, toolRun, approval, call, singleRole ? history : List.of());
             }
         }
 
-        private RunResult run(WorkspaceContext workspace, TaskRequest task, ToolRun toolRun, Approval approval) {
+        private RunResult run(WorkspaceContext workspace, TaskRequest task, ToolRun toolRun, Approval approval,
+                              RunCall call, List<Message> history) {
             var stages = List.copyOf(plan.stages(task.text(), workspace.toolNames())).iterator();
             var targets = task.targets();
             if (!stages.hasNext()) throw new IllegalArgumentException("Missing stages");
@@ -69,11 +75,12 @@ public final class HarnessRuntime {
                 var role = stage.role();
                 var turns = workspace.stage(role, stage.task(), artifacts, targets, approval);
                 targets = List.of();
-                var loop = configure.apply(new AgentLoop(turns, model))
+                var loop = loops.apply(turns)
                         .authorizingRequests(workspace::canSend)
                         .requiring(stage.acceptance());
                 var result = loop.runStage(stage.task(), remaining, channel::cancelled,
-                        channel == Communication.NONE ? null : delta -> channel.progress(role, delta), toolRun);
+                        channel == Communication.NONE ? null : delta -> channel.progress(role, delta),
+                        toolRun, call, history, contextBudget);
                 if (result.status() != COMPLETED || !stages.hasNext()) return result.withEarlierMetadata(metadata);
                 metadata.addAll(result.metadata(Object.class));
                 remaining -= result.trace().size();

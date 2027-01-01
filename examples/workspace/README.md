@@ -11,7 +11,7 @@
 ```powershell
 mvn install
 mvn -f examples/workspace/pom.xml package
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.workspace.WorkspaceExample
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.workspace.WorkspaceExample
 ```
 
 打开终端打印的本机地址。服务仅监听 `127.0.0.1`，默认分配空闲端口。在类名后加 `8080` 可以指定端口。按 `Ctrl+C` 停止服务。macOS 和 Linux 的 classpath 分隔符用 `:`。
@@ -45,7 +45,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" onli
 ## 接入时发现的问题
 
 - **合法检索被拒绝。** 候选只含标题，发送校验拿到完整说明，曾触发 `DENIED`。框架现只核对实际提供的字段，省略的说明不会被填回请求。名称、类型或已提供的说明发生变化仍会阻止发送。
-- **多行内容被截断。** 旧示例手动取反馈的最后一行，还固定搜索 South。现在从任务取词，通过 `ModelRequest.sourceText(callId)` 获取完整、带可信来源的读取正文。
+- **多行内容被截断。** 旧示例手动取反馈的最后一行，还固定搜索 South。现在从任务取词，通过 `TurnRequest.sourceText(callId)` 获取完整、带可信来源的读取正文。
 - **用户难以区分目标。** 同一文件内的同名标题要展示行号。选择候选时要同步更新选区和已打开的预览。来源始终从 `RunResult.citations()` 取得，不从回答文本解析。
 
 ## 两个会话同时提交
@@ -53,7 +53,7 @@ java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" onli
 编译后在仓库根目录运行独立的内存写入示例。它不修改仓库文件或浏览器中的文档。
 
 ```powershell
-java -cp "examples/workspace/target/classes;target/suiyi-harness-0.4.2.jar" online.putl.example.workspace.ConcurrentEdits
+java -cp "examples/workspace/target/classes;target/suiyi-harness-0.5.0-SNAPSHOT.jar" online.putl.example.workspace.ConcurrentEdits
 ```
 
 [ConcurrentEdits](src/main/java/online/putl/example/workspace/ConcurrentEdits.java) 让两个会话在通过授权后同时提交标题和正文。两者共享文章版本，因此只有一个 `COMPLETED` 并收到 v2 回执，另一个是 `CONFLICT`。业务存储在提交的短临界区核对目标、规则版本和命令内容。更换无关背景不影响提交。重复确认使用同一份回执。示例只保障本进程内的一致性，生产接入需在持久化边界保证条件写入和幂等。

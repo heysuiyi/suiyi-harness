@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.resource.*;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
@@ -77,7 +77,7 @@ class ResourceToolsTest {
             c.tool(tools.discoveryTool("find", "main"), mode);
             c.tool(tools.on("main", INSPECT, call -> true, call -> call.observed(call.ref(), "found")), mode);
         }).build();
-        var h = Harness.builder().workspace(workspace).maxCallsPerTurn(3).model(r -> {
+        var h = Harness.builder().workspace(workspace).maxCallsPerTurn(3).decisions(r -> {
             if (r.turn() == 1) return new Decision.Batch(List.of(find("q", "test", ""),
                     inspect("bad", "private-A"), find("fake", "test", "private-cursor")));
             if (r.turn() == 2) {
@@ -130,7 +130,7 @@ class ResourceToolsTest {
                 return value;
             }), ExecutionMode.PARALLEL);
         }).build();
-        var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(3).maxConcurrency(3).model(r -> {
+        var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(3).maxConcurrency(3).decisions(r -> {
             assertFalse(r.toString().contains("private-"));
             if (r.turn() == 1) return new Decision.Batch(List.of(find("q1", "x", ""), find("q2", "x", "")));
             var targets = r.resources().targets();
@@ -162,7 +162,7 @@ class ResourceToolsTest {
             ctx.tool(Tool.bound(spec("bound", "Private"), Long.class, n -> true,
                     (i, n) -> fail("invalid input reached authorization"), (i, n, out) -> fail()), ExecutionMode.PARALLEL);
         }).build();
-        var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(4).maxConcurrency(2).model(r -> {
+        var harness = Harness.builder().workspace(workspace).maxCallsPerTurn(4).maxConcurrency(2).decisions(r -> {
             if (r.turn() == 1) return new Decision.Batch(List.of(inspect("no", first(r)),
                     useTool("unknown", "missing"), useTool("bad", "bound").withInput("secret"),
                     inspect("ok", first(r))));
@@ -178,8 +178,8 @@ class ResourceToolsTest {
         assertEquals(List.of(a), result.citations().stream().map(Citation::ref).toList());
     }
 
-    private Harness app(ModelClient model) {
-        return app(call -> true, call -> call.observed(call.ref(), "summary")).model(model).build();
+    private Harness app(DecisionSource model) {
+        return app(call -> true, call -> call.observed(call.ref(), "summary")).decisions(model).build();
     }
 
     private static Decision.Use find(String id, String text, String cursor) {
@@ -216,7 +216,7 @@ class ResourceToolsTest {
     @Test void omittedDiscoveryRemovesPreviouslyVisibleTargetAndCursorGrants() {
         var alias = new AtomicReference<String>();
         var app = app(call -> true, call -> call.observed(call.ref(), "X".repeat(550)))
-                .contextBudget(1060).model(r -> {
+                .contextBudget(1060).decisions(r -> {
                     if (r.turn() == 1) return find("find", "same", "");
                     if (r.turn() == 2) {
                         alias.set(first(r));
@@ -249,7 +249,7 @@ class ResourceToolsTest {
         };
         var app = Harness.builder().workspace(Workspace.builder().provider("main", binding -> compact)
                 .resource("tools", c -> c.tool(c.resourceTools().discoveryTool("find", "main"))).build())
-                .model(r -> {
+                .decisions(r -> {
                     if (r.turn() == 1) return find("list", "Overview", "");
                     assertEquals("", r.resources().targets().get(0).descriptor().description());
                     assertFalse(r.toString().contains("private notes"));
@@ -259,7 +259,7 @@ class ResourceToolsTest {
     }
 
     @Test void repeatedPagesReuseStageLocalAliasesAndAllowRepetitionDetection() {
-        var app = app(call -> true, call -> fail()).stopOnRepetition(2, Set.of("find")).model(r -> {
+        var app = app(call -> true, call -> fail()).stopOnRepetition(2, Set.of("find")).decisions(r -> {
             if (r.turn() > 1) {
                 assertEquals(2, r.resources().targets().size());
                 assertEquals(1, Set.copyOf(r.resources().cursors().values()).size());
@@ -282,8 +282,8 @@ class ResourceToolsTest {
             return new Decision.Finish("ok");
         });
         for (var user : List.of("first", "second")) {
-            try (var h = app.openWorkspace("w", user); var s = h.openSession()) {
-                assertEquals(COMPLETED, s.run("find").status());
+            try (var h = app.openWorkspace("w", user); var s = h.conversation()) {
+                assertEquals(COMPLETED, s.prompt("find").result().status());
             }
         }
         assertEquals(1, searches.size());
@@ -305,16 +305,16 @@ class ResourceToolsTest {
         });
         var other = new ResourceRef("w", new ResourceId("other", "private-A"));
         var input = new TaskRequest("inspect", List.of(a, other), WorkspaceFocus.EMPTY);
-        try (var h = app.openWorkspace("w", "owner"); var s = h.openSession()) {
-            assertEquals(COMPLETED, s.run(input).status());
-            assertEquals(COMPLETED, s.run(input).status());
+        try (var h = app.openWorkspace("w", "owner"); var s = h.conversation()) {
+            assertEquals(COMPLETED, s.prompt(input).result().status());
+            assertEquals(COMPLETED, s.prompt(input).result().status());
         }
         assertEquals(0, executions.get());
         assertTrue(events.isEmpty());
     }
 
     @Test void revocationAfterDiscoveryBlocksDispatchAndCandidatesCannotSubstituteForEvidence() {
-        var app = app(call -> fail("No approval after revocation"), call -> fail()).model(r -> {
+        var app = app(call -> fail("No approval after revocation"), call -> fail()).decisions(r -> {
             if (r.turn() == 1) return find("search", "same", "");
             if (r.turn() == 2) {
                 revoked.set(true);
@@ -339,7 +339,7 @@ class ResourceToolsTest {
             approvals.incrementAndGet();
             revoked.set(true);
             return true;
-        }, call -> fail()).model(r -> {
+        }, call -> fail()).decisions(r -> {
             if (r.turn() == 1) return inspect("read", first(r));
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
             return new Decision.Finish("ok");
@@ -354,7 +354,7 @@ class ResourceToolsTest {
             if (call.invocation().call().id().equals("mismatch")) return call.observed(b, "never disclose");
             call.observed(a, "never disclose");
             return Tool.Result.next(new Observation.Output("source=fake"));
-        }).model(r -> {
+        }).decisions(r -> {
             assertFalse(r.toString().contains("never disclose"));
             assertTrue(r.resources().sources().isEmpty());
             assertTrue(r.sourceText("discard").isEmpty());
@@ -371,7 +371,7 @@ class ResourceToolsTest {
 
     @Test void roleAndToolRegistrationStillControlDiscovery() {
         var limited = app(call -> true, call -> fail()).runtime(HarnessRuntime.sequence(
-                new Role("limited", "", Set.of("inspect")))).model(r -> {
+                new Role("limited", "", Set.of("inspect")))).decisions(r -> {
             assertEquals(List.of(INSPECT), r.tools());
             if (r.turn() == 1) return find("search", "same", "");
             assertEquals(Observation.Status.DENIED, r.observations().get(0).status());
@@ -379,11 +379,11 @@ class ResourceToolsTest {
         }).build();
         assertEquals(COMPLETED, runInWorkspace(limited, "look").status());
         assertTrue(searches.isEmpty());
-        var noDiscovery = Harness.builder().model(r -> fail()).workspace(Workspace.builder()
+        var noDiscovery = Harness.builder().decisions(r -> fail()).workspace(Workspace.builder()
                 .provider("main", b -> (a, r) -> Optional.empty()).resource("tools",
                         c -> c.tool(c.resourceTools().discoveryTool("find", "main"))).build()).build();
         try (var h = noDiscovery.openWorkspace("w", "owner")) {
-            assertThrows(IllegalArgumentException.class, h::openSession);
+            assertThrows(IllegalArgumentException.class, h::conversation);
         }
     }
 }

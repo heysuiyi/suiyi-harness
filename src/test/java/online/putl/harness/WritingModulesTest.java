@@ -113,22 +113,22 @@ class WritingModulesTest {
         }));
     }, Message.class);
 
-    private static Harness assistant(ModelClient model, WorkspaceModule... optional) {
+    private static Harness assistant(DecisionSource model, WorkspaceModule... optional) {
         var workspace = Workspace.builder().install(BINDING).install(READ);
         for (var module : optional) workspace.install(module);
-        return Harness.builder().options(OPTIONS).model(model).workspace(workspace.build())
+        return Harness.builder().options(OPTIONS).decisions(model).workspace(workspace.build())
                 .runtime(HarnessRuntime.sequence(WRITER)).build();
     }
 
     private static Decision.Use use(String name) { return useTool(name, name); }
 
-    private static Set<String> visible(ModelRequest r) {
+    private static Set<String> visible(TurnRequest r) {
         return r.tools().stream().map(Tool.Spec::name).collect(Collectors.toSet());
     }
 
     @Test void revocationOrSelectionChangesBlockTheFirstRequestContainingTheTitle() {
-        var sent = new ArrayList<ModelRequest>();
-        ModelClient model = r -> {
+        var sent = new ArrayList<TurnRequest>();
+        DecisionSource model = r -> {
             sent.add(r);
             return r.turn() == 1 ? use("read_title") : new Decision.Finish("done");
         };
@@ -138,8 +138,8 @@ class WritingModulesTest {
                 sent.clear();
                 var message = new Message("draft", true);
                 message.afterRead = () -> change.accept(message);
-                try (var session = harness.open(message)) {
-                    var result = session.run("read");
+                try (var session = harness.conversation(message)) {
+                    var result = session.prompt("read").result();
                     assertEquals(DENIED, result.status());
                     assertEquals(Observation.Status.SUCCESS, result.observations().get(0).status());
                     assertEquals(1, sent.size());
@@ -149,8 +149,8 @@ class WritingModulesTest {
             sent.clear();
             var denied = new Message("draft", true);
             denied.readable = false;
-            try (var session = harness.open(denied)) {
-                var result = session.run("read");
+            try (var session = harness.conversation(denied)) {
+                var result = session.prompt("read").result();
                 assertTrue(visible(sent.get(0)).isEmpty());
                 assertEquals(Observation.Status.DENIED, result.observations().get(0).status());
                 assertFalse(denied.read);
@@ -178,9 +178,9 @@ class WritingModulesTest {
         for (var change : List.<Consumer<Message>>of(m -> m.version++, m -> m.writable = false, m -> {})) {
             var author = new Message("one", true);
             var reader = new Message("two", false);
-            try (var writable = harness.open(author); var readOnly = harness.open(reader)) {
-                var pending = writable.run("revise");
-                var answer = readOnly.run("read");
+            try (var writable = harness.conversation(author); var readOnly = harness.conversation(reader)) {
+                var pending = writable.prompt("revise").result();
+                var answer = readOnly.prompt("read").result();
                 assertEquals(NEEDS_INPUT, pending.status());
                 assertEquals(2, pending.trace().size());
                 assertEquals("pending/one/1", pending.pauseReference().orElseThrow());
@@ -223,7 +223,7 @@ class WritingModulesTest {
                     remaining.add(budget.remainingTurns());
                     return request.context().cost();
                 })
-                .model(r -> {
+                .decisions(r -> {
                     if (r.context().roleId().equals("author")) {
                         assertTrue(r.messages().stream().anyMatch(b -> b.text().equals("private-cache")));
                         return new Decision.Finish("ready", Map.of("candidate", "published", "notes", "private-note"));
@@ -232,7 +232,7 @@ class WritingModulesTest {
                     assertTrue(r.messages().stream().anyMatch(b -> b.text().equals("published")));
                     assertTrue(r.messages().stream().anyMatch(b -> b.text().equals("approved excerpt")));
                     return new Decision.Finish("deliver").withValue("unaccepted");
-                }).build().run("draft");
+                }).build().run("draft").result();
         assertEquals(List.of(2, 1), remaining);
         assertEquals(REJECTED, result.status());
         assertTrue(result.value(String.class).isEmpty());
@@ -248,8 +248,8 @@ class WritingModulesTest {
                 assertTrue(visible(r).isEmpty());
                 return new Decision.Finish(r.observations().get(0).text());
             }, SEARCH, PROPOSALS);
-            try (var session = harness.open(message)) {
-                assertEquals("results", session.run("search").message());
+            try (var session = harness.conversation(message)) {
+                assertEquals("results", session.prompt("search").result().message());
                 assertFalse(message.read);
             }
         }

@@ -51,7 +51,7 @@ class SnapshotReaderTest {
             assertEquals(15, span.end());
             assertEquals("🌍xxxxxx", latest.text().substring(span.offset()));
             return new Decision.Finish("done");
-        }).run("Read two pages", 3);
+        }).run("Read two pages", 3).result();
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertEquals(2, result.observations().size());
     }
@@ -69,7 +69,7 @@ class SnapshotReaderTest {
             assertEquals("page-2", request.observations().get(0).call().id());
             assertFalse(request.context().blocks().stream().anyMatch(b -> b.text().contains("page-1")));
             return new Decision.Finish("ok");
-        }).run("inspect", 3);
+        }).run("inspect", 3).result();
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertEquals(List.of("@observation/1"), result.trace().get(2).omitted());
         assertEquals(List.of(1, 2), result.observations().stream().map(Observation::turn).toList());
@@ -90,7 +90,7 @@ class SnapshotReaderTest {
             assertEquals("8🌍", preview.text().substring(tail.offset()));
             assertFalse(preview.text().contains("345"));
             return new Decision.Finish("ok");
-        }).run("inspect", 2);
+        }).run("inspect", 2).result();
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertEquals(0, result.observations().get(0).evidence().get(0).start());
         assertFalse(result.trace().toString().contains("sha256:"));
@@ -134,14 +134,14 @@ class SnapshotReaderTest {
             if (event instanceof RunEvent.ToolFinished) granted.set(false);
         });
 
-        var denied = loop.authorizingRequests(r -> r.observations().isEmpty() || granted.get()).run("read", 2);
+        var denied = loop.authorizingRequests(r -> r.observations().isEmpty() || granted.get()).run("read", 2).result();
         assertEquals(RunResult.Status.DENIED, denied.status());
         assertEquals(1, denied.trace().size());
         assertTrue(denied.observations().get(0).text().endsWith("\nprivate"));
         assertFalse(denied.message().contains("private"));
 
         granted.set(true);
-        var cancelled = loop.run("read", 2, () -> !granted.get());
+        var cancelled = loop.run("read", 2, () -> !granted.get()).result();
         assertEquals(RunResult.Status.CANCELLED, cancelled.status());
         assertEquals(denied.trace(), cancelled.trace());
         assertEquals(denied.observations(), cancelled.observations());

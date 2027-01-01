@@ -1,7 +1,7 @@
 package online.putl.harness;
 
 import online.putl.harness.approval.*;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.resource.ResourceRef;
 import online.putl.harness.resource.ResourceTools;
 import online.putl.harness.runtime.memory.ObservationRenderer;
@@ -11,7 +11,7 @@ import online.putl.harness.runtime.tool.*;
 import java.util.*;
 import java.util.function.*;
 
-/** Session-local host facilities. Only the projected view crosses the model boundary. */
+/** Conversation-local host facilities. Only the projected view crosses the model boundary. */
 public final class WorkspaceContext {
     private enum Phase { REGISTERING, INITIALIZING, READY, FAILED, CLOSED }
 
@@ -31,7 +31,7 @@ public final class WorkspaceContext {
     private ContextAssembler assembler;
     private ToolRegistry registry;
     private Predicate<Tool.Invocation> permitted = invocation -> true;
-    private Predicate<ModelRequest> send = request -> true;
+    private Predicate<TurnRequest> send = request -> true;
 
     WorkspaceContext(List<Object> inputs, Map<String, Tool<?>> declared, Map<String, ReviewSpec<?>> specs,
                      ResourceDirectory directory) {
@@ -104,7 +104,7 @@ public final class WorkspaceContext {
     }
 
     /** Authorize the complete selected input, including any earlier tool output. */
-    public void authorizingRequests(Predicate<ModelRequest> check) {
+    public void authorizingRequests(Predicate<TurnRequest> check) {
         configuring();
         send = send.and(check);
     }
@@ -197,7 +197,7 @@ public final class WorkspaceContext {
     }
 
     Set<String> toolNames() { return Set.copyOf(tools.keySet()); }
-    boolean canSend(ModelRequest request) { return send.test(request); }
+    boolean canSend(TurnRequest request) { return send.test(request); }
 
     void close() {
         phase = Phase.CLOSED;

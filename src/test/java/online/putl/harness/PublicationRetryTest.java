@@ -2,7 +2,7 @@ package online.putl.harness;
 
 import online.putl.harness.approval.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.*;
@@ -45,7 +45,7 @@ class PublicationRetryTest {
                     return "updated";
                 }), ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.NORMAL))
                 .tool(Tool.of(spec("publish", "Publish"), i -> true, (i, p) -> publish(scenario, key)),
-                        ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH)).model(r -> {
+                        ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.HIGH)).decisions(r -> {
                     decisions++;
                     assertFalse(r.toString().contains("private cause"));
                     if (r.turn() == 1) return useTool("first", "read");
@@ -63,11 +63,11 @@ class PublicationRetryTest {
                     }
                     return new Decision.Finish("done");
                 }).build();
-        try (var session = harness.open()) {
-            var job = session.newRun(new TaskRequest("publish")).approvalMode("full-access");
-            var result = job.run();
+        try (var session = harness.conversation()) {
+            var job = session.prompt(new TaskRequest("publish")).approvalMode("full-access");
+            var result = job.result();
             assertEquals(expected, result.status());
-            assertThrows(IllegalStateException.class, job::run);
+            assertSame(result, job.result());
         }
         assertEquals(turns, decisions);
         assertEquals(calls, attempts);
@@ -85,9 +85,9 @@ class PublicationRetryTest {
     @Test void transportRetryDoesNotReplayAnEarlierDispatch() {
         for (boolean recover : List.of(true, false)) {
             class Transport {
-                final List<ModelRequest> sent = new ArrayList<>();
+                final List<TurnRequest> sent = new ArrayList<>();
 
-                Decision send(ModelRequest request) {
+                Decision send(TurnRequest request) {
                     sent.add(request);
                     if (request.turn() == 1) return useTool("once", "save");
                     if (sent.size() == 2) throw new IllegalStateException("Connection failed before sending");
@@ -97,7 +97,7 @@ class PublicationRetryTest {
             var transport = new Transport();
             var harness = Harness.builder().standardApprovals().tool(Tool.of(spec("save", "Save"), i -> true,
                     i -> { writes++; return "saved"; }), ExecutionMode.SERIAL, ReviewSpec.of(RiskLevel.LOW))
-                    .model(r -> {
+                    .decisions(r -> {
                         decisions++;
                         try { return transport.send(r); }
                         catch (IllegalStateException error) {
@@ -105,7 +105,7 @@ class PublicationRetryTest {
                             return transport.send(r);
                         }
                     }).build();
-            assertEquals(recover ? COMPLETED : MODEL_FAILED, harness.run("save").status());
+            assertEquals(recover ? COMPLETED : MODEL_FAILED, harness.run("save").result().status());
             assertEquals(recover ? 3 : 2, transport.sent.size());
             if (recover) assertSame(transport.sent.get(1), transport.sent.get(2));
         }

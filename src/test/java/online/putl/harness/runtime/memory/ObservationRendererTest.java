@@ -2,7 +2,7 @@ package online.putl.harness.runtime.memory;
 
 import online.putl.harness.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
+import online.putl.harness.client.DecisionSource;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.runtime.environment.Environment;
 import online.putl.harness.runtime.observation.Observation;
@@ -47,7 +47,7 @@ class ObservationRendererTest {
         String log = "🟢init" + "x".repeat(1000) + "fail🔴";
         var tools = new ToolRegistry(List.of(Tool.of(spec("log", "read"),
                 i -> true, i -> log)));
-        ModelClient client = request -> {
+        DecisionSource client = request -> {
             if (request.turn() == 3) {
                 var history = request.observations();
                 assertEquals("🟢\n[… 1008 code points omitted …]\n🔴", history.get(0).text());
@@ -58,10 +58,10 @@ class ObservationRendererTest {
             return useTool("log-" + request.turn(), "log");
         };
         var full = new LoopFixture(space, assembler).loop(profile, Environment.empty(), tools, client);
-        assertEquals(RunResult.Status.CONTEXT_LIMIT, full.run("inspect", 3).status());
+        assertEquals(RunResult.Status.CONTEXT_LIMIT, full.run("inspect", 3).result().status());
 
         var compact = new LoopFixture(space, assembler, ObservationRenderer.excerpt(10, 2))
-                .loop(profile, Environment.empty(), tools, client).run("inspect", 3);
+                .loop(profile, Environment.empty(), tools, client).run("inspect", 3).result();
         assertEquals(RunResult.Status.COMPLETED, compact.status());
         assertEquals(log, compact.observations().get(0).text());
         assertEquals(2, compact.observations().size());

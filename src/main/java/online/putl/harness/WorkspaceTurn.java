@@ -1,6 +1,6 @@
 package online.putl.harness;
 
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.port.TurnRuntime;
 import online.putl.harness.resource.Citation;
@@ -31,14 +31,14 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
                 new StageResources(null, role, List.of(), ignored -> {}));
     }
 
-    @Override public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+    @Override public TurnRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
                                           BooleanSupplier cancelled) {
         return prepare(task, turn, maxTurns, history, cancelled, -1);
     }
 
     @Override public ExecutionMode mode(String name) { return tools.mode(name); }
 
-    @Override public ModelRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
+    @Override public TurnRequest prepare(String task, int turn, int maxTurns, List<Observation> history,
                                           BooleanSupplier cancelled, int availableCalls) {
         var view = artifacts.view(role);
         if (!history.isEmpty()) checkVersion(history.get(0).version());
@@ -55,17 +55,17 @@ record WorkspaceTurn(ArtifactStore artifacts, ContextAssembler assembler, Role r
 
     @Override public void checkVersion(long expected) { artifacts.checkVersion(expected); }
 
-    @Override public void preflight(ModelRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible,
+    @Override public void preflight(TurnRequest request, List<Decision.Use> calls, Map<String, Tool.Spec> visible,
                                     Batch batch) {
         if (review != null) review.check(this, request, calls, visible, batch);
     }
 
-    @Override public Observation execute(ModelRequest request, Tool.Call call, Tool.Attempt attempt) {
+    @Override public Observation execute(TurnRequest request, Tool.Call call, Tool.Attempt attempt) {
         var dispatch = bind(request, call, attempt, request.cancelled());
         return dispatch.merge().apply(dispatch.work().get());
     }
 
-    @Override public Dispatch bind(ModelRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
+    @Override public Dispatch bind(TurnRequest request, Tool.Call call, Tool.Attempt attempt, BooleanSupplier stop) {
         long version = request.context().version();
         checkVersion(version);
         // A grant added after preparation only becomes visible on the next decision.

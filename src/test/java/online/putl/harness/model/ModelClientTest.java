@@ -18,6 +18,59 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(5)
 class ModelClientTest {
+    @Test void adapterCancellationStopsAllRegisteredWork() {
+        for (var cause : List.of(new InterruptedException(), new CancellationException())) {
+            var events = new ArrayList<ModelEvent>();
+            var releases = new AtomicInteger();
+            var port = new AtomicReference<ModelOutput>();
+            var call = ModelClient.of((request, output) -> {
+                port.set(output);
+                output.onCancel(releases::incrementAndGet);
+                throw cause;
+            }).generate("go").onEvent(events::add);
+            try {
+                var failure = assertThrows(CancellationException.class, call::result);
+                assertEquals(cause instanceof InterruptedException, Thread.currentThread().isInterrupted());
+                assertTrue(port.get().isCancelled());
+                assertSame(failure, assertThrows(CancellationException.class, call::result));
+                call.cancel();
+                assertEquals(1, releases.get());
+                assertEquals(List.of(new Started(), new Failed(Failure.CANCELLED)), events);
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+
+    @Test void cancellationCanDrainAnSdkCallbackDuringDelivery() {
+        var drained = new AtomicBoolean();
+        var call = ModelClient.of((request, output) -> {
+            output.onCancel(() -> {
+                var last = CompletableFuture.runAsync(() ->
+                        assertThrows(CancellationException.class, () -> output.text("late")));
+                try {
+                    last.get(2, TimeUnit.SECONDS);
+                    drained.set(true);
+                } catch (Exception failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            output.text("first");
+            return AssistantMessage.text("ignored");
+        }).generate("go").onText(text -> { throw new IllegalStateException("disconnected"); });
+        assertThrows(IllegalStateException.class, call::result);
+        assertTrue(drained.get());
+    }
+
+    @Test void deepToolArgumentsFailWithAModelTerminalEvent() {
+        rejects((request, output) -> {
+            Object value = "leaf";
+            for (int i = 0; i < 3000; i++) value = Map.of("child", value);
+            var call = new ToolCallBlock("id", "read", JsonObject.of(Map.of("tree", value)));
+            return new AssistantMessage(List.of(call), TOOL_USE);
+        });
+    }
+
     @Test void synchronousGatewayAndStreamingUseTheSameLazyCall() {
         var requests = new ArrayList<ModelRequest>();
         var events = new ArrayList<ModelEvent>();

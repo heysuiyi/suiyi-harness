@@ -25,7 +25,7 @@ class HarnessOptionsTest {
         assertTrue(empty.tools().maxToolCalls().isEmpty());
         assertTrue(empty.runtime().maxConflictReplans().isEmpty());
         var thread = Thread.currentThread();
-        var builder = new Harness.Builder().model(request -> {
+        var builder = new Harness.Builder().decisions(request -> {
             assertSame(thread, Thread.currentThread());
             assertTrue(request.tools().isEmpty());
             assertEquals(List.of("Hi", "turn=1/16"), request.messages().stream()
@@ -39,8 +39,8 @@ class HarnessOptionsTest {
                 new ResolvedHarnessOptions.Context(65_536), new ResolvedHarnessOptions.Observation(TOOLS));
         assertEquals(defaults, old.resolvedOptions());
         assertEquals(defaults, configured.resolvedOptions());
-        assertEquals(1, configured.run("Hi").trace().size());
-        assertEquals(old.run("Hi").trace(), configured.run("Hi").trace());
+        assertEquals(1, configured.run("Hi").result().trace().size());
+        assertEquals(old.run("Hi").result().trace(), configured.run("Hi").result().trace());
     }
 
     @Test void instanceWinsRegardlessOfOrderAndOnlyAnAbsentTotalFollowsTurns() {
@@ -50,9 +50,9 @@ class HarnessOptionsTest {
         var implicit = app.build();
         var explicit = app.tools(t -> t.maxToolCalls(12)).build();
         for (var layer : List.of(implicit, explicit)) {
-            var first = Harness.builder().model(r -> fail()).options(layer)
+            var first = Harness.builder().decisions(r -> fail()).options(layer)
                     .maxTurns(4).failurePolicy(CONTINUE).traceLevel(TOOLS).build().resolvedOptions();
-            var second = Harness.builder().model(r -> fail()).maxTurns(4).failurePolicy(CONTINUE)
+            var second = Harness.builder().decisions(r -> fail()).maxTurns(4).failurePolicy(CONTINUE)
                     .traceLevel(TOOLS).options(layer).build().resolvedOptions();
             assertEquals(first, second);
             assertEquals(new ResolvedHarnessOptions.Runtime(4, 0), first.runtime());
@@ -71,7 +71,7 @@ class HarnessOptionsTest {
                 .tools(t -> t.failurePolicy(STOP).maxCallsPerTurn(3)).build();
         var next = HarnessOptions.builder().runtime(r -> r.maxTurns(7))
                 .tools(t -> t.maxConcurrency(2)).build();
-        var builder = Harness.builder().model(thenFinish(USE, "recovered"))
+        var builder = Harness.builder().decisions(thenFinish(USE, "recovered"))
                 .tool(Tool.of(READ, i -> true, i -> { throw new IllegalStateException(); }))
                 .options(first).options(next)
                 .options(HarnessOptions.builder().build());
@@ -85,11 +85,11 @@ class HarnessOptionsTest {
         var resumed = builder.failurePolicy(CONTINUE).options(first).build();
         for (var h : List.of(a, stopped)) {
             assertEquals(STOP, h.resolvedOptions().tools().failurePolicy());
-            assertEquals(RUNTIME_FAILED, h.run("read").status());
+            assertEquals(RUNTIME_FAILED, h.run("read").result().status());
         }
         for (var h : List.of(b, resumed)) {
             assertEquals(CONTINUE, h.resolvedOptions().tools().failurePolicy());
-            assertEquals(COMPLETED, h.run("read").status());
+            assertEquals(COMPLETED, h.run("read").result().status());
         }
     }
 
@@ -114,14 +114,14 @@ class HarnessOptionsTest {
         var builder = Harness.builder().tool(Tool.of(READ, i -> true, i -> {
             barrier.await(5, TimeUnit.SECONDS);
             return "ok";
-        })).model(thenFinish(USE, "done"));
+        })).decisions(thenFinish(USE, "done"));
         var small = builder.maxTurns(1).build();
         var large = builder.maxTurns(2).build();
         var pool = Executors.newFixedThreadPool(2);
         try {
             for (var other : List.of(small, large, large)) {
-                var left = pool.submit(() -> small.run("left").status());
-                var right = pool.submit(() -> other.run("right").status());
+                var left = pool.submit(() -> small.run("left").result().status());
+                var right = pool.submit(() -> other.run("right").result().status());
                 assertEquals(TURN_LIMIT, left.get(8, TimeUnit.SECONDS));
                 assertEquals(other == small ? TURN_LIMIT : COMPLETED, right.get(8, TimeUnit.SECONDS));
             }
@@ -143,7 +143,7 @@ class HarnessOptionsTest {
                 }, i -> {
                     assertEquals("handler", failure);
                     throw new IllegalStateException("private");
-                })).model(thenFinish(USE, "done")).build().run("test");
+                })).decisions(thenFinish(USE, "done")).build().run("test").result();
                 if (failure.equals("guard")) {
                     assertEquals(RUNTIME_FAILED, result.status());
                     assertTrue(result.observations().isEmpty());
@@ -163,7 +163,7 @@ class HarnessOptionsTest {
         var author = new Role("author", "", Set.of("read"));
         var reviewer = new Role("reviewer", "", Set.of());
         var builder = Harness.builder().maxTurns(3).runtime(HarnessRuntime.sequence(author, reviewer))
-                .tool(Tool.of(READ, i -> true, i -> "ok")).model(request -> {
+                .tool(Tool.of(READ, i -> true, i -> "ok")).decisions(request -> {
                     if (!request.tools().isEmpty() && request.turn() == 1) return USE.withMetadata(1);
                     return new Decision.Finish("done").withMetadata(2);
                 }).observe(event -> {
@@ -173,10 +173,10 @@ class HarnessOptionsTest {
         var detailed = builder.build();
         var lifecycle = builder.options(HarnessOptions.builder().observation(o -> o.traceLevel(LIFECYCLE))
                 .build()).build();
-        var all = detailed.run("test");
+        var all = detailed.run("test").result();
         assertEquals(1, events.stream().filter(RunEvent.ToolFinished.class::isInstance).count());
         events.clear();
-        var filtered = lifecycle.run("test");
+        var filtered = lifecycle.run("test").result();
         assertEquals(List.of(RunEvent.Started.class, RunEvent.Finished.class,
                         RunEvent.Started.class, RunEvent.Finished.class), events.stream().map(Object::getClass).toList());
         assertEquals(List.of(2, 1), events.stream().filter(RunEvent.Finished.class::isInstance)

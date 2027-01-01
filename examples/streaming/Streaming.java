@@ -2,8 +2,8 @@ import online.putl.harness.Communication;
 import online.putl.harness.Harness;
 import online.putl.harness.HarnessRuntime;
 import online.putl.harness.Role;
-import online.putl.harness.client.Decision;
-import online.putl.harness.client.StreamingModelClient;
+import online.putl.harness.model.ModelClient;
+import online.putl.harness.model.message.AssistantMessage;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.core.StreamDelta;
 
@@ -12,7 +12,6 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
@@ -21,26 +20,24 @@ import java.util.concurrent.CancellationException;
 /** Offline gateway example. Each input event is one UTF-8 data line followed by a blank line. */
 public final class Streaming {
     public static void main(String[] args) {
-        StreamingModelClient gateway = (request, emit) -> {
+        var gateway = ModelClient.of((request, stream) -> {
             var answer = new StringBuilder();
             try (var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8.newDecoder()))) {
-                while (!request.cancelled().getAsBoolean()) {
+                while (!stream.isCancelled()) {
                     String line = input.readLine();
                     if (line == null) throw new EOFException("Missing terminal event");
                     if (!line.startsWith("data: ") || !"".equals(input.readLine())) {
                         throw new IOException("Incomplete or unsupported event");
                     }
                     String text = line.substring("data: ".length());
-                    if (text.equals("[DONE]")) return new Decision.Finish(answer.toString());
+                    if (text.equals("[DONE]")) return AssistantMessage.text(answer.toString());
                     if (text.length() > 8192 - answer.length()) throw new IOException("Answer too long");
                     answer.append(text);
-                    emit.accept(text);
+                    stream.text(text);
                 }
                 throw new CancellationException();
-            } catch (IOException failure) {
-                throw new UncheckedIOException(failure);
             }
-        };
+        });
 
         var output = new PrintWriter(System.out, true, StandardCharsets.UTF_8);
         var role = new Role("reader", "return the complete answer", Set.of());
@@ -54,7 +51,7 @@ public final class Streaming {
                 .runtime((task, tools) -> List.of(new HarnessRuntime.Stage(role, task,
                         (request, finish) -> !finish.answer().isBlank())))
                 .build();
-        var result = harness.run("receive");
+        var result = harness.run("receive").result();
         output.println(result.status() + " " + result.message());
         if (result.status() != RunResult.Status.COMPLETED) System.exit(1);
     }

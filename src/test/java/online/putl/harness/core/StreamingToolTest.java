@@ -25,7 +25,7 @@ class StreamingToolTest {
     private final List<RunEvent> events = new ArrayList<>();
     private final Decision.Use use = useTool("id", "read");
 
-    private AgentLoop agent(boolean allowed, Tool.StreamingHandler handler, ModelClient client) {
+    private AgentLoop agent(boolean allowed, Tool.StreamingHandler handler, DecisionSource client) {
         var runtime = new LoopFixture(blocks(12));
         var role = new Role("reader", "inspect", Set.of("read"));
         var tool = Tool.of(spec("read", "check"), i -> allowed, handler);
@@ -42,7 +42,7 @@ class StreamingToolTest {
             report.accept("more");
             return new Observation.Output("raw", List.of(span));
         };
-        StreamingModelClient client = (r, send) -> {
+        StreamingDecisionSource client = (r, send) -> {
             send.accept("preview");
             if (r.turn() == 1) return use;
             retained.get().accept("late");
@@ -52,7 +52,7 @@ class StreamingToolTest {
             assertFalse(r.context().toString().contains("progress"));
             return new Decision.Finish("done");
         };
-        var result = agent(true, handler, client).runStreaming("inspect", 2, deltas::add);
+        var result = agent(true, handler, client).run("inspect", 2).onProgress(deltas::add).result();
         assertEquals(COMPLETED, result.status());
         assertEquals(List.of(MODEL, TOOL, TOOL, MODEL), deltas.stream().map(StreamDelta::source).toList());
         assertEquals(List.of(1, 1, 1, 2), deltas.stream().map(StreamDelta::turn).toList());
@@ -63,10 +63,10 @@ class StreamingToolTest {
     }
 
     @Test void rejectsBeforeProgressAndDoesNotReplayNonStreamingResults() {
-        var denied = agent(false, (i, p) -> fail(), r -> use).runStreaming("inspect", 1, deltas::add);
+        var denied = agent(false, (i, p) -> fail(), r -> use).run("inspect", 1).onProgress(deltas::add).result();
         assertEquals(Observation.Status.DENIED, denied.observations().get(0).status());
         var loop = agent(true, (i, p) -> new Observation.Output("private"), r -> use);
-        assertEquals(loop.run("check", 1), loop.runStreaming("check", 1, deltas::add));
+        assertEquals(loop.run("check", 1).result(), loop.run("check", 1).onProgress(deltas::add).result());
         assertTrue(deltas.isEmpty());
         var attempt = new Tool.Attempt(text -> fail());
         assertThrows(IllegalStateException.class, () -> attempt.report("too early"));
@@ -79,18 +79,20 @@ class StreamingToolTest {
         }, r -> use).observing(events::add);
         for (boolean cancel : List.of(true, false)) {
             events.clear();
-            var result = loop.runStreaming("inspect", 2, delta -> {
+            var call = loop.run("inspect", 2).onProgress(delta -> {
                 if (cancel) throw new CancellationException();
                 throw new IllegalStateException("private");
             });
-            assertEquals(cancel ? CANCELLED : RUNTIME_FAILED, result.status());
-            assertEquals(1, result.trace().size());
-            assertTrue(result.observations().isEmpty());
+            var failure = assertThrows(IllegalStateException.class, call::result);
+            assertEquals(cancel, failure.getCause() instanceof CancellationException);
             assertEquals(3, events.size());
+            var finished = assertInstanceOf(RunEvent.Finished.class, events.get(2));
+            assertEquals(1, finished.modelCalls());
+            assertEquals(RUNTIME_FAILED, finished.status());
             var tool = assertInstanceOf(RunEvent.ToolFinished.class, events.get(1));
             assertEquals(RunEvent.ToolOutcome.UNCERTAIN, tool.outcome());
             assertTrue(tool.observationStatus().isEmpty());
-            assertFalse((events.toString() + result).contains("private"));
+            assertFalse((events.toString() + failure).contains("private"));
         }
     }
 
@@ -101,7 +103,7 @@ class StreamingToolTest {
             stop.set(false);
             assertTrue(i.cancelled().getAsBoolean());
             return new Observation.Output("received");
-        }, r -> use).observing(events::add).runStreaming("check", 2, stop::get, delta -> stop.set(true));
+        }, r -> use).observing(events::add).run("check", 2, stop::get).onProgress(delta -> stop.set(true)).result();
         assertEquals(CANCELLED, result.status());
         assertEquals(1, result.trace().size());
         assertEquals("received", result.observations().get(0).text());

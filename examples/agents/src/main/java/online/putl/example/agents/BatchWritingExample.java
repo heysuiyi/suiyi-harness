@@ -22,11 +22,11 @@ public final class BatchWritingExample {
     private final DraftEdits service;
     private final Harness writer;
 
-    BatchWritingExample(DraftEdits service, ApprovalAgent reviewer, ModelClient model) {
+    BatchWritingExample(DraftEdits service, ApprovalAgent reviewer, DecisionSource model) {
         this.service = service;
         var workspace = Workspace.builder().resource("drafts", this::drafts).build();
         writer = Harness.builder().agent(AgentDefinition.from(WritingAgent.class))
-                .model(model).workspace(workspace).standardApprovals()
+                .decisions(model).workspace(workspace).standardApprovals()
                 .approvalMode("agent-review", "智能审批", "委托范围内由审核助手判断",
                         new AgentApproval(service, reviewer, Duration.ofSeconds(5)))
                 .maxTurns(3).maxCallsPerTurn(3).maxToolCalls(6).build();
@@ -38,9 +38,9 @@ public final class BatchWritingExample {
             throw new IllegalArgumentException("Unavailable mode");
         }
         RunResult result;
-        try (var session = writer.open(new Input(message, "agent-review".equals(selectedMode)))) {
+        try (var session = writer.conversation(new Input(message, "agent-review".equals(selectedMode)))) {
             var task = new TaskRequest("只修正所选稿件开头的错别字");
-            result = selectedMode == null ? session.run(task) : session.newRun(task).approvalMode(selectedMode).run();
+            result = selectedMode == null ? session.prompt(task).result() : session.prompt(task).approvalMode(selectedMode).result();
         }
         service.activate(message, result);
         return result;
@@ -89,7 +89,7 @@ public final class BatchWritingExample {
         catch (NumberFormatException malformed) { return -1; }
     }
 
-    static Decision write(ModelRequest request) {
+    static Decision write(TurnRequest request) {
         var calls = new ArrayList<Decision.Use>();
         if (request.turn() == 1) {
             int count = Integer.parseInt(request.messages().stream().filter(b -> b.source().equals("draft/count"))

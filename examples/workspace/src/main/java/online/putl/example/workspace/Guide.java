@@ -2,7 +2,7 @@ package online.putl.example.workspace;
 
 import online.putl.harness.*;
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.TurnRequest;
 import online.putl.harness.config.HarnessOptions;
 import online.putl.harness.core.RunResult;
 import online.putl.harness.module.WorkspaceModule;
@@ -53,7 +53,7 @@ final class Guide implements AutoCloseable {
         var workspace = Workspace.builder().provider(Manual.PROVIDER, binding -> manual)
                 .install(activity).install(discovery).install(reading).build();
         var role = new Role("reader", "摘录原文并附上来源。匹配多个章节时请用户选择。", Set.of("find", "read"));
-        var harness = Harness.builder().workspace(workspace).model(Guide::decide).options(OPTIONS)
+        var harness = Harness.builder().workspace(workspace).decisions(Guide::decide).options(OPTIONS)
                 .runtime((text, names) -> List.of(new HarnessRuntime.Stage(role, text, Guide::accept)))
                 .build();
         space = harness.openWorkspace(Manual.SPACE, reader);
@@ -77,8 +77,8 @@ final class Guide implements AutoCloseable {
         var ui = space.resources();
         var refs = manual.permitted(ui, keys).stream().map(Manual.Section::ref).toList();
         var activity = new Activity();
-        try (var session = space.openSession(activity)) {
-            var result = session.run(new TaskRequest(text.strip(), refs, WorkspaceFocus.EMPTY));
+        try (var session = space.conversation(activity)) {
+            var result = session.prompt(new TaskRequest(text.strip(), refs, WorkspaceFocus.EMPTY)).result();
             var choices = result.status() == RunResult.Status.NEEDS_INPUT
                     ? manual.open(ui, activity.events.stream().filter(e -> e.kind() == ResourceEvent.Kind.DISCOVERED)
                     .flatMap(e -> e.refs().stream()).toList())
@@ -89,7 +89,7 @@ final class Guide implements AutoCloseable {
         }
     }
 
-    private static String answer(ModelRequest request) {
+    private static String answer(TurnRequest request) {
         var targets = request.resources().targets();
         var paragraphs = new ArrayList<String>();
         for (int i = 0; i < targets.size(); i++) {
@@ -101,7 +101,7 @@ final class Guide implements AutoCloseable {
         return String.join("\n\n", paragraphs);
     }
 
-    private static boolean accept(ModelRequest request, Decision.Finish finish) {
+    private static boolean accept(TurnRequest request, Decision.Finish finish) {
         return !finish.citations().isEmpty()
                 && finish.citations().size() == request.resources().targets().size()
                 && finish.citations().stream().allMatch(c -> c.tool().equals("read"))
@@ -109,7 +109,7 @@ final class Guide implements AutoCloseable {
     }
 
     // Deterministic adapter. Only the budgeted request is available here.
-    private static Decision decide(ModelRequest request) {
+    private static Decision decide(TurnRequest request) {
         if (request.observations().stream().anyMatch(o -> o.status() != Observation.Status.SUCCESS)) {
             return new Decision.Ask("无法读取，请重新选择一个可用章节。");
         }

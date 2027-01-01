@@ -52,14 +52,14 @@ class ToolOutcomeTest {
                     assertFalse(pause.toString().contains(REFERENCE));
                     return pause;
                 }))
-                .model(request -> {
+                .decisions(request -> {
                     calls.add(request.turn());
                     if (request.turn() == 1) return use(READ);
                     assertEquals("draft", request.observations().get(0).text());
                     return use(PROPOSE);
                 }).build();
 
-        var result = harness.run("revise");
+        var result = harness.run("revise").result();
         assertEquals(NEEDS_INPUT, result.status());
         assertPrivateReference(result);
         assertTrue(result.committedVersion().isEmpty());
@@ -72,13 +72,13 @@ class ToolOutcomeTest {
     @Test void anOrdinaryQuestionHasNoReferenceEvenAfterAPauseInTheSameSession() {
         var harness = Harness.builder().maxTurns(1)
                 .tool(Tool.of(PROPOSE, i -> true, (i, progress) -> Tool.Result.pause(REFERENCE)))
-                .model(r -> r.tools().isEmpty() ? new Decision.Ask("Which draft?") : use(PROPOSE))
+                .decisions(r -> r.tools().isEmpty() ? new Decision.Ask("Which draft?") : use(PROPOSE))
                 .workspace(c -> c.contribute(view -> {
                     if (view.task().equals("clarify")) view.disable(PROPOSE.name());
                 })).build();
-        try (var session = harness.open()) {
-            assertPrivateReference(session.run("approve"));
-            var question = session.run("clarify");
+        try (var session = harness.conversation()) {
+            assertPrivateReference(session.prompt("approve").result());
+            var question = session.prompt("clarify").result();
             assertEquals(NEEDS_INPUT, question.status());
             assertEquals("Which draft?", question.message());
             assertTrue(question.pauseReference().isEmpty());
@@ -96,7 +96,7 @@ class ToolOutcomeTest {
                     cancelled.set(true);
                     return Tool.Result.pause(REFERENCE);
                 }))
-                .model(r -> use(PROPOSE)).build().run("propose");
+                .decisions(r -> use(PROPOSE)).build().run("propose").result();
         assertEquals(CANCELLED, result.status());
         assertPrivateReference(result);
         assertTrue(result.committedVersion().isEmpty());
@@ -110,9 +110,9 @@ class ToolOutcomeTest {
     }
 
     @Test void directCompletionInTheLastTurnStillChecksAcceptanceAndWriteAccess() {
-        var builder = Harness.builder().model(r -> use(PREVIEW)).tool(preview("revised")).maxTurns(1);
+        var builder = Harness.builder().decisions(r -> use(PREVIEW)).tool(preview("revised")).maxTurns(1);
         var accepted = builder.runtime((task, tools) -> List.of(
-                new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")))).build().run("revise");
+                new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")))).build().run("revise").result();
         assertEquals(COMPLETED, accepted.status());
         assertEquals("private preview", accepted.message());
         assertEquals(1, accepted.committedVersion().orElseThrow());
@@ -120,7 +120,7 @@ class ToolOutcomeTest {
         assertTrue(accepted.pauseReference().isEmpty());
 
         var readOnly = new Role("reviewer", "", Set.of(PREVIEW.name()), Set.of("draft"), Set.of());
-        var denied = builder.runtime(HarnessRuntime.sequence(readOnly)).build().run("review");
+        var denied = builder.runtime(HarnessRuntime.sequence(readOnly)).build().run("review").result();
         assertEquals(DENIED, denied.status());
         assertTrue(denied.committedVersion().isEmpty());
         assertFalse(denied.message().contains("private preview"));
@@ -136,7 +136,7 @@ class ToolOutcomeTest {
                 .runtime((task, tools) -> List.of(
                         new HarnessRuntime.Stage(AUTHOR, task, CompletionChecks.publishes("draft")),
                         new HarnessRuntime.Stage(EDITOR, "review")))
-                .model(r -> {
+                .decisions(r -> {
                     if (r.context().roleId().equals(AUTHOR.id())) return use(PREVIEW);
                     reviews.incrementAndGet();
                     assertTrue(r.observations().isEmpty());
@@ -144,14 +144,14 @@ class ToolOutcomeTest {
                     assertTrue(r.messages().stream().anyMatch(b -> b.source().equals("draft") && b.text().equals("revised")));
                     return new Decision.Finish("approved");
                 }).build();
-        try (var blank = team.open(" "); var revised = team.open("revised")) {
-            var rejected = blank.run("revise");
+        try (var blank = team.conversation(" "); var revised = team.conversation("revised")) {
+            var rejected = blank.prompt("revise").result();
             assertEquals(REJECTED, rejected.status());
             assertTrue(rejected.committedVersion().isEmpty());
             assertFalse(rejected.message().contains("private preview"));
             assertEquals(0, reviews.get());
 
-            var accepted = revised.run("revise");
+            var accepted = revised.prompt("revise").result();
             assertEquals(COMPLETED, accepted.status());
             assertEquals("approved", accepted.message());
             assertEquals(1, reviews.get());
@@ -163,11 +163,11 @@ class ToolOutcomeTest {
         var tool = Tool.of(PREVIEW, i -> true, (i, progress) ->
                 Tool.Result.complete(new Decision.Finish("ready").withValue(new Edit("private edit")).withMetadata(2)));
         var cancelled = new AtomicBoolean();
-        var builder = Harness.builder().tool(tool).maxTurns(1).model(r -> use(PREVIEW).withMetadata(1))
+        var builder = Harness.builder().tool(tool).maxTurns(1).decisions(r -> use(PREVIEW).withMetadata(1))
                 .workspace(c -> c.communication(new Communication() {
                     @Override public boolean cancelled() { return cancelled.get(); }
                 }));
-        var success = builder.build().run("preview");
+        var success = builder.build().run("preview").result();
         assertEquals(List.of(1, 2), success.metadata(Integer.class));
         assertEquals(new Edit("private edit"), success.value(Edit.class).orElseThrow());
         assertFalse(success.toString().contains("private edit"));
@@ -175,7 +175,7 @@ class ToolOutcomeTest {
             assertTrue(finish.value(Edit.class).isPresent());
             cancelled.set(true);
             return false;
-        }))).build().run("preview");
+        }))).build().run("preview").result();
         assertEquals(CANCELLED, stopped.status());
         assertTrue(stopped.value(Edit.class).isEmpty());
     }

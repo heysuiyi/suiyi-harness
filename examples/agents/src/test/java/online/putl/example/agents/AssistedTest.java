@@ -1,8 +1,8 @@
 package online.putl.example.agents;
 
 import online.putl.harness.client.Decision;
-import online.putl.harness.client.ModelClient;
-import online.putl.harness.client.ModelRequest;
+import online.putl.harness.client.DecisionSource;
+import online.putl.harness.client.TurnRequest;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -28,14 +28,14 @@ class AssistedTest {
         return new Decision.Finish("审核完成").withValue(new ApprovalAgent.Opinion(verdict, "审核依据"));
     }
 
-    private ChatService chat(ModelClient approval) throws Exception {
+    private ChatService chat(DecisionSource approval) throws Exception {
         var config = new AgentConfiguration(Map.of("primary", WritingExample::write, "approver", approval));
         var proposals = new ProposalService(config.approvalAgent(), grant);
         return new ChatService(config.writingAgent(proposals), proposals);
     }
 
     @Test void onlyTheEligibleProposalIsReviewedAndOnlyItsStatusReturnsToChat() throws Exception {
-        var calls = new ArrayList<ModelRequest>();
+        var calls = new ArrayList<TurnRequest>();
         var chat = chat(r -> { calls.add(r); return opinion(PASS); });
         assertTrue(chat.send(draft, "建议", ASSISTED).operation().isEmpty());
         assertTrue(chat.send(draft, "改错", READ_ONLY).operation().isEmpty());
@@ -78,7 +78,7 @@ class AssistedTest {
         var chat = chat(r -> opinion(REJECT));
         var denied = chat.send(draft, "改错", ASSISTED).operation().orElseThrow();
         assertEquals(DENIED, chat.proposals().confirm("alice", denied.messageId(), denied.reference(), true).status());
-        for (var model : new ModelClient[]{r -> opinion(ASK_USER), r -> new Decision.Finish("PASS"),
+        for (var model : new DecisionSource[]{r -> opinion(ASK_USER), r -> new Decision.Finish("PASS"),
                 r -> new Decision.Ask("请审批"), r -> { throw new IllegalStateException("offline"); }}) {
             var op = chat(model).send(draft, "改错", ASSISTED).operation().orElseThrow();
             assertEquals(WAITING, op.status());

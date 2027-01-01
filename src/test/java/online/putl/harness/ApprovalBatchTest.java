@@ -71,7 +71,7 @@ class ApprovalBatchTest {
                 .tool(tool, SERIAL, spec).maxCallsPerTurn(8).maxToolCalls(8).maxTurns(2)
                 .traceLevel(TraceLevel.TOOLS).observe(e -> {
                     if (e instanceof RunEvent.ToolFinished finished) events.add(finished);
-                }).model(thenFinish(decision, "ok"));
+                }).decisions(thenFinish(decision, "ok"));
     }
 
     private RunResult reviewed(Harness.Builder builder, Approval policy) {
@@ -79,7 +79,7 @@ class ApprovalBatchTest {
             reviews++;
             return policy.review(request);
         }).build();
-        try (var s = h.open()) { return s.newRun(TASK).approvalMode("review").run(); }
+        try (var s = h.conversation()) { return s.prompt(TASK).approvalMode("review").result(); }
     }
 
     @Test void threeReadsAndThreeEditsUseTwoDecisionsAndOneHostReceipt() {
@@ -89,9 +89,9 @@ class ApprovalBatchTest {
             reads.incrementAndGet();
             return "draft";
         });
-        var model = new ModelClient() {
-            @Override public Decision decide(ModelRequest r) { return fail(); }
-            @Override public Decision decide(ModelRequest r, TurnBudget budget) {
+        var model = new DecisionSource() {
+            @Override public Decision decide(TurnRequest r) { return fail(); }
+            @Override public Decision decide(TurnRequest r, TurnBudget budget) {
                 calls.add(budget);
                 if (r.turn() == 1) return Decision.batch(useTool("r1", "read").call(),
                         useTool("r2", "read").call(), useTool("r3", "read").call());
@@ -99,13 +99,13 @@ class ApprovalBatchTest {
                 return edits(3).withMetadata("usage");
             }
         };
-        var h = builder(edit(0)).model(model).tool(reader, PARALLEL, ReviewSpec.of(LOW))
+        var h = builder(edit(0)).decisions(model).tool(reader, PARALLEL, ReviewSpec.of(LOW))
                 .maxTurns(2).maxCallsPerTurn(3).maxToolCalls(6).maxConcurrency(2).build();
         RunResult result;
-        try (var s = h.open()) {
-            var job = s.newRun(TASK);
-            result = job.run();
-            assertThrows(IllegalStateException.class, job::run);
+        try (var s = h.conversation()) {
+            var job = s.prompt(TASK);
+            result = job.result();
+            assertSame(result, job.result());
         }
         assertEquals(List.of(new TurnBudget(2, 6, 3), new TurnBudget(1, 3, 3)), calls);
         assertEquals(3, reads.get());
@@ -135,13 +135,13 @@ class ApprovalBatchTest {
 
     @Test void highRiskFullAccessNeverProjectsReviewsOrCreatesAPendingRecord() {
         var h = builder(edit(0)).build();
-        try (var s = h.open()) {
-            assertEquals(COMPLETED, s.newRun(TASK).approvalMode("full-access").run().status());
+        try (var s = h.conversation()) {
+            assertEquals(COMPLETED, s.prompt(TASK).approvalMode("full-access").result().status());
             assertEquals(0, projected);
             assertTrue(saved.isEmpty());
-            assertEquals(NEEDS_INPUT, s.run(TASK).status());
+            assertEquals(NEEDS_INPUT, s.prompt(TASK).result().status());
             assertEquals(1, saved.size());
-            assertEquals(COMPLETED, s.newRun(TASK).approvalMode("full-access").run().status());
+            assertEquals(COMPLETED, s.prompt(TASK).approvalMode("full-access").result().status());
         }
         assertEquals(3, authorized);
         assertEquals(1, projected);
@@ -178,7 +178,7 @@ class ApprovalBatchTest {
         assertEquals(NEEDS_INPUT, result.status());
         assertEquals(edit(0).data().value(), saved.get(0).items().get(0).command().orElseThrow()
                 .input(Edit.class).orElseThrow());
-        assertEquals(REJECTED, builder(edit(1), risk).build().run("x").status());
+        assertEquals(REJECTED, builder(edit(1), risk).build().run("x").result().status());
         assertEquals(1, saved.size());
         assertTrue(writes.isEmpty());
     }
@@ -191,7 +191,7 @@ class ApprovalBatchTest {
             c.tool(tool, SERIAL, ReviewSpec.of(HIGH).allowInputHandoff().material(e -> e.text()));
         };
         for (var workspace : List.of(staticTools, dynamicTools)) {
-            var setup = Harness.builder().model(thenFinish(edit(0), "ok")).standardApprovals().workspace(workspace);
+            var setup = Harness.builder().decisions(thenFinish(edit(0), "ok")).standardApprovals().workspace(workspace);
             var result = reviewed(setup, request -> {
                 assertEquals("diff-0", request.items().get(0).material(String.class).orElseThrow());
                 return request.decide(i -> PENDING);
@@ -305,13 +305,13 @@ class ApprovalBatchTest {
     }
 
     @Test void missingChannelInvalidReceiptAndNonPortableInputsDoNotPartiallyExecute() {
-        assertEquals(DENIED, builder(edit(0)).workspace(c -> {}).build().run("x").status());
+        assertEquals(DENIED, builder(edit(0)).workspace(c -> {}).build().run("x").result().status());
         for (var value : List.of(" ", "throw")) {
             save = b -> {
                 if (value.equals("throw")) throw new IllegalStateException("private-detail");
                 return Optional.of(value);
             };
-            var result = builder(edit(0)).build().run("x");
+            var result = builder(edit(0)).build().run("x").result();
             assertEquals(RUNTIME_FAILED, result.status());
             assertTrue(result.pauseReference().isEmpty());
         }
@@ -319,7 +319,7 @@ class ApprovalBatchTest {
         var privateTool = Tool.bound(spec("private", "Call"), String.class, s -> true, (i, s) -> true,
                 (i, s, p) -> fail());
         var calls = new Decision.Batch(List.of(edit(0), useTool("2", "private").withInput("secret")));
-        assertEquals(REJECTED, builder(calls).tool(privateTool, SERIAL, ReviewSpec.of(LOW)).build().run("x").status());
+        assertEquals(REJECTED, builder(calls).tool(privateTool, SERIAL, ReviewSpec.of(LOW)).build().run("x").result().status());
         assertEquals(REJECTED, reviewed(builder(edits(2)), r -> r.match(List.of(new Answer(0, PENDING),
                 new Answer(1, PENDING, Optional.of("other"))))).status());
         assertTrue(saved.isEmpty());
@@ -335,7 +335,7 @@ class ApprovalBatchTest {
         assertEquals(CANCELLED, result.status());
         cancelled.set(false);
         save = b -> { cancelled.set(true); return Optional.of("late"); };
-        result = builder(edit(0)).build().run("x");
+        result = builder(edit(0)).build().run("x").result();
         assertEquals(CANCELLED, result.status());
         assertEquals("late", result.pauseReference().orElseThrow());
         assertTrue(writes.isEmpty());
@@ -353,8 +353,8 @@ class ApprovalBatchTest {
         };
         var h = builder(edit(0)).approvalMode("custom", "Review", "custom", policy)
                 .workspace(c -> c.contribute(v -> v.target("edit", active.get()))).build();
-        try (var s = h.open()) {
-            var result = s.newRun(TASK).approvalMode("custom").run();
+        try (var s = h.conversation()) {
+            var result = s.prompt(TASK).approvalMode("custom").result();
             assertEquals(Observation.Status.DENIED, result.observations().get(0).status());
             assertFalse(result.toString().contains("private-"));
             assertTrue(writes.isEmpty());
@@ -373,14 +373,14 @@ class ApprovalBatchTest {
         });
         assertEquals(DENIED, result.status());
         assertTrue(saved.isEmpty());
-        var waiting = setup.build().run("x");
+        var waiting = setup.build().run("x").result();
         assertEquals(NEEDS_INPUT, waiting.status());
         assertEquals("private-v2", saved.get(0).items().get(0).command().orElseThrow().target().orElseThrow());
         assertFalse(waiting.toString().contains("private-"));
     }
 
     @Test void allDeniedPositionsStillSpendTheirReservedBudgetAndNeverReachTheHandler() {
-        var result = reviewed(builder(edits(2)).maxToolCalls(2).model(r -> r.turn() == 1 ? edits(2) : edit(2)),
+        var result = reviewed(builder(edits(2)).maxToolCalls(2).decisions(r -> r.turn() == 1 ? edits(2) : edit(2)),
                 r -> r.decide(i -> DENY));
         assertEquals(TOOL_LIMIT, result.status());
         assertEquals(2, result.observations().size());

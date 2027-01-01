@@ -30,11 +30,11 @@ class ToolConflictTest {
             if (event instanceof RunEvent.ToolFinished e) events.add(e);
         }).tool(Tool.of(APPLY, i -> true, (i, out) -> i.call().id().startsWith("denied")
                 ? Tool.Result.denied() : Tool.Result.conflict("stale")), SERIAL)
-                .model(r -> {
+                .decisions(r -> {
                     assertTrue(r.resources().sources().isEmpty());
                     return Decision.batch(call("a" + r.turn()), call("b" + r.turn()), call("denied" + r.turn()));
                 }).build();
-        var result = harness.run("edit");
+        var result = harness.run("edit").result();
         assertEquals(CONFLICT, result.status());
         assertEquals(2, result.trace().size());
         assertEquals(6, result.observations().size());
@@ -42,9 +42,9 @@ class ToolConflictTest {
         assertTrue(result.failure().isEmpty());
         assertEquals(6, events.size());
         assertTrue(events.stream().allMatch(e -> e.outcome() == RunEvent.ToolOutcome.RETURNED));
-        var failed = Harness.builder().model(r -> new Decision.Use(call("a"))).stopOnToolFailure()
+        var failed = Harness.builder().decisions(r -> new Decision.Use(call("a"))).stopOnToolFailure()
                 .tool(Tool.of(APPLY, i -> true, i -> { throw new ResourceConflictException(); }))
-                .build().run("test");
+                .build().run("test").result();
         assertEquals(RUNTIME_FAILED, failed.status());
         assertEquals(Observation.Status.FAILED, failed.observations().get(0).status());
         assertThrows(IllegalArgumentException.class, () -> Harness.builder().maxConflictReplans(-1));
@@ -54,9 +54,9 @@ class ToolConflictTest {
         var role = new Role("actor", "", Set.of("apply"));
         var harness = Harness.builder().runtime(HarnessRuntime.sequence(role, role))
                 .tool(Tool.of(APPLY, i -> true, (i,out) -> Tool.Result.conflict("stale")))
-                .model(thenFinish(new Decision.Use(call("c")), "not applied")).build();
+                .decisions(thenFinish(new Decision.Use(call("c")), "not applied")).build();
         for (int i = 0; i < 2; i++) {
-            var result = harness.run("test");
+            var result = harness.run("test").result();
             assertEquals(CONFLICT, result.status());
             assertEquals(1, result.trace().size());
         }
@@ -66,7 +66,7 @@ class ToolConflictTest {
         var ws = Workspace.builder().provider("docs", b -> provider).resource("ops", ctx ->
                 ctx.tool(ctx.resourceTools().on("docs", new Tool.Spec("write", "Write", Map.of("ref","target")),
                         call -> true, action))).build();
-        return Harness.builder().workspace(ws).stopOnToolFailure().model(r -> {
+        return Harness.builder().workspace(ws).stopOnToolFailure().decisions(r -> {
             assertEquals(1, r.turn(), "stale input must not be sent again");
             return useTool("c", "write", Map.of("ref", r.resources().targets().get(0).token()));
         });
@@ -87,8 +87,8 @@ class ToolConflictTest {
                 entered.incrementAndGet();
                 return Tool.Result.conflict("stale");
             }).build();
-            try (var h = harness.openWorkspace("w","actor"); var s = h.openSession()) {
-                var result = s.run(TASK);
+            try (var h = harness.openWorkspace("w","actor"); var s = h.conversation()) {
+                var result = s.prompt(TASK).result();
                 assertEquals(revoked ? DENIED : CONFLICT, result.status());
                 assertEquals(Observation.Status.CONFLICT, result.observations().get(0).status());
                 assertEquals(1, entered.get());
@@ -114,9 +114,9 @@ class ToolConflictTest {
                     : Tool.Result.conflict("not applied");
         }).maxConflictReplans(0).build();
         var pool = Executors.newFixedThreadPool(2);
-        try (var handle = harness.openWorkspace("w", "actor"); var a = handle.openSession(); var b = handle.openSession()) {
-            var first = pool.submit(() -> a.run(TASK));
-            var second = pool.submit(() -> b.run(TASK));
+        try (var handle = harness.openWorkspace("w", "actor"); var a = handle.conversation(); var b = handle.conversation()) {
+            var first = pool.submit(() -> a.prompt(TASK).result());
+            var second = pool.submit(() -> b.prompt(TASK).result());
             assertTrue(ready.await(3, TimeUnit.SECONDS));
             assertThrows(IllegalStateException.class, handle::close);
             gate.await(4, TimeUnit.SECONDS);

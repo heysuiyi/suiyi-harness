@@ -50,7 +50,7 @@ public class Approval {
             context.tool(Tool.of(edit, context.communication()::approve, editor::save));
         };
 
-        var harness = Harness.builder().workspace(workspace).model(request -> {
+        var harness = Harness.builder().workspace(workspace).decisions(request -> {
             if (request.turn() == 1) return new Decision.Use(new Tool.Call("save", "edit", Map.of("text", "updated")));
             var result = request.observations().get(0);
             if (result.status() == Observation.Status.DENIED) {
@@ -60,12 +60,12 @@ public class Approval {
         }).build();
 
         var editor = new Editor();
-        try (var session = harness.open(editor)) {
-            var first = session.run("Edit draft A.");
+        try (var session = harness.conversation(editor)) {
+            var first = session.prompt("Edit draft A.").result();
             System.out.println(first.status() + " - " + first.message());
             if (first.status() != RunResult.Status.NEEDS_INPUT || editor.writes != 0) throw new AssertionError();
 
-            var next = session.run("Edit the active draft B.");
+            var next = session.prompt("Edit the active draft B.").result();
             System.out.println(next.status() + " - " + next.message());
             if (next.status() != RunResult.Status.COMPLETED || editor.writes != 1
                     || !editor.active.get().equals(new Draft("B", 2, "updated"))) throw new AssertionError();

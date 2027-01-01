@@ -11,6 +11,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JsonObjectTest {
+    @Test void boundsNestingAcrossArraysMapsAndExistingSnapshots() {
+        Object branch = JsonObject.empty();
+        for (int i = 0; i < 63; i++) branch = List.of(Map.of("nested", branch));
+        var atLimit = JsonObject.of(Map.of("tree", branch));
+        assertThrows(IllegalArgumentException.class, () -> JsonObject.of(Map.of("nested", atLimit)));
+        assertThrows(IllegalArgumentException.class, () -> JsonObject.of(Map.of("items", List.of(atLimit.values()))));
+    }
+
     @Test void snapshotsNestedObjectsAndArraysIncludingNulls() {
         var item = new HashMap<String, Object>();
         item.put("quantity", 2);

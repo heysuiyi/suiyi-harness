@@ -85,7 +85,7 @@ class BatchCancellationTest {
         }).build();
         var result = Harness.builder().workspace(ws).maxCallsPerTurn(4).maxConcurrency(2).stopOnToolFailure()
                 .observe(e -> { if (e instanceof RunEvent.ToolFinished f) events.add(f); })
-                .model(r -> Decision.batch(call(0), call(1), call(2), call(3))).build().run("test");
+                .decisions(r -> Decision.batch(call(0), call(1), call(2), call(3))).build().run("test").result();
         assertTrue(closed.get());
         assertTrue(exited.get());
         assertEquals(switch (reason) {
@@ -114,7 +114,7 @@ class BatchCancellationTest {
             throw problem;
         }, i -> fail("not authorized"));
         var result = Harness.builder().tool(work, PARALLEL).maxCallsPerTurn(2).maxConcurrency(2)
-                .stopOnToolFailure().model(r -> Decision.batch(call(0), call(1))).build().run("test");
+                .stopOnToolFailure().decisions(r -> Decision.batch(call(0), call(1))).build().run("test").result();
         assertEquals(RUNTIME_FAILED, result.status());
         assertEquals(List.of("0"), authorized);
         assertEquals(1, result.observations().size());
@@ -130,8 +130,8 @@ class BatchCancellationTest {
             return "ok";
         });
         var result = Harness.builder().tool(work, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
-                .model(thenFinish(Decision.batch(call(0), call(1)), "ok"))
-                .build().run("test");
+                .decisions(thenFinish(Decision.batch(call(0), call(1)), "ok"))
+                .build().run("test").result();
         assertEquals(COMPLETED, result.status());
         assertEquals(2, retained.size());
         retained.forEach(i -> assertTrue(i.cancelled().getAsBoolean()));
@@ -166,7 +166,7 @@ class BatchCancellationTest {
             return fail();
         });
         var result = Harness.builder().workspace(ws).tool(work, PARALLEL).maxConcurrency(2).maxCallsPerTurn(2)
-                .model(r -> Decision.batch(call(0), call(1))).build().run("test");
+                .decisions(r -> Decision.batch(call(0), call(1))).build().run("test").result();
         assertTrue(listener.get());
         assertEquals(RUNTIME_FAILED, result.status());
         assertEquals("body", result.observations().get(0).text());

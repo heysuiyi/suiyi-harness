@@ -33,7 +33,7 @@ class BoundToolTest {
             assertEquals(plan, e);
             return Tool.Result.next(new Observation.Output("preview ready"));
         });
-        var result = Harness.builder().tool(tool).contextBudget(512).maxTurns(2).model(r -> {
+        var result = Harness.builder().tool(tool).contextBudget(512).maxTurns(2).decisions(r -> {
             if (r.turn() == 1) return decision;
             assertFalse(r.context().blocks().toString().contains("private-"));
             assertFalse(r.observations().toString().contains("private-"));
@@ -41,7 +41,7 @@ class BoundToolTest {
             assertEquals(PUBLIC, visible.call().arguments());
             assertEquals("preview ready", visible.text());
             return new Decision.Finish("ok");
-        }).build().run("edit");
+        }).build().run("edit").result();
         assertEquals(RunResult.Status.COMPLETED, result.status());
         assertFalse(result.toString().contains("private-"));
     }
@@ -62,7 +62,7 @@ class BoundToolTest {
         });
         var plain = Tool.of(spec("read", "Read"), i -> fail(), i -> fail());
         var result = Harness.builder().tool(bound).tool(plain).maxTurns(calls.size())
-                .model(r -> calls.get(r.turn() - 1)).build().run("edit");
+                .decisions(r -> calls.get(r.turn() - 1)).build().run("edit").result();
         assertEquals(RunResult.Status.NEEDS_INPUT, result.status());
         assertEquals(6, result.observations().size());
         result.observations().subList(0, 5).forEach(o -> assertEquals(Observation.Status.INVALID_ARGUMENTS, o.status()));
@@ -77,7 +77,7 @@ class BoundToolTest {
             return true;
         }, (i, e, progress) -> fail("Stale edit"));
         var result = Harness.builder().tool(tool).workspace(c -> c.contribute(v -> v.target(EDIT.name(), target.get())))
-                .model(thenFinish(edit("1").withInput(new Edit("private-text", null)), "skipped")).build().run("edit");
+                .decisions(thenFinish(edit("1").withInput(new Edit("private-text", null)), "skipped")).build().run("edit").result();
         assertEquals("B", target.get());
         assertEquals(Observation.Status.DENIED, result.observations().get(0).status());
         assertFalse(result.toString().contains("private-"));
@@ -92,10 +92,10 @@ class BoundToolTest {
                 (i, e, progress) -> Tool.Result.next(new Observation.Output("same")));
         var harness = Harness.builder().tool(tool).maxTurns(5)
                 .stopOnRepetition(2, Set.of(EDIT.name()))
-                .model(r -> edit("call-" + r.turn()).withInput(new Edit(inputs.get(r.turn() - 1), null)))
+                .decisions(r -> edit("call-" + r.turn()).withInput(new Edit(inputs.get(r.turn() - 1), null)))
                 .build();
         for (int run = 0; run < 2; run++) {
-            var result = harness.run("preview");
+            var result = harness.run("preview").result();
             assertEquals(RunResult.Status.NO_PROGRESS, result.status());
             assertEquals(4, result.observations().size());
             assertFalse(result.toString().contains("private-"));

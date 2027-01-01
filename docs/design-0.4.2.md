@@ -306,7 +306,7 @@ try (var session = writer.open(verifiedInput)) {
 | 同时配置两项 | `session.newRun(task).skills("proofread").approvalMode(modeId).run()` | 两项在本次任务内同时生效 |
 | 已有的技能调用 | `session.run(task, initialSkills)` | 保持 0.4.1 的调用方式和技能检查 |
 
-`newRun(task)` 创建本次任务的执行对象。选择技能与模式不会开始模型请求、扣减工具额度或改变 Session 的后续默认值。末尾的 `run()` 才进入 [Session](../src/main/java/online/putl/harness/Session.java) 已有的串行运行边界。会话忙碌或已关闭时沿用原来的拒绝规则。
+`newRun(task)` 创建本次任务的执行对象。选择技能与模式不会开始模型请求、扣减工具额度或改变 Session 的后续默认值。末尾的 `run()` 才进入 [Session](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.2/src/main/java/online/putl/harness/Session.java) 已有的串行运行边界。会话忙碌或已关闭时沿用原来的拒绝规则。
 
 原有 `run(String)`、`run(TaskRequest)`、`run(TaskRequest, List<String>)` 继续可用。任务正文、资源引用、焦点仍由 `TaskRequest` 表达，审批模式 ID 无需进入这个公开 record，也不写入技能列表、模型正文或全局 `HarnessOptions`。
 
@@ -505,7 +505,7 @@ Approval fullAccess = request -> request.decide(item -> ALLOW);
 ```
 
 - 按本轮工具顺序分组，每种非空条件只输出一次。全部直接执行时只需一句「本轮可用工具均无需逐次确认」。无工具或未启用目录时不加块。剩余额度不足两项或工具必须独占时，不鼓励混批。复用现有 `maxCalls`、`singleOnly` 和 `TurnBudget`。
-- [ModelRequest.messages()](../src/main/java/online/putl/harness/client/ModelRequest.java) 已剔除 `@tool/` 和 `@observation/`，仍会保留 `@approval`。原生协议发送 `messages()`、`tools()`、`observations()` 各一次。文本协议按原顺序发送选入块。只提取特定来源的自定义适配器须验证新块确实传给模型。
+- [ModelRequest.messages()](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.2/src/main/java/online/putl/harness/client/ModelRequest.java) 已剔除 `@tool/` 和 `@observation/`，仍会保留 `@approval`。原生协议发送 `messages()`、`tools()`、`observations()` 各一次。文本协议按原顺序发送选入块。只提取特定来源的自定义适配器须验证新块确实传给模型。
 - 共享 `Tool.Spec`、公开参数及其相等性保持稳定。不要给每个工具追加同样的长说明，也不要在适配器外再拼一次。受信指令中禁止直接插入模式显示文案、用户内容、原始业务 ID、审批引用、私有参数或证据。
 - `describe` 只读、可重复，不能写待办、扣费、弹窗或请求模型。内置静态映射可预计算，动态可见集合仍逐轮取得。无法预判返回 `CONDITIONAL`。回调异常按准备失败处理，不能推断为直接执行。
 - 先计入 UTF-16 上下文预算，经资源 `SEND` 和完整请求外发检查，再以同一份请求及额度快照执行渠道估算和模型调用。必需块放不下返回 `CONTEXT_LIMIT`，不能跳过提示后照常请求。普通、流式适配器及估算器都要覆盖。
@@ -574,7 +574,7 @@ flowchart TD
 | 入口 | 0.4.2 实现 | 保留的行为 |
 | --- | --- | --- |
 | [Harness](../src/main/java/online/putl/harness/Harness.java)、[Workspace](../src/main/java/online/putl/harness/Workspace.java)、[WorkspaceContext](../src/main/java/online/putl/harness/WorkspaceContext.java) | 构建时固定目录与注册信息，动态工具在所有初始化器执行后核对 | 跨 Builder 复用不泄露用户。同名工具失败，动态依赖检查仍生效 |
-| [Session](../src/main/java/online/putl/harness/Session.java)、[HarnessRuntime.Runner](../src/main/java/online/putl/harness/HarnessRuntime.java) | 单次启动状态归执行对象。`run()` 和原入口共用 Session 运行检查，模式在阶段循环外解析 | 保留会话拒绝重入、初始技能检查、`finally` 清理和多阶段共享预算。任务结束释放会话运行权，执行对象仍已使用 |
+| [Session](https://github.com/heysuiyi/suiyi-harness/blob/v0.4.2/src/main/java/online/putl/harness/Session.java)、[HarnessRuntime.Runner](../src/main/java/online/putl/harness/HarnessRuntime.java) | 单次启动状态归执行对象。`run()` 和原入口共用 Session 运行检查，模式在阶段循环外解析 | 保留会话拒绝重入、初始技能检查、`finally` 清理和多阶段共享预算。任务结束释放会话运行权，执行对象仍已使用 |
 | [TurnRuntime](../src/main/java/online/putl/harness/core/port/TurnRuntime.java)、[WorkspaceTurn](../src/main/java/online/putl/harness/WorkspaceTurn.java) | 默认的 `preflight` 不填写计划，沿用逐项绑定。启用审批时，工作区实现可填写逐项计划或终止整批 | 不给既有实现新增必需方法。`AgentLoop` 不依赖模式目录或具体审批类型 |
 | [ToolRegistry](../src/main/java/online/putl/harness/runtime/tool/ToolRegistry.java)、[Tool.bound](../src/main/java/online/putl/harness/runtime/tool/Tool.java) | 抽出共用的输入验证和目标固定，受控路径暂存本批有效绑定。`authorize` 仅承担业务准入，每项最多一次 | 保留 `prepare/invoke` 的同步审批语义，工具适配器类型改用 `UnaryOperator<Tool<?>>`。预检不能调用旧的交互回调两次 |
 | [ResourceAdapters](../src/main/java/online/putl/harness/ResourceAdapters.java)、[StageResources](../src/main/java/online/putl/harness/StageResources.java) | 预检核对当前别名和真实引用。实际派发再取 `USE`，用原指向重新绑定操作 | 不把预检算成读取，不提前发布页面或来源。不共享易变 `Binding`，只有控制线程归并 |
