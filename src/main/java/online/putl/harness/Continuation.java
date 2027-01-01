@@ -12,5 +12,9 @@ public record Continuation(String reference, TaskRequest task, Optional<String> 
         skills = List.copyOf(skills);
     }
 
+    Continuation at(PausedTurn position, ResourceHistory bindings, List<String> active) {
+        return new Continuation(reference, task, approvalMode, active, stage, role, stageTask, artifacts, bindings, position);
+    }
+
     @Override public String toString() { return "Continuation[stage=" + stage + ", turn=" + turn.turn() + "]"; }
 }

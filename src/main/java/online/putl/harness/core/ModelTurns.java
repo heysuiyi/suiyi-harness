@@ -13,13 +13,14 @@ import online.putl.harness.runtime.observation.Observation;
 import online.putl.harness.runtime.tool.Tool;
 
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** One stage's protocol state. Private workspace inputs and execution IDs never enter model history. */
 final class ModelTurns {
     private final ModelClient client;
     private final RunCall run;
-    private final Consumer<List<Message>> persist;
+    private final BiConsumer<List<Message>, PausedTurn> persist;
     private final List<Message> previous;
     private final Set<Integer> settled;
     private final int budget;
@@ -104,18 +105,20 @@ final class ModelTurns {
                 "properties", properties, "required", List.copyOf(properties.keySet()), "additionalProperties", false));
     }
 
-    void start(String task) { append(List.of(UserMessage.text(task))); }
+    void start(String task) { append(List.of(UserMessage.text(task)), null); }
 
-    private void append(List<Message> messages) {
-        persist.accept(messages);
+    private void append(List<Message> messages, PausedTurn position) {
+        persist.accept(messages, position);
         run.appendAll(messages);
     }
 
     AssistantMessage generate(TurnRequest turn, Consumer<String> text) {
-        var response = run.generate(client.generate(turn.modelInput().orElseThrow()).onText(text));
-        responses.put(turn.turn(), response);
-        append(List.of(response));
-        return response;
+        return run.generate(client.generate(turn.modelInput().orElseThrow()).onText(text));
+    }
+
+    void received(int turn, AssistantMessage response) {
+        responses.put(turn, response);
+        append(List.of(response), null);
     }
 
     /** Translate an entire batch before any handler can run. A parsed JSON number is never a string argument. */
@@ -138,8 +141,8 @@ final class ModelTurns {
         return List.copyOf(uses);
     }
 
-    void observed(List<Observation> batch) {
-        if (!batch.isEmpty()) append(batch.stream().<Message>map(this::result).toList());
+    void observed(List<Observation> batch, PausedTurn position) {
+        if (!batch.isEmpty()) append(batch.stream().<Message>map(this::result).toList(), position);
     }
 
     private ToolResultMessage result(Observation observation) {

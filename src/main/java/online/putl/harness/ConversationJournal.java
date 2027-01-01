@@ -29,10 +29,10 @@ final class ConversationJournal {
             return;
         }
         var pending = require(reference);
-        var results = pending.turn().resolve(sorted);
-        var messages = pending.turn().messages(start.messages(), results);
+        var resolved = pending.turn().resolve(sorted);
+        var messages = pending.turn().messages(start.messages(), resolved.lastBatch());
         int end = messages.isEmpty() ? -1 : start.messages().size() + messages.size();
-        commit(messages, pending, new Receipt(reference, sorted, end));
+        commit(messages, pending.at(resolved, pending.resources(), pending.skills()), new Receipt(reference, sorted, end));
     }
 
     private Continuation require(String reference) {
@@ -44,24 +44,25 @@ final class ConversationJournal {
 
     Continuation begin(String reference) {
         if (reference != null) require(reference);
-        if (current != null && !start.receipts().containsKey(current.reference())) {
+        if (current != null && !current.turn().calls().isEmpty()) {
             throw new IllegalStateException("Record the outstanding tool results first");
         }
         return reference == null ? null : current;
     }
 
-    StageJournal stage(boolean singleRole, Continuation resume) {
+    StageJournal stage(boolean singleRole, Continuation resume, StageResources resources, SessionSkills skills) {
         var history = singleRole ? start.messages() : List.<Message>of();
         var settled = new HashSet<Integer>();
         if (singleRole) start.receipts().values().forEach(receipt -> settled.add(receipt.messageEnd()));
-        if (resume == null) return new StageJournal(history, settled, null, List.of(), this::advance);
-        if (!singleRole && resume.turn().model()) {
-            int index = start.messages().size();
-            while (index > 0 && !(start.messages().get(--index) instanceof UserMessage)) {}
+        if (!singleRole && resume != null && resume.turn().model()) {
+            int index = start.messages().size() - 1;
+            while (index > 0 && !(start.messages().get(index) instanceof UserMessage)) index--;
             history = start.messages().subList(index, start.messages().size());
         }
-        var results = resume.turn().resolve(start.receipts().get(resume.reference()).outcomes());
-        return new StageJournal(history, settled, resume.turn(), results, this::advance);
+        return new StageJournal(history, settled, resume == null ? null : resume.turn(), (messages, position) -> {
+            if (position == null) advance(messages);
+            else commit(messages, resume.at(position, resources.snapshot(), skills == null ? List.of() : skills.active()), null);
+        });
     }
 
     private void advance(List<Message> messages) {

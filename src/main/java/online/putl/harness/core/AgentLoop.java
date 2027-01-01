@@ -118,7 +118,7 @@ public final class AgentLoop {
         return new RunCall(call -> {
             try (var run = new ToolRun(new ToolRun.Limits(1, maxTurns, 1, 1))) {
                 return runStage(task, maxTurns, cancelled, null, run, call,
-                        new StageJournal(List.of(), Set.of(), null, List.of(), messages -> {}), Integer.MAX_VALUE);
+                        new StageJournal(List.of(), Set.of(), null, (messages, position) -> {}), Integer.MAX_VALUE);
             }
         });
     }
@@ -163,10 +163,7 @@ public final class AgentLoop {
                 var paused = journal.resumed;
                 if (paused.model() != (driver.model != null)) throw new IllegalStateException("Decision source changed");
                 budgets.restore(paused);
-                for (var observation : paused.history()) {
-                    if (observation.turn() < paused.turn()) history.add(observation);
-                }
-                history.addAll(journal.results);
+                history.addAll(paused.history());
                 history.forEach(item -> seen.add(item.call().id()));
             }
             model = driver.model == null ? null : new ModelTurns(driver.model, call, journal, history, contextBudget);
@@ -240,6 +237,7 @@ public final class AgentLoop {
             } catch (RuntimeException error) {
                 return modelFailure(error);
             }
+            model.received(request.turn(), reply);
             output.check();
             turn.checkVersion(request.context().version());
             return switch (reply.stopReason()) {
@@ -269,7 +267,7 @@ public final class AgentLoop {
             recordMetadata(decision);
             output.check();
             turn.checkVersion(request.context().version());
-            journal.persist.accept(List.of());
+            journal.persist.accept(List.of(), null);
             if (decision instanceof Decision.Ask ask) return stop(NEEDS_INPUT, ask.question());
             if (decision instanceof Decision.Finish finish) return complete(turn, request, finish);
             var calls = decision instanceof Decision.Use one ? List.of(one) : ((Decision.Batch) decision).calls();
@@ -367,7 +365,18 @@ public final class AgentLoop {
             // A lower-index sibling may have stopped because another handler failed.
             if (failure == null && uncertain) failure = new Failure(Source.TOOL_EXECUTION, Optional.empty());
             // Hold sparse preflight denials until the host settles the entire batch in request order.
-            if (model != null && !deferred) model.observed(history.subList(first, history.size()));
+            if (!deferred) {
+                var batch = history.subList(first, history.size());
+                // After a successful follow-up batch, retry inference only from its new tail.
+                PausedTurn next = null;
+                if (journal.resumed != null && !uncertain && reference == null && completion == null
+                        && batch.size() == slots.size()) {
+                    next = new PausedTurn(turn, maxTurns, budgets.remaining(), budgets.replans(),
+                            batch.get(0).version(), model != null, history, List.of());
+                }
+                if (model != null) model.observed(batch, next);
+                else if (next != null) journal.persist.accept(List.of(), next);
+            }
             try {
                 for (int i = first; i < history.size(); i++) current.observed(history.get(i));
             } catch (RuntimeException listenerFailure) {

@@ -1,5 +1,7 @@
 package online.putl.harness;
 
+import online.putl.harness.agent.AgentDefinition;
+import online.putl.harness.agent.Skill;
 import online.putl.harness.approval.*;
 import online.putl.harness.client.Decision;
 import online.putl.harness.core.RunCall;
@@ -258,6 +260,123 @@ class ConversationResumeTest {
             chat.prompt("fix").result();
             chat.recordToolResults("ref1", List.of(SAVED));
             assertEquals(TURN_LIMIT, chat.resume("ref1").result().status());
+            assertEquals(1, pending.size());
+        }
+    }
+
+    @Test void aFailureAfterAnotherToolRetriesFromTheNewestSettledDecision() {
+        var calls = new AtomicInteger();
+        var app = writer().maxToolCalls(2).model(ModelClient.of((request, output) -> switch (calls.incrementAndGet()) {
+            case 1 -> use(EDIT_A);
+            case 2 -> use(READ_A);
+            case 3 -> throw new java.io.IOException("lost response");
+            default -> {
+                assertTrue(request.tools().isEmpty());
+                assertEquals(List.of(UserMessage.text("fix"), use(EDIT_A), ToolResultMessage.success(EDIT_A, "version 2"),
+                        use(READ_A), ToolResultMessage.success(READ_A, "draft 1")), dialogue(request));
+                yield AssistantMessage.text("checked");
+            }
+        })).build();
+        try (var chat = app.conversation(store)) {
+            chat.prompt("fix").result();
+            chat.recordToolResults("ref1", List.of(SAVED));
+            assertEquals(MODEL_FAILED, chat.resume("ref1").result().status());
+        }
+        try (var chat = app.conversation(store)) {
+            assertEquals("checked", chat.resume("ref1").result().message());
+            assertEquals(1, reads.get());
+            assertEquals(1, pending.size());
+            assertEquals(6, chat.messages().size());
+        }
+    }
+
+    @Test void aStageResumesWithItsPublishedInputsWithoutRerunningPreviousRoles() {
+        var author = new Role("author", "Draft", Set.of(), Set.of("draft"), Set.of("draft"));
+        var editor = new Role("editor", "Review", Set.of("edit"), Set.of("draft"), Set.of());
+        var roles = new ArrayList<String>();
+        var app = writer().runtime(HarnessRuntime.sequence(author, editor, new Role("final", "Finish", Set.of())))
+                .workspace(c -> {
+                    c.communication(channel);
+                    c.data(ContextAssembler.artifact("draft", 1, false));
+                }).decisions(r -> {
+                    roles.add(r.context().roleId());
+                    return switch (r.context().roleId()) {
+                        case "author" -> new Decision.Finish("private", Map.of("draft", "public"));
+                        case "editor" -> {
+                            assertEquals(1, r.context().version());
+                            assertTrue(r.messages().stream().anyMatch(b -> b.text().equals("public")));
+                            if (r.turn() == 1) yield new Decision.Use(new Tool.Call("write", "edit", Map.of("text", "a")));
+                            assertEquals("version 2", r.observations().get(0).text());
+                            yield new Decision.Finish("reviewed");
+                        }
+                        default -> {
+                            assertTrue(r.observations().isEmpty());
+                            yield new Decision.Finish("ok");
+                        }
+                    };
+                }).build();
+        try (var chat = app.conversation(store)) {
+            assertEquals(NEEDS_INPUT, chat.prompt("review").result().status());
+            chat.recordToolResults("ref1", List.of(SAVED));
+        }
+        try (var chat = app.conversation(store)) {
+            assertEquals("ok", chat.resume("ref1").result().message());
+            assertEquals(List.of("author", "editor", "editor", "final"), roles);
+        }
+    }
+
+    @Test void activatedSkillsSurviveReopeningButDoNotCarryOverToTheNextPrompt() {
+        var workspace = Workspace.builder().communication(ctx -> channel)
+                .skill(new Skill("polish", "Polish", "Polish selected text", Set.of("edit")))
+                .install(Workspace.skillLoader()).build();
+        var app = writer().workspace(workspace).agent(new AgentDefinition("writer", "Write")).decisions(r -> {
+            boolean active = r.messages().stream().anyMatch(b -> b.text().equals("Polish selected text"));
+            assertEquals(r.turn() > 1, active);
+            if (!pending.isEmpty()) return new Decision.Finish("done");
+            if (r.turn() == 1) return new Decision.Use(new Tool.Call("load", "load_skill", Map.of("name", "polish")));
+            return new Decision.Use(new Tool.Call("write", "edit", Map.of("text", "a")));
+        }).build();
+        try (var chat = app.conversation(store)) {
+            assertEquals(NEEDS_INPUT, chat.prompt("edit").result().status());
+            chat.recordToolResults("ref1", List.of(SAVED));
+        }
+        try (var chat = app.conversation(store)) {
+            assertEquals(COMPLETED, chat.resume("ref1").result().status());
+            assertEquals(COMPLETED, chat.prompt("next").result().status());
+        }
+    }
+
+    @Test void aFailedPersistenceBoundaryCannotStartAToolOrLoseTheApprovedCommand() {
+        var fault = new AtomicReference<>("proposal");
+        ConversationStore storage = new ConversationStore() {
+            @Override public Snapshot load() { return store.load(); }
+            @Override public Writer acquire() {
+                var delegate = store.acquire();
+                return new Writer() {
+                    @Override public void commit(long version, Change change) {
+                        if (change.messages().stream().anyMatch(AssistantMessage.class::isInstance)
+                                && fault.compareAndSet("proposal", "receipt")) throw new IllegalStateException("offline");
+                        if (change.receipt().isPresent() && fault.compareAndSet("receipt", "ok")) {
+                            throw new IllegalStateException("offline");
+                        }
+                        delegate.commit(version, change);
+                    }
+                    @Override public void close() { delegate.close(); }
+                };
+            }
+        };
+        var app = writer().model(ModelClient.of(r -> pending.isEmpty() ? use(EDIT_A) : AssistantMessage.text("done"))).build();
+        try (var chat = app.conversation(storage)) {
+            assertEquals(RUNTIME_FAILED, chat.prompt("first").result().status());
+            assertTrue(pending.isEmpty());
+            assertEquals(NEEDS_INPUT, chat.prompt("second").result().status());
+            assertThrows(IllegalStateException.class, () -> chat.recordToolResults("ref1", List.of(SAVED)));
+            assertThrows(IllegalStateException.class, () -> chat.resume("ref1").result());
+            assertEquals(3, chat.messages().size());
+        }
+        try (var chat = app.conversation(storage)) {
+            chat.recordToolResults("ref1", List.of(SAVED));
+            assertEquals("done", chat.resume("ref1").result().message());
             assertEquals(1, pending.size());
         }
     }

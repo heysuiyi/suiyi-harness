@@ -72,7 +72,7 @@ public final class HarnessRuntime {
                     var resources = workspace.resources(role, i == 0 ? task.targets() : List.of());
                     if (resume != null) resources.restore(resume.resources());
                     var turns = workspace.stage(role, stage.task(), artifacts, resources, approval);
-                    var exchange = journal.stage(singleRole, resume);
+                    var exchange = journal.stage(singleRole, resume, resources, skills);
                     var loop = loops.apply(turns)
                             .authorizingRequests(workspace::canSend)
                             .requiring(stage.acceptance());
