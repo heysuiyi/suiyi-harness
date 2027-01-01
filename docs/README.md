@@ -1,5 +1,7 @@
 # suiyi-harness 设计
 
+**[新模型层与统一 Call](model.md)** · [可运行的两轮调用示例](../examples/model/Generate.java) · 第一阶段可独立调用模型，以下版本文档描述现有 Agent 运行时。
+
 **[0.4.2 正式版与升级指南](release-0.4.2.md)** · [按任务选择审批模式与批量确认工具调用](design-0.4.2.md) · [实现与验证](progress-0.4.2.md) · [普通 Java 接入](design-0.4.2.md#3-开发者如何接入) · [执行流程](design-0.4.2.md#6-从决策到派发) · [确认与提交](design-0.4.2.md#7-跨请求确认与业务提交) · [验收标准](design-0.4.2.md#11-验收标准)
 
 **[0.4.1 正式版与升级指南](release-0.4.1.md)** · [Agent 与共享技能](design-0.4.1.md) · [模块复用](design-0.4.1.md#32-用同一模块装配不同工作区) · [技能激活](design-0.4.1.md#53-技能由业务入口或模型激活) · [可运行的普通 Java 示例](../examples/agents/README.md) · [实现与验收](progress-0.4.1.md)
