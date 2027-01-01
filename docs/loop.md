@@ -37,7 +37,7 @@ try (var chat = harness.conversation()) {
 
 ### 持续会话与历史
 
-`chat.messages()` 是会话内的原始消息快照，`result.messages()` 只包含本次新产生的消息。默认保存在内存中。给 `harness.conversation(store, inputs...)` 或 `space.conversation(store, inputs...)` 传入已有的 [ConversationStore](../src/main/java/online/putl/harness/ConversationStore.java) 可继续会话。应用按已核验的用户、工作区和对话绑定存储，负责跨进程并发、持久化和界面展示。每次提交结束时追加实际产生的消息。存储失败时不要自动重试有副作用的任务。
+`chat.messages()` 是会话内的原始消息快照，`result.messages()` 只包含本次新产生的消息。给 `harness.conversation(store, inputs...)` 或 `space.conversation(store, inputs...)` 传入同一份 [ConversationStore](../src/main/java/online/putl/harness/ConversationStore.java) 可继续会话。用户消息、模型完整回复和工具结果批次分别在完成时落入存储。流式增量和诊断监听器不承担持久化职责。存储失败时不要自动重试有副作用的任务。
 
 模型路径保留用户任务、完整助手消息和实际工具结果。工作区指令、临时资料和可用工具每轮重新生成。发给模型时优先保留当前任务，再按上下文预算从最近的完整问答开始选择。审批暂停、截断、失败和缺少结果的记录留在历史里，不补造工具结果。自定义 `runtime(plan)` 的角色可以变化，因此不会把之前提交的历史自动发给各阶段。阶段间通过显式成果交接。
 
@@ -73,11 +73,48 @@ try (var chat = harness.conversation()) {
 2. 其余模式先对整批预检。只向 `Approval.review` 提供可执行项和显式投影的材料。`authorize` 只做一次业务准入，`guard`、目标及资源权限可重复检查。无效项保留原位置。
 3. 自定义策略可用 `request.decide(item -> ...)` 返回 `ApprovalDecision.ALLOW / DENY / PENDING`。外部服务乱序返回时，用 `request.match(List<ApprovalResult.Answer>)` 按原下标匹配。重复、缺失、错批或回调异常返回 `RUNTIME_FAILED`，本批零派发。
 4. 没有等待项时，允许项取得调度容量后复核权限，再进入处理器。任一项等待时，整批都不派发。`Communication.deferTools` 一次取得 `PendingBatch`，保存不可执行的草稿并返回引用。拒绝或无效位置只含状态。处理器没启动的等待项没有成功观察、来源或回执。
-5. 拿到 `NEEDS_INPUT` 和私有引用后，宿主核对归属和具体命令，激活待办。原任务在此结束。用户决定后，宿主按原版本和当前授权提交，核对业务回执。取消与输出失败时只用已有引用对账。
+5. 拿到 `NEEDS_INPUT` 和私有引用后，宿主核对归属和具体命令，激活待办。本次 Call 结束并释放写入权。用户决定后，宿主按原版本和当前授权提交，核对业务回执。取消与输出失败时只用已有引用对账。
 
 `ReviewSpec.of(risk)` 只声明风险。对 `Tool.bound`，可用 `.material(Edit::reviewMaterial)` 向审批策略提供必要的摘要。若需把不可变的原命令交给受信宿主保存待办，须单独启用 `.allowInputHandoff()`。仅提供摘要时，策略可以直接允许或拒绝，但不能把原命令交给宿主。普通工具没有私有命令，仍可申请人工确认。
 
 无法交接的组合返回 `REJECTED`，应拆开提出。没有通信渠道或未提供引用时返回 `DENIED`，空白引用或保存异常返回 `RUNTIME_FAILED`。原先通过 `Communication.approve` 进行的同步确认请移至 `Approval.review`。用 `ReviewSpec.callMaterial` 从已准入调用的参数和绑定目标提取审查材料，或用 `material` 投影宿主私有命令。同一动作只使用一条确认路径。
+
+### 审批后的恢复
+
+一次会话只允许一个未解决批次。运行[改稿示例](../examples/model/ResumeWriting.java)可以比较直接保存和继续推理两条路径。需要继续的任务从 `conversation(store)` 开始，`harness.run()` 使用临时会话。
+
+```java
+// 宿主已验证用户、待办归属和实际执行回执。下标对应 PendingBatch.Item.index()。
+try (var chat = harness.conversation(store)) {
+    chat.recordToolResults(reference, List.of(
+            ToolOutcome.success(0, "稿件 A 已保存至版本 13"),
+            ToolOutcome.denied(2, "用户未选中稿件 C")));
+    if (continueAfterSave) {
+        var result = chat.resume(reference).onText(System.out::print).result();
+    }
+}
+```
+
+上例假定下标 1 在预检时已经被拒绝。宿主只提交带有命令的项，包括随批次移交的 `ALLOW` 项。拒绝、取消、过期都应给出终态。明确发生版本冲突时可用 `new ToolOutcome(index, Observation.Status.CONFLICT, safeText)`。结果未知时先查业务回执。回填内容会作为工具数据进入后续模型请求，只传允许外发的内容。
+
+| 操作 | 会话行为 |
+| --- | --- |
+| 等待确认 | 禁止新的 `prompt` 和 `resume`。普通澄清和工具内的 `Tool.Result.pause` 不创建执行前审批批次 |
+| `recordToolResults` | 按原位置合并预检拒绝和真实结果，一次写入整批。相同回执重复提交无副作用，缺项、重复位置、虚假覆盖和冲突回执都拒绝 |
+| `resume(reference).result()` | 复用原任务、阶段、技能、审批模式和剩余额度，重新检查当前环境。从下一次决策开始，只发布新增消息 |
+| 回填后直接发起新 `prompt` | 保留已完成的交互，开始独立任务，原引用不能再继续 |
+
+框架使用原始助手消息中的调用 ID 和名称生成 `ToolResultMessage`。只有新模型回复才会派发工具。宿主决策通过 `Observation` 取回结果，私有数据不转换成模型消息。工作流按原阶段序号、角色和任务恢复已提交的阶段产物，宿主仍负责还原自己的外部状态。使用 `resume` 时请勿覆盖技能和审批模式。
+
+模型生成失败后，可从仍然有效的恢复点重试。后续工具全部获得明确结果时，恢复点随结果一起前移。新决策发出后，旧执行现场不会自动重放。实际提交状态未知时由宿主对账，框架无法代替业务事务。有关异常路径见[恢复测试](../src/test/java/online/putl/harness/ConversationResumeTest.java)。
+
+### 实现会话存储
+
+`ConversationStore.memory()` 只在进程内保留状态。跨进程使用时，按已验证的用户、工作区和对话隔离存储，保留完整消息、私有恢复记录和已处理回执。业务命令、审批人与业务幂等键由应用单独保存。
+
+1. `load()` 返回不可变的同版本快照。`acquire()` 为一次提交申请独占写入权，并发占用时快速失败。关闭或进程退出时释放，用户审批等待期间不占用写入权。
+2. `Writer.commit(expectedVersion, change)` 在同一事务中核对版本，追加消息，替换当前恢复记录，加入新回执，并递增版本。空的恢复记录表示清除原记录。可参考 `Snapshot.apply`。持久化实现应防止过期写入者继续提交。
+3. 每次交接使用本会话内唯一的私有引用。业务提交与会话回填可分开完成。应用在业务提交时原子保存幂等回执，断线后查回执并重试回填。切勿让客户端直接提交模型工具结果或凭引用执行操作。
 
 ### 读取本轮剩余额度
 

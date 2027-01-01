@@ -31,7 +31,7 @@ try (var chat = harness.conversation()) {
 }
 ```
 
-`generate()` 只调用一次模型。`run()` 用临时工作区完成一次任务。`prompt()` 在同一会话中继续执行。三个入口都在第一次 `result()` 时启动，重复取值不会再次调用工具。
+`generate()` 只调用一次模型。`run()` 用临时工作区完成一次任务。`prompt()` 在会话中发起新任务。`resume()` 在审批结果已写入后继续原任务。这些入口都在第一次 `result()` 时启动，重复取值不会再次调用工具。
 
 ```powershell
 mvn package
@@ -39,6 +39,27 @@ java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" -cp target/classes exampl
 ```
 
 [持续会话示例](examples/model/ContinueWriting.java) 调用一次读稿工具，关闭并重新打开会话，再依据已保存的工具结果改写。只需接入网关时参见[模型协议](docs/model.md)。
+
+### 审批后继续原任务
+
+[改稿示例](examples/model/ResumeWriting.java) 用同一个 `ConversationStore` 跨请求保存历史。用户确认后，应用先按原命令提交修改，再把真实结果写回会话。需要模型继续检查时才调用 `resume`。
+
+```java
+try (var chat = harness.conversation(store)) {
+    var receipt = edits.confirm(user, reference);
+    chat.recordToolResults(reference, receipt.outcomes());
+    if (continueAfterSave) {
+        var result = chat.resume(reference).onText(System.out::print).result();
+    }
+}
+```
+
+```powershell
+java -cp target/classes examples/model/ResumeWriting.java
+java -cp target/classes examples/model/ResumeWriting.java --save-only
+```
+
+两条路径都会重复提交同一份确认结果，两次确认只写入一次。第一条路径多生成一条助手回复。会话采用线性历史，待确认批次解决后才能发起新任务。默认存储只在进程内有效，跨重启恢复需接入持久化存储。详见[审批后的恢复](docs/loop.md#审批后的恢复)。
 
 ### 运行写作与审稿示例
 
@@ -113,7 +134,7 @@ return writer.run(task, channel).approvalMode(verifiedModeId).result();
 - 通过 `writer.approvalModes()` 和 `writer.defaultApprovalId()` 读取目录。产品负责过滤选项、保存偏好和重新核验。会话不记忆上次选择。需要技能时可加 `.skills("proofread")`。首次 `result()` 后调用配置冻结。
 - `standardApprovals()` 默认选择 `manual`，低风险直接执行，普通与高风险交本人确认。显式选择 `full-access` 后，各风险等级均不再逐项询问。真实权限、目标与版本仍须有效。未启用目录的入口保留旧行为。
 - 启用目录时所有工具都要登记风险。自定义模式用 `.approvalMode(id, name, description, approval)` 注册，独立目录另设 `.defaultApproval(id)`。参考[独立审核助手](examples/agents/src/main/java/online/putl/example/agents/AgentApproval.java)。
-- 在 `Communication.deferTools(batch)` 中保存一份未激活的命令清单，返回私有引用。只在结果为 `NEEDS_INPUT` 且核对归属后展示。确认时由业务服务按原命令重新核验和提交。详见[执行协议](docs/loop.md#执行前审批)。
+- 在 `Communication.deferTools(batch)` 中保存一份未激活的命令清单，返回本会话内唯一的私有引用。只在结果为 `NEEDS_INPUT` 且核对归属后展示。确认时由业务服务按原命令重新核验和提交。详见[执行协议](docs/loop.md#执行前审批)。
 
 ## Agent 与共享技能
 

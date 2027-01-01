@@ -1,6 +1,6 @@
 # suiyi-harness 设计
 
-**[新模型层与统一 Call](model.md)** · [可运行的两轮调用示例](../examples/model/Generate.java) · [持续会话](../examples/model/ContinueWriting.java) · [0.5.0-SNAPSHOT 迁移说明](loop.md)。下方版本记录保留了当时的接口。
+**[新模型层与统一 Call](model.md)** · [可运行的两轮调用示例](../examples/model/Generate.java) · [持续会话](../examples/model/ContinueWriting.java) · [审批后恢复](loop.md#审批后的恢复) · [0.5.0-SNAPSHOT 迁移说明](loop.md)。下方版本记录保留了当时的接口。
 
 **[0.4.2 正式版与升级指南](release-0.4.2.md)** · [按任务选择审批模式与批量确认工具调用](design-0.4.2.md) · [实现与验证](progress-0.4.2.md) · [普通 Java 接入](design-0.4.2.md#3-开发者如何接入) · [执行流程](design-0.4.2.md#6-从决策到派发) · [确认与提交](design-0.4.2.md#7-跨请求确认与业务提交) · [验收标准](design-0.4.2.md#11-验收标准)
 

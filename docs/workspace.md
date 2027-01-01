@@ -8,7 +8,7 @@
 
 接入入口位于 [online.putl.harness](../src/main/java/online/putl/harness)。Workspace 协调资源，Runtime 组织单人执行或预先指定的串行交接，模型决定下一步。
 
-通信支持进度、取消、原有的同步审批与[执行前批量交接](loop.md#执行前审批)。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。宿主通过私有引用和对应的可信记录区分 `Communication.deferTools` 保存的批次和旧工具通过 `Tool.Result.pause(reference)` 返回的[单项提案](../examples/Proposal.java)。具体存储和外部写入由业务负责。
+通信支持进度、取消与[执行前批量交接](loop.md#执行前审批)。审批策略由 Harness 装配。普通澄清和等待外部确认都返回 `NEEDS_INPUT`。宿主通过私有引用和对应的可信记录区分 `Communication.deferTools` 保存的批次和旧工具通过 `Tool.Result.pause(reference)` 返回的[单项提案](../examples/Proposal.java)。具体存储和外部写入由业务负责。
 
 本页保留[原有三项验收](#6-验收)。0.3.0 新增[共享工作区验收](design-0.3.0.md#9-验收标准)。持久化恢复、Web 和桌面端通信实现、多 Agent 并行协作或自主调度均由宿主按需提供。0.3.1 增加[同轮多工具调用](design-0.3.1.md)与有界调度。
 
@@ -279,7 +279,7 @@ context.tool(Tool.of(editSpec, i -> project.canEdit(), project::saveIfAuthorized
 
 工具参数通过校验后，Runtime 在审批前和派发时分别检查动态开关、目标和 `guard`。这些检查可能多次执行，应保持无副作用。`Tool.authorize` 负责准入，同步确认使用独立的 [Approval 策略](../examples/Approval.java)。业务需把批准绑定到当前用户、会话、操作、目标版本和本次改动。处理器应使用本次绑定的标识，实际写入处仍需原子地核对版本和权限。
 
-跨请求确认时，先授权“创建提案”这个操作。处理器保存提案并返回 `Tool.Result.pause(reference)`，当前运行随即结束，原会话可以关闭。用户确认时由宿主加载提案，重新验证身份、目标版本和权限，按业务幂等规则执行。需要继续对话时再发起新任务，显式提供允许回传的结果。引用本身不授予写入权限。
+跨请求确认优先使用执行前审批。收到 `NEEDS_INPUT` 并核对引用后即可关闭原会话。用户确认时由宿主重新验证身份、目标版本和权限，按业务幂等规则执行。用同一身份、工作区和存储重新打开会话，[记录结果并按需继续](loop.md#审批后的恢复)。引用本身不授予写入权限。旧处理器内的 `Tool.Result.pause(reference)` 已经启动过工具，只能由宿主处理原提案。
 
 等待期间如果业务已单向切换到只读评审，旧调用收到 `DENIED` 观察，处理器不会执行。下一轮同时更新指令和工具列表。单向阶段由业务系统持久化，重新打开时读取最新状态。模型请求澄清时返回 `NEEDS_INPUT`。宿主把问题交给用户，并在下次运行时显式提供获准使用的答复和背景。普通澄清不能充当批准。
 
